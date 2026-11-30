@@ -1,0 +1,103 @@
+{
+ "note": "Deterministic concept-code prefix -> curated family. Prefix is the segment before the first dot; unmapped prefixes fall back to vocabulary derivation, then a family-of-one.",
+ "prefix_family": {
+  "agriculture": "agriculture_food",
+  "animal_disease": "agriculture_food",
+  "area": "agriculture_food",
+  "asset_management": "finance",
+  "banking": "finance",
+  "biologic": "agriculture_food",
+  "bond": "finance",
+  "commodity": "commodities_energy",
+  "demographics": "macro_economy",
+  "disaster": "climate_environment",
+  "document": "organization_document",
+  "economic": "macro_economy",
+  "economy": "macro_economy",
+  "emission": "climate_environment",
+  "energy": "commodities_energy",
+  "entertainment": "media_entertainment",
+  "environment": "climate_environment",
+  "finance": "finance",
+  "financials": "finance",
+  "food": "agriculture_food",
+  "food_price": "agriculture_food",
+  "futures": "market_price",
+  "gas": "commodities_energy",
+  "government": "macro_economy",
+  "hicp": "macro_economy",
+  "hydrology": "climate_environment",
+  "industry": "industry_assets",
+  "infrastructure": "industry_assets",
+  "logistics": "trade_logistics",
+  "market": "market_price",
+  "media": "media_entertainment",
+  "media_work": "media_entertainment",
+  "metal": "commodities_energy",
+  "money_market": "finance",
+  "npl_transfer": "finance",
+  "oil": "commodities_energy",
+  "organization": "organization_document",
+  "price": "market_price",
+  "procurement": "trade_logistics",
+  "property": "industry_assets",
+  "research": "research",
+  "restaurant": "restaurant",
+  "securities_industry": "finance",
+  "space": "industry_assets",
+  "standard": "industry_assets",
+  "trade": "trade_logistics",
+  "transport": "trade_logistics",
+  "weather": "climate_environment"
+ },
+ "families": {
+  "agriculture_food": {
+   "name_en": "Agriculture & Food",
+   "name_zh": "农业与食品"
+  },
+  "climate_environment": {
+   "name_en": "Climate & Environment",
+   "name_zh": "气候与环境"
+  },
+  "commodities_energy": {
+   "name_en": "Commodities & Energy",
+   "name_zh": "大宗与能源"
+  },
+  "finance": {
+   "name_en": "Finance",
+   "name_zh": "金融"
+  },
+  "industry_assets": {
+   "name_en": "Industry & Assets",
+   "name_zh": "行业与资产"
+  },
+  "macro_economy": {
+   "name_en": "Macro Economy",
+   "name_zh": "宏观经济"
+  },
+  "market_price": {
+   "name_en": "Market & Price",
+   "name_zh": "市场与价格"
+  },
+  "media_entertainment": {
+   "name_en": "Media & Entertainment",
+   "name_zh": "文娱"
+  },
+  "organization_document": {
+   "name_en": "Organization & Document",
+   "name_zh": "组织与文档"
+  },
+  "research": {
+   "name_en": "Research",
+   "name_zh": "研究"
+  },
+  "restaurant": {
+   "name_en": "Restaurant",
+   "name_zh": "餐饮"
+  },
+  "trade_logistics": {
+   "name_en": "Trade & Logistics",
+   "name_zh": "贸易与物流"
+  }
+ }
+}
