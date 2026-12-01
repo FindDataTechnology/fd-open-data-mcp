@@ -55,17 +55,21 @@ class CustodyAdapter:
         raise NotImplementedError
 
 
-class InternalAdapter(CustodyAdapter):
-    """内部团队：落团队 store（JSONL），免费，不写任何外部账本。"""
-    owner_kind = "internal"
+class _FileStoreAdapter(CustodyAdapter):
+    """落点写入型适配器的公共骨架：按 owner 分目录写 JSONL。
 
-    def _store_dir(self, profile: CustodyProfile) -> Path:
-        root = Path(os.environ.get("FD_TEAM_STORE_DIR",
-                                   str(Path.cwd() / "team-store")))
-        return root / profile.owner_id.replace("/", "_")
+    真实落点（cell 数据根 / 用户沙箱根）由环境变量指定；适配器只认「根目录 +
+    owner 子目录」，于是接线到真实存储只是替换 root，不改适配器逻辑。
+    """
+    root_env = ""
+    subdir_prefix = ""
+
+    def _root(self) -> Path:
+        return Path(os.environ.get(self.root_env,
+                                   str(Path.cwd() / self.subdir_prefix)))
 
     def deliver(self, profile: CustodyProfile, task_id: int, rows: Iterable[dict]) -> dict:
-        dest = self._store_dir(profile)
+        dest = self._root() / profile.owner_id.replace("/", "_")
         dest.mkdir(parents=True, exist_ok=True)
         path = dest / f"task-{task_id}.jsonl"
         n = 0
@@ -75,30 +79,56 @@ class InternalAdapter(CustodyAdapter):
                 n += 1
         return {"destination": profile.destination, "path": str(path), "rows_written": n}
 
+
+class WireAdapter(_FileStoreAdapter):
+    """wire 企业客户：落该 cell 数据根（FD_CELL_DATA_ROOT 指向 cell 卷）。"""
+    owner_kind = "wire"
+    root_env = "FD_CELL_DATA_ROOT"
+    subdir_prefix = "cell-store"
+
+    def deliver(self, profile, task_id, rows):
+        # destination 形如 'cell:<ref>'，用 ref 作为 cell 子目录
+        ref = profile.destination.split(":", 1)[-1]
+        dest = self._root() / ref.replace("/", "_")
+        dest.mkdir(parents=True, exist_ok=True)
+        path = dest / f"task-{task_id}.jsonl"
+        n = 0
+        with path.open("w", encoding="utf-8") as fh:
+            for row in rows:
+                fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+                n += 1
+        return {"destination": profile.destination, "path": str(path), "rows_written": n}
+
+    def record_usage(self, profile, usage):
+        # wire 行数额度轨：事件带 payer=wire，供 wire 记账翻译；本层不写 wire 账本。
+        return {"payer": profile.payer, **usage}
+
+
+class YizuoAdapter(_FileStoreAdapter):
+    """壹座/facet 终端用户：落该用户沙箱数据域（FD_SANDBOX_ROOT）。"""
+    owner_kind = "yizuo"
+    root_env = "FD_SANDBOX_ROOT"
+    subdir_prefix = "sandbox-store"
+
+    def record_usage(self, profile, usage):
+        return {"payer": profile.payer, **usage}
+
+
+class InternalAdapter(_FileStoreAdapter):
+    """内部团队：落团队 store（JSONL），免费，不写任何外部账本。"""
+    owner_kind = "internal"
+    root_env = "FD_TEAM_STORE_DIR"
+    subdir_prefix = "team-store"
+
     def record_usage(self, profile: CustodyProfile, usage: dict) -> dict:
         # 免费轨：只回事件，不投外部账本。
         return {"payer": profile.payer, **usage}
 
 
-class _PendingAdapter(CustodyAdapter):
-    """未接线的适配器：resolve 已完成，投递/计量显式 pending，不静默吞。"""
-    def __init__(self, owner_kind: str) -> None:
-        self.owner_kind = owner_kind
-
-    def deliver(self, profile, task_id, rows):
-        raise NotImplementedError(
-            f"{self.owner_kind} custody adapter not wired yet "
-            f"(destination={profile.destination})")
-
-    def record_usage(self, profile, usage):
-        raise NotImplementedError(
-            f"{self.owner_kind} usage accounting not wired yet")
-
-
 _ADAPTERS = {
     "internal": InternalAdapter(),
-    "wire": _PendingAdapter("wire"),
-    "yizuo": _PendingAdapter("yizuo"),
+    "wire": WireAdapter(),
+    "yizuo": YizuoAdapter(),
 }
 
 

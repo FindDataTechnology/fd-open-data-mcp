@@ -1,8 +1,6 @@
 """Delivery + usage finalization (crawl-intake 5.1/5.2)."""
 from __future__ import annotations
 
-import pytest
-
 from fd_open_data_mcp.custody import submit_task, finalize_delivery, build_usage_event
 from fd_open_data_mcp.models import CrawlTask
 
@@ -23,15 +21,18 @@ def test_finalize_internal_delivers_and_records(session, tmp_path, monkeypatch):
     assert res["usage"]["rows"] == 2
 
 
-def test_finalize_wire_unwired_marks_failed(session):
+def test_finalize_wire_delivers_to_cell(session, tmp_path, monkeypatch):
+    monkeypatch.setenv("FD_CELL_DATA_ROOT", str(tmp_path / "cells"))
     task, _ = submit_task(session, owner_kind="wire", owner_id="c42",
                           target_spec={"url_template": "https://example.com"})
     session.commit()
-    with pytest.raises(NotImplementedError):
-        finalize_delivery(session, task.id, [{"v": 1}])
+    res = finalize_delivery(session, task.id, [{"v": 1}])
     session.commit()
     row = session.get(CrawlTask, task.id)
-    assert row.status == "failed" and row.outcome == "delivery_failed"
+    assert row.status == "delivered"
+    assert res["delivery"]["destination"] == "cell:c42"
+    assert res["usage"]["payer"] == "wire"
+    assert (tmp_path / "cells" / "c42" / f"task-{task.id}.jsonl").exists()
 
 
 def test_build_usage_event_shape():

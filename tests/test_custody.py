@@ -76,10 +76,18 @@ def test_cross_owner_store_isolation(tmp_path, monkeypatch):
     assert "team-a" in ra["path"] and "team-b" in rb["path"]
 
 
-def test_unwired_adapters_raise_not_silently_swallow():
-    for kind in ("wire", "yizuo"):
-        with pytest.raises(NotImplementedError):
-            adapter_for(kind).deliver(resolve_custody(kind, "x"), 1, [])
+def test_wire_and_yizuo_deliver_to_their_roots(tmp_path, monkeypatch):
+    monkeypatch.setenv("FD_CELL_DATA_ROOT", str(tmp_path / "cells"))
+    monkeypatch.setenv("FD_SANDBOX_ROOT", str(tmp_path / "sandbox"))
+    w = adapter_for("wire")
+    rw = w.deliver(resolve_custody("wire", "c42"), 1, [{"v": 1}])
+    assert (tmp_path / "cells" / "c42" / "task-1.jsonl").exists()
+    assert rw["destination"] == "cell:c42"
+    assert w.record_usage(resolve_custody("wire", "c42"), {"rows": 1})["payer"] == "wire"
+
+    y = adapter_for("yizuo")
+    y.deliver(resolve_custody("yizuo", "u7"), 2, [{"v": 2}])
+    assert (tmp_path / "sandbox" / "u7" / "task-2.jsonl").exists()
 
 
 def test_submit_blocks_bad_scheme(session):

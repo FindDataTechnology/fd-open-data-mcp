@@ -47,8 +47,16 @@ def trigger_platform_run(
     requested_by: str = "panel",
     params: dict | None = None,
     now: dt.datetime | None = None,
+    owner_kind: str | None = None,
+    owner_id: str | None = None,
+    authorized_sources=None,
 ) -> dict:
     """Insert a ``pending_runs`` row for ``source`` after validation.
+
+    ``owner_kind`` enables A-tier self-serve (crawl-control-plane owner scope):
+    None / ``operator`` = the historical all-sources operator behavior; any
+    other kind is checked via ``authorize_source_use`` and refused fail-closed
+    when the source is not in that owner's authorized set.
 
     Returns one of:
       {"status": "triggered", "pending_id", "source", "site"}
@@ -76,6 +84,15 @@ def trigger_platform_run(
             "reason": f"source '{source}' is disabled in crawl_sources; "
                       f"enable it before triggering",
         }
+    if owner_kind not in (None, "operator"):
+        from fd_open_data_mcp.intake import authorize_source_use
+        if not authorize_source_use(owner_kind, owner_id or "", source,
+                                    authorized_sources):
+            return {
+                "status": "refused",
+                "reason": (f"source '{source}' is not authorized for "
+                           f"{owner_kind}:{owner_id}"),
+            }
     if src.kind == "federated":
         # legal-line-federation: federated members trigger BY DECLARATION.
         # The dispatcher executes the registered runner image/command

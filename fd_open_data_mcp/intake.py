@@ -50,3 +50,60 @@ def get_crawl_task(session, *, owner_kind: str, owner_id: str,
     if row is None or row.owner_kind != owner_kind or row.owner_id != owner_id:
         return None
     return row.toDict()
+
+
+# ── A 档：授权使用已登记源 ──────────────────────────────────────────────────
+def authorize_source_use(owner_kind: str, owner_id: str, source: str,
+                         authorized_sources) -> bool:
+    """判断某 owner 能否使用某已登记源（A 档目录自助）。
+
+    规则（fail-closed）：operator 与内部团队可用全部；wire/yizuo 只在显式授权
+    清单里才有权；清单缺省（None）= 未授权。授权清单的来源（wire cell 授权 /
+    facet 权限 / …）由各产品线适配器注入，本函数只做判定。
+    """
+    if owner_kind in ("operator", "internal"):
+        return True
+    if owner_kind in ("wire", "yizuo"):
+        return bool(authorized_sources) and source in set(authorized_sources)
+    return False
+
+
+# ── C 档：发现工作台产出 → CrawlTask ─────────────────────────────────────────
+def task_from_harness_export(manifest: dict, *, owner_kind: str, owner_id: str,
+                             cadence=None) -> dict:
+    """把 fd-scraw-harness 导出的 manifest 字典映射成 ``submit_crawl_task`` 的参数。
+
+    只做结构性映射：``source_url`` → ``target_spec.url_template``；
+    ``functions[].columns`` → ``extraction_spec``（字段名清单）。抽取细节仍由该
+    manifest 语义决定，这里给的是可提交的最小形状（不新引擎）。
+    """
+    url = manifest.get("source_url") or manifest.get("url")
+    if not url:
+        raise ValueError("harness manifest has no source_url")
+    extraction = []
+    seen = set()
+    for fn in manifest.get("functions", []) or []:
+        for col in fn.get("columns", []) or []:
+            name = col.get("name") if isinstance(col, dict) else None
+            if name and name not in seen:
+                seen.add(name)
+                extraction.append({"name": name})
+    return {
+        "owner_kind": owner_kind, "owner_id": owner_id,
+        "label": manifest.get("label") or manifest.get("name"),
+        "target_spec": {"url_template": url, "via": "harness"},
+        "extraction_spec": extraction or None,
+        "cadence": cadence,
+    }
+
+
+# ── D 档：BYO 爬虫代码（仅内部/受信）────────────────────────────────────────
+BYO_OWNER_KINDS = ("internal",)
+
+
+def assert_byo_allowed(owner_kind: str) -> None:
+    """BYO 代码提交只允许内部/受信 owner；外部用户只能提交声明式规格。"""
+    if owner_kind not in BYO_OWNER_KINDS:
+        raise PermissionError(
+            f"BYO crawl code is internal-only; {owner_kind!r} may submit "
+            f"declarative target/extraction specs only")
