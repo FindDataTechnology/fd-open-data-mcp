@@ -107,3 +107,38 @@ def assert_byo_allowed(owner_kind: str) -> None:
         raise PermissionError(
             f"BYO crawl code is internal-only; {owner_kind!r} may submit "
             f"declarative target/extraction specs only")
+
+
+# ── B 档：执行一条用户定义的 CrawlTask（内核闭环）────────────────────────────
+def run_crawl_task(session, task_id: int, *, client=None, proxy_client=None) -> dict:
+    """执行一条 CrawlTask：安全闸 → 抓取抽取 → 投递 → 计量 → 落结局。
+
+    A 档（``source`` 指向已登记源）由既有调度执行，不走本函数（返回
+    ``{"status": "delegated_to_source_scheduler"}``）。B 档走 ``fetch_and_extract``。
+    被安全闸拒过的任务（status=blocked）直接返回 blocked，不再发请求。
+    """
+    from fd_open_data_mcp.models import CrawlTask
+    from fd_open_data_mcp.user_target import fetch_and_extract
+    from fd_open_data_mcp.custody import finalize_delivery
+
+    task = session.get(CrawlTask, task_id)
+    if task is None:
+        raise ValueError(f"crawl task {task_id} not found")
+    if task.status == "blocked":
+        return {"status": "blocked", "reason": task.reason}
+    if task.source:
+        return {"status": "delegated_to_source_scheduler", "source": task.source}
+
+    task.status = "running"
+    session.flush()
+    res = fetch_and_extract(task.target_spec, task.extraction_spec,
+                            client=client, proxy_client=proxy_client,
+                            owner_kind=task.owner_kind, owner_id=task.owner_id)
+    if not res["ok"]:
+        task.status = "failed"
+        task.outcome = "fetch_failed"
+        task.reason = res["reason"]
+        session.flush()
+        return {"status": "failed", "reason": res["reason"]}
+    delivery = finalize_delivery(session, task.id, res["rows"])
+    return {"status": "delivered", **delivery}

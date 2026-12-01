@@ -70,3 +70,49 @@ def test_byo_code_internal_only():
         assert_byo_allowed("wire")
     with pytest.raises(PermissionError):
         assert_byo_allowed("yizuo")
+
+
+def test_run_crawl_task_b_tier_end_to_end(session, tmp_path, monkeypatch):
+    import httpx
+    from fd_open_data_mcp.intake import run_crawl_task
+    from fd_open_data_mcp.models import CrawlTask
+
+    monkeypatch.setenv("FD_TEAM_STORE_DIR", str(tmp_path))
+    spec = [{"name": "price", "selector": "#p"}]
+    snap = submit_crawl_task(
+        session, owner_kind="internal", owner_id="team-a",
+        target_spec={"url_template": "http://8.8.8.8/page"},
+        extraction_spec=spec)
+    session.commit()
+
+    client = httpx.Client(
+        transport=httpx.MockTransport(
+            lambda req: httpx.Response(200, text='<span id="p">99</span>')),
+        follow_redirects=False)
+    out = run_crawl_task(session, snap["id"], client=client)
+    session.commit()
+    assert out["status"] == "delivered"
+    row = session.get(CrawlTask, snap["id"])
+    assert row.status == "delivered"
+    written = (tmp_path / "team-a" / f"task-{snap['id']}.jsonl").read_text()
+    assert "99" in written
+
+
+def test_run_crawl_task_blocked_short_circuits(session):
+    from fd_open_data_mcp.intake import run_crawl_task
+    snap = submit_crawl_task(
+        session, owner_kind="internal", owner_id="team-a",
+        target_spec={"url_template": "http://127.0.0.1/x"})
+    session.commit()
+    out = run_crawl_task(session, snap["id"])
+    assert out["status"] == "blocked"
+
+
+def test_run_crawl_task_a_tier_delegates(session):
+    from fd_open_data_mcp.intake import run_crawl_task
+    snap = submit_crawl_task(
+        session, owner_kind="internal", owner_id="team-a",
+        target_spec={}, source="cn-stats")
+    session.commit()
+    out = run_crawl_task(session, snap["id"])
+    assert out["status"] == "delegated_to_source_scheduler"
