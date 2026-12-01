@@ -1896,3 +1896,66 @@ class DataRetentionContract(Base):
             "upstream_history_mutable": self.upstream_history_mutable,
             "budget_mb": self.volume_budget_mb,
         }
+
+
+class CrawlTask(Base):
+    """A user-self-serve crawl task (self-serve-crawl-intake, crawl-intake).
+
+    与 ``crawl_sources`` 并列而不是合并：``crawl_sources`` 是团队内容仓源的
+    镜像，只有 operator 能写；``crawl_tasks`` 是任意授权 owner 自助提交的抓取
+    任务，带 owner 归属。内核只有一份（校验→安全闸→调度→执行→投递），三类
+    owner 只在 ``destination`` / ``payer`` 上分叉。
+
+    ``target_spec`` / ``extraction_spec`` 是声明式描述（URL 模板 + 字段↔选择器），
+    A 档「从目录挑已有源」时 ``source`` 指向 ``crawl_sources.source``，此时
+    ``extraction_spec`` 为空、抽取由该源 manifest 决定。
+    """
+    __tablename__ = "crawl_tasks"
+
+    id = Column(Bigint, primary_key=True, autoincrement=True)
+    # owner 归属：'wire' | 'yizuo' | 'internal'
+    owner_kind = Column(String(16), nullable=False)
+    owner_id = Column(Text, nullable=False)          # customer_ref / user sub / team
+    label = Column(Text)
+    # A 档：指向已登记内容仓源；为空则是 B 档用户定义目标
+    source = Column(Text)
+    target_spec = Column(JSONB, nullable=False)      # {"url_template": ..., ...}
+    extraction_spec = Column(JSONB)                  # [{"name","selector","attr"}]
+    cadence = Column(Text)                           # NULL = 一次性
+    # CustodyProfile 解析结果（resolve 后落列，读取侧不再二次解析）
+    destination = Column(Text, nullable=False)       # 'cell:<ref>' / 'sandbox:<sub>' / 'team:<id>'
+    payer = Column(Text, nullable=False)             # 'wire' / 'wanxing' / 'none'
+    # submitted | running | delivered | failed | rejected | blocked(安全/合规)
+    status = Column(Text, nullable=False, default="submitted",
+                    server_default="submitted")
+    outcome = Column(Text)                           # 交付面结局（ok/ok_empty/...）
+    reason = Column(Text)                            # 结构化失败原因/拒绝类别
+    safety_verdict = Column(JSONB)                   # 目标安全闸结论
+    last_run_id = Column(Bigint)
+    created_at = Column(DateTime(timezone=True), nullable=False,
+                        default=_now, server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), nullable=False,
+                        default=_now, server_default=func.now())
+
+    __table_args__ = (
+        Index("ix_crawl_tasks_owner", "owner_kind", "owner_id", "created_at"),
+        CheckConstraint(
+            "status IN ('submitted','running','delivered','failed',"
+            "'rejected','blocked')",
+            name="ck_crawl_tasks_status",
+        ),
+    )
+
+    def toDict(self) -> dict:
+        return {
+            "id": self.id, "owner_kind": self.owner_kind,
+            "owner_id": self.owner_id, "label": self.label,
+            "source": self.source, "target_spec": self.target_spec,
+            "extraction_spec": self.extraction_spec, "cadence": self.cadence,
+            "destination": self.destination, "payer": self.payer,
+            "status": self.status, "outcome": self.outcome,
+            "reason": self.reason, "safety_verdict": self.safety_verdict,
+            "last_run_id": self.last_run_id,
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+            "updated_at": self.updated_at.isoformat() if self.updated_at else None,
+        }
