@@ -764,5 +764,6 @@
       "idempotentHint": true,
       "openWorldHint": false
     }
-  }
+  },
+  "max_consumer_tools": 36
 }
