@@ -167,8 +167,12 @@ class HttpPriceAcquirer:
 
     _TTL_SECONDS = 300.0
 
-    def __init__(self, proxy_url: str) -> None:
+    def __init__(self, proxy_url: str, session: Any = None) -> None:
         self._proxy = proxy_url
+        # With a session, fetched rows are persisted insert-only and served from
+        # storage next time — the upstream is asked once per symbol/window, not
+        # once per process lifetime.
+        self._session = session
         self._cache: dict[tuple, tuple[float, list[dict]]] = {}
 
     @property
@@ -183,13 +187,53 @@ class HttpPriceAcquirer:
         if cached and _time.time() - cached[0] < self._TTL_SECONDS:
             rows = cached[1]
         else:
-            rows = self._fetch(query, concept_ids, code_by_id or {})
-            if rows is None:
-                return Acquired(degraded=True, reason="http upstream unavailable")
+            rows = self._load_stored(query, concept_ids, entity_id)
+            if not rows:
+                rows = self._fetch(query, concept_ids, code_by_id or {})
+                if rows is None:
+                    return Acquired(degraded=True, reason="http upstream unavailable")
+                self._persist(rows, query, entity_id)
             self._cache[key] = (_time.time(), rows)
         if not rows:
             return Acquired(rows=[], reason="no rows from http upstream")
         return Acquired(rows=rows, source_used="http")
+
+    def _load_stored(self, query, concept_ids, entity_id) -> list[dict]:
+        if self._session is None:
+            return []
+        from sqlalchemy import text
+
+        rows = self._session.execute(
+            text(
+                "select date, concept_id, value, source_used "
+                "from semantic_observations_all "
+                "where entity_id = :eid and entity_type = :etype "
+                "and concept_id = any(:cids) and source_used = 'http' "
+                "and date >= :start and date <= :end "
+                "order by date asc"
+            ),
+            {"eid": entity_id, "etype": query.entity_type,
+             "cids": list(concept_ids), "start": query.start, "end": query.end},
+        ).mappings().all()
+        return [dict(r) for r in rows]
+
+    def _persist(self, rows: list[dict], query, entity_id: int) -> None:
+        """Insert-only: a stored price is a frozen fact, never a rewrite."""
+        if self._session is None:
+            return
+        from ..fetch.cache import write_cache_range_new_only
+
+        by_concept: dict[int, dict[str, Any]] = {}
+        for r in rows:
+            by_concept.setdefault(int(r["concept_id"]), {})[str(r["date"])] = r["value"]
+        for concept_id, values in by_concept.items():
+            try:
+                write_cache_range_new_only(
+                    self._session, concept_id, query.entity_type, entity_id,
+                    values, None, "http",
+                )
+            except Exception:  # noqa: BLE001 - a cache write must not break the read
+                self._session.rollback()
 
     def _fetch(self, query, concept_ids, code_by_id):
         import json
@@ -322,7 +366,7 @@ class OntologyPriceService:
         else:
             import os
 
-            http = HttpPriceAcquirer(os.environ.get("FD_PRICE_PROXY", ""))
+            http = HttpPriceAcquirer(os.environ.get("FD_PRICE_PROXY", ""), session)
             # A configured egress proxy means fresh public data should win over
             # the (possibly frozen) stored rows.
             self._acquirers = ([http] if http.enabled else []) + [

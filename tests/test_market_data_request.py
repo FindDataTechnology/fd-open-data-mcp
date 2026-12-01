@@ -178,8 +178,44 @@ def test_http_acquirer_is_first_when_configured(monkeypatch):
         }]}
     })
     monkeypatch.setenv("FD_PRICE_PROXY", "http://proxy")
-    monkeypatch.setattr(req, "HttpPriceAcquirer", lambda _url: acq)
+    monkeypatch.setattr(req, "HttpPriceAcquirer", lambda _url, _session=None: acq)
     out = OntologyPriceService(_session([])).series(
         PriceQuery("stock", "AAPL", "2026-08-01", "2026-08-14")
     )
     assert out["bars"] and out["bars"][-1]["close"] == 225.0
+
+
+def test_cold_symbol_backfills_once_then_serves_stored(monkeypatch):
+    from fd_open_data_mcp.market_data.request import HttpPriceAcquirer
+
+    stored: list[dict] = []
+    fetches: list[PriceQuery] = []
+
+    def fake_fetch(query, concept_ids, code_by_id):
+        fetches.append(query)
+        return [{"date": "2026-08-14", "concept_id": 1, "value": 305.9,
+                 "source_used": "http"}]
+
+    acq = HttpPriceAcquirer("http://proxy", session=object())
+    monkeypatch.setattr(acq, "_fetch", fake_fetch)
+    monkeypatch.setattr(
+        acq, "_load_stored",
+        lambda q, cids, eid: [r for r in stored
+                              if q.start <= r["date"] <= q.end and r["concept_id"] in cids],
+    )
+
+    def fake_persist(rows, query, entity_id):
+        stored.extend(rows)
+
+    monkeypatch.setattr(acq, "_persist", fake_persist)
+    q = PriceQuery("stock", "AAPL", "2026-08-01", "2026-08-14")
+    first = acq.acquire(q, [1], 52)
+    second = HttpPriceAcquirer("http://proxy", session=object())
+    second._fetch = fake_fetch
+    second._load_stored = acq._load_stored
+    second._persist = fake_persist
+    got = second.acquire(q, [1], 52)
+
+    assert first.rows == got.rows
+    assert len(stored) == 1          # one row landed, not one per request
+    assert len(fetches) == 1         # second request issued no upstream call
