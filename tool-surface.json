@@ -143,6 +143,7 @@
       "list_registry_entries",
       "list_relationships",
       "list_schedules",
+      "price_series",
       "read",
       "read_series",
       "resolve_entity",
@@ -238,6 +239,10 @@
       {
         "tool": "list_registry_entries",
         "reason": "分页浏览全量指标注册表；带 scope 时记一条 (scope, day) 命中计数，不改变面向用户的数据（同 read 系）"
+      },
+      {
+        "tool": "price_series",
+        "reason": "价格序列读取在上游缺失时回填自己的缓存（写本仓存储），对消费者是只读取数；缓存 upsert 幂等。"
       }
     ]
   },
@@ -763,6 +768,12 @@
       "destructiveHint": false,
       "idempotentHint": true,
       "openWorldHint": false
+    },
+    "price_series": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
     }
   },
   "max_consumer_tools": 36
