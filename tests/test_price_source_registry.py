@@ -135,9 +135,9 @@ def test_unclaimed_family_refuses_resolution():
     **规则一字未改**：断言的是"未声明即拒绝"，不是某个具体族名。
     """
     reg = load_registry()
-    assert "price.crypto.daily" not in reg.price_families
+    assert "price.bond.daily" not in reg.price_families
     with pytest.raises(FamilyNotClaimed, match="claimed by no source"):
-        reg.resolve_for_family("price.crypto.daily")
+        reg.resolve_for_family("price.bond.daily")
 
 
 def test_fund_family_resolves_to_its_own_unadjusted_source():

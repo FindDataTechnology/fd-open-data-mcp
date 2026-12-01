@@ -1,0 +1,62 @@
+# Crypto daily prices through the existing yfinance runner.
+#
+# Change `multi-asset-trading` (data layer). This manifest is registered into the
+# ontology (`register_datasource`); it does not fetch anything by itself. The
+# serving MCP image is base-only by design — fetching happens in an image that
+# installs the `[data]` extra and runs the existing `yfinance` runner.
+#
+# Source name is `yfinance` on purpose: `fetch/runner.py` dispatches on the
+# source name, and the yfinance runner is the one that knows `download_daily`.
+# Registering this manifest only adds a function + concepts to the existing
+# source; it does not overwrite the other yfinance functions.
+version: "1"
+name: yfinance
+label: Yahoo Finance (crypto daily prices)
+source_url: https://finance.yahoo.com/
+scanner_mode: upstream-curated
+ranking_seed: [0.5, 0.5]
+requires: ["yfinance"]
+functions:
+  - command: download_daily
+    category: price-history
+    description: Daily OHLCV for one crypto pair (e.g. BTC-USD)
+    frequency: daily
+    verified: true
+    parameters:
+      - {name: tickers, type: str, required: true, description: Yahoo symbol, e.g. BTC-USD}
+      - {name: start, type: str, required: true, description: Start date (inclusive, YYYY-MM-DD)}
+      - {name: end, type: str, required: true, description: End date (exclusive, YYYY-MM-DD)}
+      - {name: interval, type: str, required: false, description: Bar interval (1d)}
+    columns:
+      - {name: Open,   type: float, description: Open price}
+      - {name: High,   type: float, description: High price}
+      - {name: Low,    type: float, description: Low price}
+      - {name: Close,  type: float, description: Close price}
+      - {name: Volume, type: int,   description: Base-asset volume}
+    real_sources:
+      - {name: yahoo_finance, priority: 0}
+concepts:
+  - {column: Open,   concept: CRYPTO_OPEN,   entity_type: crypto, unit: currency, frequency: daily}
+  - {column: High,   concept: CRYPTO_HIGH,   entity_type: crypto, unit: currency, frequency: daily}
+  - {column: Low,    concept: CRYPTO_LOW,    entity_type: crypto, unit: currency, frequency: daily}
+  - {column: Close,  concept: CRYPTO_PRICE,  entity_type: crypto, unit: currency, frequency: daily}
+  - {column: Volume, concept: CRYPTO_VOLUME, entity_type: crypto, unit: currency, frequency: daily}
+entities:
+  - entity_type: crypto
+    coverage: explicit
+    codes: [BTC, ETH]
+entity_definitions:
+  - entity_type: crypto
+    code: BTC
+    name_en: Bitcoin
+    name_zh: 比特币
+    metadata:
+      symbol_type: coin
+      yfinance_symbol: BTC-USD
+  - entity_type: crypto
+    code: ETH
+    name_en: Ethereum
+    name_zh: 以太坊
+    metadata:
+      symbol_type: coin
+      yfinance_symbol: ETH-USD

@@ -42,6 +42,7 @@
         "list_registry_entries",
         "list_relationships",
         "list_schedules",
+        "price_series",
         "read",
         "read_series",
         "resolve_entity",

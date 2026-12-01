@@ -159,6 +159,9 @@ TOOL_ANNOTATIONS: dict[str, dict[str, Any]] = {
     # read_series serves stored cache only, but fill_gaps=True fetches and
     # inserts the missing intervals (insert-only), and registry reads federate.
     "read_series": dict(WRITE_OPEN_WORLD_IDEMPOTENT),
+    # Internal trading read: may fill gaps like read_series, but returns OHLCV
+    # by ontology identity rather than raw points.
+    "price_series": dict(WRITE_OPEN_WORLD_IDEMPOTENT),
     "fetch": dict(WRITE_OPEN_WORLD_NOT_IDEMPOTENT),  # force-refetch + new Execution row
     "plan_crawl": dict(WRITE_IDEMPOTENT),  # compiles a plan; lazily seeds ranking rows
 

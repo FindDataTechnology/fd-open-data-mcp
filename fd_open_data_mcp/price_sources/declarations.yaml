@@ -21,6 +21,8 @@ price_families:
   - price.stock.daily
   - price.index.daily
   - price.fund.daily
+  - price.us_equity.daily
+  - price.crypto.daily
 
 sources:
   # ---------------------------------------------------------------- A 股个股
@@ -83,6 +85,64 @@ sources:
     notes: >-
       实测约 2026-09-10 的覆盖面（2,174 只），同样受 2026-10-07 政策冻结影响。
       锚点按抓取批次变化，故不与其他批次、也不与 astock_daily 混读。
+
+
+  # ---------------------------------------------------------------- 美股个股
+  # 部署库里已有真实美股日线：source_used='polygon'，entity_type='stock'，
+  # 实测 AAPL 的 price.open/high/low/close/vwap 各 499 点（2024-08-19 → 2026-08-14），
+  # 同期 13 只美股同族。db_source 钉 polygon，与 A 股的 astock_daily/akshare 分开，
+  # 不跨源混读。
+  #
+  # adjustment=none：polygon 的日线未做前复权，显式登记"不复权"。
+  # 锚点写实测最大日期；数据延伸后必须新增口径而不是原地改历史。
+  us_polygon_daily:
+    instrument_types: [stock]
+    markets: [XNAS, XNYS]
+    adjustment: none
+    adjustment_anchor: null
+    factor_source: null
+    frequency: daily
+    license_state: legacy
+    preferred_for: [price.us_equity.daily]
+    db_source: polygon
+    access:
+      kind: federated_view
+      dsn_env: ASTOCK_DSN
+    watermark:
+      entity_type: stock
+      concept_codes: [price.close]
+      reference_basket: ["AAPL", "MSFT", "NVDA", "AMZN", "GOOGL"]
+      lookback_days: 400
+    notes: >-
+      美股日线来自 polygon，已落部署库；与 A 股分属不同 source_used，故单列一个源。
+      实测最大日期 2026-08-14（未继续更新），水位不前移是真结论。
+
+
+  # ---------------------------------------------------------------- crypto
+  # 部署库里 crypto 目前零观测（实测 2026-12-01）。本声明是**供给口**：数据由
+  # yfinance runner 的 `download_daily` 取，经本体读面（read_range）按需补数后缓存。
+  # 免费源、无需交易所 key；license_state=provisional（可内部消费，对外交付须声明
+  # 来源与待替换）。
+  crypto_yfinance_daily:
+    instrument_types: [crypto]
+    markets: [CRYPTO]
+    adjustment: none
+    adjustment_anchor: null
+    factor_source: null
+    frequency: daily
+    license_state: provisional
+    preferred_for: [price.crypto.daily]
+    access:
+      kind: fd_open_data_ontology
+      dsn_env: FD_OPEN_DATA_MCP_DATABASE_URL
+    watermark:
+      entity_type: crypto
+      concept_codes: [CRYPTO_PRICE]
+      reference_basket: ["BTC", "ETH"]
+      lookback_days: 400
+    notes: >-
+      Yahoo Finance 日线（BTC-USD / ETH-USD）。概念族 CRYPTO_*（entity_type=crypto）。
+      免费源，无 SLA；缺口如实返回，不合成。要接持牌行情时把 preferred_for 移走即可。
 
   # ---------------------------------------------------------------- 指数（基准）
   # 指数实体与 index 概念族已注册，但**全库零观测**（实测）。本口径为一次性种子导入

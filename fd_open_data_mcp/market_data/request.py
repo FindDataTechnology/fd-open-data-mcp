@@ -1,0 +1,283 @@
+"""Ontology-based market-data request layer.
+
+Change `multi-asset-trading` (data layer). Callers ask in ontology terms —
+``entity_type + code + concept codes + window`` — and get a price series back.
+**How** the data is obtained is behind ``Acquirer``; the request layer never
+knows whether a point came from stored rows, an on-demand fetch, or a future
+provider.
+
+Why this exists
+---------------
+``read_series`` is the public ontology read face: it refuses deprecated
+concepts. The stored price family (``price.*``) is deprecated for that face by
+the 2026-10-07 policy, so the trading domain could not read real US/crypto
+prices through the service at all. This layer is the internal read path: it
+resolves by ontology identity, allows deprecated **price** concepts for internal
+consumption, and keeps acquisition pluggable.
+
+One series, one source
+----------------------
+A window can hold rows from several ``source_used`` values (e.g. ``polygon`` and
+``akshare``). Mixing them silently changes the price world. The default policy
+picks the source with the most rows in the window and reads only that source;
+``prefer_source`` overrides it explicitly.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from decimal import Decimal
+from typing import Any, Protocol, Sequence
+
+#: Concept codes a price series is assembled from. CLOSE is required.
+_OHLCV = ("price.open", "price.high", "price.low", "price.close", "price.volume",
+          "trading_volume", "CRYPTO_OPEN", "CRYPTO_HIGH", "CRYPTO_LOW",
+          "CRYPTO_PRICE", "CRYPTO_VOLUME")
+
+
+@dataclass(frozen=True)
+class PriceQuery:
+    entity_type: str
+    code: str
+    start: str
+    end: str
+    concepts: tuple[str, ...] = ()
+    prefer_source: str = ""
+
+
+@dataclass
+class Acquired:
+    rows: list[dict[str, Any]] = field(default_factory=list)
+    source_used: str = ""
+    degraded: bool = False
+    reason: str = ""
+
+
+class Acquirer(Protocol):
+    """Where a series comes from. Implementations must not change the contract."""
+
+    name: str
+
+    def acquire(
+        self, query: PriceQuery, concept_ids: Sequence[int], entity_id: int
+    ) -> Acquired | None: ...
+
+
+class StoredPriceAcquirer:
+    """Read already-landed rows (any source, deprecated price concepts allowed)."""
+
+    name = "stored"
+
+    def __init__(self, session: Any) -> None:
+        self._session = session
+
+    def acquire(
+        self, query: PriceQuery, concept_ids: Sequence[int], entity_id: int
+    ) -> Acquired | None:
+        from sqlalchemy import text
+
+        rows = self._session.execute(
+            text(
+                "select date, concept_id, value, source_used "
+                "from semantic_observations_all "
+                "where entity_id = :eid and entity_type = :etype "
+                "and concept_id = any(:cids) "
+                "and date >= :start and date <= :end "
+                "order by date asc"
+            ),
+            {
+                "eid": entity_id,
+                "etype": query.entity_type,
+                "cids": list(concept_ids),
+                "start": query.start,
+                "end": query.end,
+            },
+        ).mappings().all()
+        rows = [dict(r) for r in rows]
+        if not rows:
+            return Acquired(rows=[], reason="no stored rows in window")
+        counts: dict[str, int] = {}
+        for r in rows:
+            src = str(r.get("source_used") or "")
+            counts[src] = counts.get(src, 0) + 1
+        if query.prefer_source:
+            source = query.prefer_source
+        else:
+            source = max(counts, key=counts.get)
+        kept = [r for r in rows if str(r.get("source_used") or "") == source]
+        return Acquired(rows=kept, source_used=source)
+
+
+class FetchAcquirer:
+    """Ask the layer's own gap-fill path, if this deployment has fetchers.
+
+    The serving image is deliberately base-only; there is no fetcher installed.
+    A fetch attempt that cannot run is a *degradation with a reason*, never an
+    exception and never a fabricated point.
+    """
+
+    name = "fetch"
+
+    def __init__(self, session: Any) -> None:
+        self._session = session
+
+    def acquire(
+        self, query: PriceQuery, concept_ids: Sequence[int], entity_id: int
+    ) -> Acquired | None:
+        try:
+            from fd_open_data_mcp.fetch.gapfill import fill_gaps
+        except Exception as exc:  # noqa: BLE001
+            return Acquired(degraded=True, reason=f"fetch unavailable: {exc}")
+        try:
+            out = fill_gaps(
+                self._session, list(concept_ids)[0], query.entity_type,
+                entity_id, query.start, query.end,
+            )
+        except Exception as exc:  # noqa: BLE001 - a fetch failure is a gap
+            return Acquired(degraded=True, reason=f"fetch failed: {exc}")
+        points = out.get("points") if isinstance(out, dict) else None
+        rows = [
+            {"date": p.get("date"), "value": p.get("value"),
+             "source_used": p.get("source_used") or "fetch"}
+            for p in (points or [])
+        ]
+        return Acquired(rows=rows, source_used="fetch", degraded=bool(out.get("gaps")))
+
+
+class OntologyPriceService:
+    """Resolve ontology identities, run acquirers in order, pivot to bars."""
+
+    def __init__(self, session: Any, acquirers: Sequence[Acquirer] | None = None) -> None:
+        self._session = session
+        self._acquirers = list(acquirers) if acquirers is not None else [
+            StoredPriceAcquirer(session),
+            FetchAcquirer(session),
+        ]
+
+    def series(self, query: PriceQuery) -> dict[str, Any]:
+        entity = self._resolve_entity(query.entity_type, query.code)
+        if entity is None:
+            return {
+                "entity_type": query.entity_type, "code": query.code,
+                "bars": [], "error": "unknown_entity",
+            }
+        codes = query.concepts or _OHLCV
+        concept_ids, code_by_id = self._resolve_concepts(query.entity_type, codes)
+        if not concept_ids:
+            return {
+                "entity_type": query.entity_type, "code": query.code,
+                "bars": [], "error": "unknown_concept",
+            }
+
+        acquired = Acquired(rows=[], reason="no acquirer produced rows")
+        for acquirer in self._acquirers:
+            result = acquirer.acquire(query, concept_ids, int(entity["id"]))
+            if result is not None and result.rows:
+                acquired = result
+                break
+            if result is not None and result.degraded:
+                acquired = result
+
+        bars = pivot_bars(acquired.rows, code_by_id)
+        return {
+            "entity_type": query.entity_type,
+            "code": query.code,
+            "entity_id": int(entity["id"]),
+            "start": query.start,
+            "end": query.end,
+            "source_used": acquired.source_used,
+            "degraded": acquired.degraded,
+            "reason": acquired.reason or None,
+            "count": len(bars),
+            "bars": bars,
+        }
+
+    # ---- resolution ----
+
+    def _resolve_entity(self, entity_type: str, code: str) -> dict | None:
+        from sqlalchemy import text
+
+        row = self._session.execute(
+            text(
+                "select id, code, name_en, name_zh from entities "
+                "where entity_type = :t and code = :c order by id asc limit 1"
+            ),
+            {"t": entity_type, "c": code},
+        ).mappings().first()
+        return dict(row) if row else None
+
+    def _resolve_concepts(
+        self, entity_type: str, codes: Sequence[str]
+    ) -> tuple[list[int], dict[int, str]]:
+        """All ids for the requested codes, including deprecated price concepts.
+
+        Deprecation is a *public-face* policy. This internal trading read is the
+        documented exception: the stored price rows are exactly what it needs.
+        """
+        from sqlalchemy import text
+
+        rows = self._session.execute(
+            text(
+                "select id, code from concepts "
+                "where entity_type = any(:types) and code = any(:codes) "
+                "order by id asc"
+            ),
+            {"types": [entity_type, "symbol"], "codes": list(codes)},
+        ).mappings().all()
+        ids: list[int] = []
+        by_id: dict[int, str] = {}
+        for r in rows:
+            ids.append(int(r["id"]))
+            by_id[int(r["id"])] = str(r["code"])
+        return ids, by_id
+
+
+def pivot_bars(rows: Sequence[dict], code_by_id: dict[int, str]) -> list[dict]:
+    """Pivot observation rows into OHLCV bars keyed by date.
+
+    Only dates with a close emit a bar. Missing open/high/low collapse to the
+    close (the daily price family is often close-only); volume is absent unless
+    a volume concept was present. Never invents a row for a date with no data.
+    """
+    by_date: dict[str, dict[str, Decimal]] = {}
+    for row in rows:
+        code = code_by_id.get(int(row.get("concept_id", 0)))
+        if code is None or row.get("value") is None or not row.get("date"):
+            continue
+        field_name = _field_for(code)
+        if field_name is None:
+            continue
+        try:
+            value = Decimal(str(row["value"]))
+        except Exception:  # noqa: BLE001
+            continue
+        by_date.setdefault(str(row["date"])[:10], {})[field_name] = value
+
+    bars: list[dict] = []
+    for d in sorted(by_date):
+        values = by_date[d]
+        close = values.get("close")
+        if close is None:
+            continue
+        bars.append(
+            {
+                "date": d,
+                "open": float(values.get("open", close)),
+                "high": float(values.get("high", close)),
+                "low": float(values.get("low", close)),
+                "close": float(close),
+                "volume": float(values.get("volume", 0)),
+            }
+        )
+    return bars
+
+
+def _field_for(concept_code: str) -> str | None:
+    return {
+        "price.open": "open", "CRYPTO_OPEN": "open",
+        "price.high": "high", "CRYPTO_HIGH": "high",
+        "price.low": "low", "CRYPTO_LOW": "low",
+        "price.close": "close", "CRYPTO_PRICE": "close",
+        "price.volume": "volume", "trading_volume": "volume",
+        "CRYPTO_VOLUME": "volume",
+    }.get(concept_code)

@@ -131,6 +131,11 @@ def run_yfinance(command: str, params: dict) -> Any:
 
 
 def _run_yfinance_inner(yf, command: str, params: dict) -> Any:
+    if command == "download_daily":
+        # The daily price-history command the multi-asset price sources use.
+        # Distinct from the generic `download` so registering the crypto
+        # datasource does not overwrite the existing function's parameters.
+        return yf.download(**params)
     if command.startswith("ticker_"):
         method = command[len("ticker_"):]
         symbol = params.pop("symbol", None)

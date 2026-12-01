@@ -1805,6 +1805,50 @@ def fetch(concept_id: int, entity_type: str, entity_id: int, date: str) -> dict:
         s.close()
 
 
+
+@mcp.tool(annotations=annotations_for("price_series"))
+def price_series(
+    entity_type: str,
+    code: str,
+    start: str,
+    end: str,
+    concepts: list[str] | None = None,
+    source: str = "",
+) -> dict:
+    """Read a daily OHLCV price series by ontology identity (internal).
+
+    Unlike ``read_series``, this is the trading-domain read path: it resolves
+    entity/concept by ontology identity and reads the stored price family even
+    when the public face marks it deprecated. Acquisition is behind pluggable
+    acquirers (stored rows, then on-demand fetch when available); an unserved
+    window is a gap, never a fabricated price.
+
+    Args:
+        entity_type: ontology entity type (stock, crypto, fund, index)
+        code: entity code (AAPL, BTC, 600000)
+        start: window start, inclusive (YYYY-MM-DD)
+        end: window end, inclusive
+        concepts: optional concept codes; defaults to the price family
+        source: optional pinned source_used (default: most-rows source in window)
+    """
+    from fd_open_data_mcp.market_data.request import OntologyPriceService, PriceQuery
+
+    s = _session()
+    try:
+        return OntologyPriceService(s).series(
+            PriceQuery(
+                entity_type=entity_type,
+                code=code,
+                start=start,
+                end=end,
+                concepts=tuple(concepts or ()),
+                prefer_source=source,
+            )
+        )
+    finally:
+        s.close()
+
+
 # ─── Crawl planning ─────────────────────────────────────────────────────────
 @mcp.tool(annotations=annotations_for("plan_crawl"))
 def plan_crawl(

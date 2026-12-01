@@ -83,6 +83,10 @@ from fd_open_data_mcp.adapters import akshare as _akshare_adapters  # noqa: E402
 # ("get_indicator_data needs indicator + economy").
 from fd_open_data_mcp.adapters import wbgapi as _wbgapi_adapters  # noqa: E402,F401
 
+# Price-history adapters (multi-asset-trading): daily windows over
+# yfinance.download. Lazy w.r.t. yfinance itself, safe to import always.
+from fd_open_data_mcp.adapters import yfinance_prices as _yfinance_prices  # noqa: E402,F401
+
 # Load cnreport adapters (optional - requires fd-cn-report/cnreport_tools).
 # Guarded so environments without fd-cn-report (e.g. the scraw crawler image)
 # don't fail to import the whole adapters package; the cn-report source is
