@@ -58,6 +58,16 @@
       "notes": "检索与取数：list_*/semantic_*/graph_search/read/read_series/resolve_entity/四垂类读数/coverage 等。"
     },
     {
+      "group": "crawl_intake",
+      "level": "commercial",
+      "tools": [
+        "crawl_request",
+        "crawl_task",
+        "crawl_tasks"
+      ],
+      "notes": "self-serve-crawl-intake：owner 作用域提交/查看自己的抓取任务；写只落调用者自己的 custody，目标过安全闸，被拒零请求，不写 canonical。执行在 internal 运行面。"
+    },
+    {
       "group": "control",
       "level": "internal",
       "tools": [
@@ -119,6 +129,9 @@
   ],
   "rules": {
     "commercial_tools": [
+      "crawl_request",
+      "crawl_task",
+      "crawl_tasks",
       "ai_search",
       "coverage_report",
       "crossborder_merchant_status",
@@ -247,6 +260,24 @@
     ]
   },
   "tool_annotations": {
+    "crawl_request": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "crawl_task": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "crawl_tasks": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
     "add_entity": {
       "readOnlyHint": false,
       "destructiveHint": false,
@@ -776,5 +807,5 @@
       "openWorldHint": true
     }
   },
-  "max_consumer_tools": 36
+  "max_consumer_tools": 39
 }

@@ -55,6 +55,15 @@ from fd_open_data_mcp.platform_tools import register_platform_tools
 
 register_platform_tools(mcp)
 
+# Attach the self-serve crawl-intake tools (self-serve-crawl-intake): owner-scoped
+# submit / list / get of CrawlTasks. Commercial surface (safe by construction:
+# writes only the caller's own task row, safety-gated, never canonical). Actual
+# execution stays on the internal run plane; the control plane is not on the
+# execution critical path.
+from fd_open_data_mcp.intake_tools import register_crawl_intake_tools
+
+register_crawl_intake_tools(mcp)
+
 # Attach the crawl-visibility tools (add-crawl-visibility): on-demand
 # `crawl_status` snapshot, shared with the scan/digest watcher entrypoints.
 from fd_open_data_mcp.visibility_tools import register_visibility_tools

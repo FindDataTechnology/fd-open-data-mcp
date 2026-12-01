@@ -1,0 +1,86 @@
+"""Self-serve crawl-intake MCP tools (self-serve-crawl-intake, pack-facing).
+
+用户面（commercial 工具，pack 的 allowTools 只能取 commercial 集）：
+
+- ``crawl_request``  — 提交一条 CrawlTask（owner 作用域 + 目标安全闸 + 落自己 custody）
+- ``crawl_tasks``    — 列出自己名下的任务
+- ``crawl_task``     — 查自己某条任务
+
+安全边界（为什么申请面可以 commercial）：这些工具只写一条归属该 owner 的
+``crawl_tasks`` 行，落点由 CustodyProfile 决定、结构性不可能写 canonical 或他人
+store；被安全闸拒绝的目标落 blocked、零请求。**执行**（真正发请求抓取）不在此面，
+由平台侧的 internal 运行面（dispatcher/runner）消费 crawl_tasks 完成——控制面不
+在执行关键路径。
+
+身份：owner_kind/owner_id 由调用面（registry 网关按登录身份注入 / 或工具参数）
+给出；本模块只校验归属，不臆造身份。
+"""
+from __future__ import annotations
+
+import logging
+
+from fastmcp import FastMCP
+
+from fd_open_data_mcp.annotations import annotations_for
+from fd_open_data_mcp.db import get_database
+from fd_open_data_mcp.intake import (
+    submit_crawl_task, list_crawl_tasks, get_crawl_task,
+)
+
+logger = logging.getLogger(__name__)
+
+
+def register_crawl_intake_tools(mcp: FastMCP) -> None:
+    def _session():
+        return get_database().get_session()
+
+    @mcp.tool(annotations=annotations_for("crawl_request"))
+    def crawl_request(
+        owner_kind: str,
+        owner_id: str,
+        target_url: str | None = None,
+        fields: list[dict] | None = None,
+        source: str | None = None,
+        cadence: str | None = None,
+        label: str | None = None,
+    ) -> dict:
+        """提交一条自助抓取任务（CrawlTask）。
+
+        ``owner_kind`` ∈ wire / yizuo / internal；``owner_id`` 是该 owner 的身份
+        （wire=customer_ref、yizuo=用户 sub、internal=团队）。二选一：
+        - 抓一个陌生目标：给 ``target_url`` + ``fields``（[{name, selector, attr?}]）
+        - 用目录里已有源：给 ``source``（源名）
+        返回任务快照；被目标安全闸拒绝时 status='blocked' 并带 reason，不产生任何请求。
+        """
+        s = _session()
+        try:
+            snap = submit_crawl_task(
+                s, owner_kind=owner_kind, owner_id=owner_id,
+                target_spec={"url_template": target_url} if target_url else {},
+                extraction_spec=fields, cadence=cadence, source=source,
+                label=label)
+            s.commit()
+            return snap
+        finally:
+            s.close()
+
+    @mcp.tool(annotations=annotations_for("crawl_tasks"))
+    def crawl_tasks(owner_kind: str, owner_id: str, limit: int = 50) -> list[dict]:
+        """列出该 owner 名下的抓取任务（按创建时间倒序）。"""
+        s = _session()
+        try:
+            return list_crawl_tasks(s, owner_kind=owner_kind, owner_id=owner_id,
+                                    limit=limit)
+        finally:
+            s.close()
+
+    @mcp.tool(annotations=annotations_for("crawl_task"))
+    def crawl_task(owner_kind: str, owner_id: str, task_id: int) -> dict:
+        """查该 owner 名下某条任务的详情；不属于该 owner 返回 not_found。"""
+        s = _session()
+        try:
+            row = get_crawl_task(s, owner_kind=owner_kind, owner_id=owner_id,
+                                 task_id=task_id)
+            return row or {"status": "not_found"}
+        finally:
+            s.close()
