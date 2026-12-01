@@ -42,7 +42,7 @@ from typing import Iterable
 FACE_ENV = "FD_OPEN_DATA_FACE"
 
 #: Faces this server knows how to run. `full` is the implicit default.
-FACES = ("full", "public")
+FACES = ("full", "public", "consumer")
 
 #: The declaration file, shipped INSIDE the package so a source checkout and an
 #: installed wheel resolve the same path. It must be declared in
@@ -50,6 +50,12 @@ FACES = ("full", "public")
 #: wheel, and the face then refuses to start (which is the intended failure: a
 #: silently shrunken public face is worse than no public face).
 DEFAULT_DECLARATION = Path(__file__).resolve().parent / "tool-surface.public.json"
+
+#: The consumer face: the manifest's commercial set, shipped as an explicit
+#: declaration (same shape as the public one) so a reviewer can diff it. It is
+#: wider than `public` (commercial agents, not visitors) and narrower than
+#: `full` (no management, crawl-control, auth or scope tools).
+DEFAULT_CONSUMER_DECLARATION = Path(__file__).resolve().parent / "tool-surface.consumer.json"
 
 
 class FaceConfigError(RuntimeError):
@@ -187,7 +193,12 @@ def apply_face(mcp, face: str, declaration: dict | None = None) -> list[str]:
         set_active_face("full")
         return current
 
-    doc = declaration if declaration is not None else load_public_declaration()
+    if declaration is not None:
+        doc = declaration
+    elif face == "consumer":
+        doc = load_public_declaration(DEFAULT_CONSUMER_DECLARATION)
+    else:
+        doc = load_public_declaration()
     declared = declared_tool_names(doc)
     check_declared_against(declared, current)
 

@@ -1,0 +1,188 @@
+{
+  "schema": "mcp-tool-surface/v1",
+  "server": "open-data-consumer",
+  "entry_path": "/fd-open-data-mcp",
+  "description": "consumer face: the manifest commercial set only; management, crawl-control, auth and scope surfaces are excluded.",
+  "tools": [
+    {
+      "name": "ai_search",
+      "group": "read",
+      "why": "检索与取数：list_*/semantic_*/graph_search/read/read_series/resolve_entity/四垂类读数/coverage 等。"
+    },
+    {
+      "name": "coverage_report",
+      "group": "read",
+      "why": "检索与取数：list_*/semantic_*/graph_search/read/read_series/resolve_entity/四垂类读数/coverage 等。"
+    },
+    {
+      "name": "crossborder_merchant_status",
+      "group": "read",
+      "why": "检索与取数：list_*/semantic_*/graph_search/read/read_series/resolve_entity/四垂类读数/coverage 等。"
+    },
+    {
+      "name": "data_stats",
+      "group": "read",
+      "why": "检索与取数：list_*/semantic_*/graph_search/read/read_series/resolve_entity/四垂类读数/coverage 等。"
+    },
+    {
+      "name": "flower_company_financials",
+      "group": "read",
+      "why": "检索与取数：list_*/semantic_*/graph_search/read/read_series/resolve_entity/四垂类读数/coverage 等。"
+    },
+    {
+      "name": "flower_planted_area",
+      "group": "read",
+      "why": "检索与取数：list_*/semantic_*/graph_search/read/read_series/resolve_entity/四垂类读数/coverage 等。"
+    },
+    {
+      "name": "flower_price_series",
+      "group": "read",
+      "why": "检索与取数：list_*/semantic_*/graph_search/read/read_series/resolve_entity/四垂类读数/coverage 等。"
+    },
+    {
+      "name": "flower_trade",
+      "group": "read",
+      "why": "检索与取数：list_*/semantic_*/graph_search/read/read_series/resolve_entity/四垂类读数/coverage 等。"
+    },
+    {
+      "name": "flower_universe",
+      "group": "read",
+      "why": "检索与取数：list_*/semantic_*/graph_search/read/read_series/resolve_entity/四垂类读数/coverage 等。"
+    },
+    {
+      "name": "get_entity",
+      "group": "read",
+      "why": "检索与取数：list_*/semantic_*/graph_search/read/read_series/resolve_entity/四垂类读数/coverage 等。"
+    },
+    {
+      "name": "graph_search",
+      "group": "read",
+      "why": "检索与取数：list_*/semantic_*/graph_search/read/read_series/resolve_entity/四垂类读数/coverage 等。"
+    },
+    {
+      "name": "hotel_company_events",
+      "group": "read",
+      "why": "检索与取数：list_*/semantic_*/graph_search/read/read_series/resolve_entity/四垂类读数/coverage 等。"
+    },
+    {
+      "name": "hotel_kpi",
+      "group": "read",
+      "why": "检索与取数：list_*/semantic_*/graph_search/read/read_series/resolve_entity/四垂类读数/coverage 等。"
+    },
+    {
+      "name": "hotel_series",
+      "group": "read",
+      "why": "检索与取数：list_*/semantic_*/graph_search/read/read_series/resolve_entity/四垂类读数/coverage 等。"
+    },
+    {
+      "name": "hotel_universe",
+      "group": "read",
+      "why": "检索与取数：list_*/semantic_*/graph_search/read/read_series/resolve_entity/四垂类读数/coverage 等。"
+    },
+    {
+      "name": "list_bindings",
+      "group": "read",
+      "why": "检索与取数：list_*/semantic_*/graph_search/read/read_series/resolve_entity/四垂类读数/coverage 等。"
+    },
+    {
+      "name": "list_cnreport_rules",
+      "group": "read",
+      "why": "检索与取数：list_*/semantic_*/graph_search/read/read_series/resolve_entity/四垂类读数/coverage 等。"
+    },
+    {
+      "name": "list_concept_families",
+      "group": "read",
+      "why": "检索与取数：list_*/semantic_*/graph_search/read/read_series/resolve_entity/四垂类读数/coverage 等。"
+    },
+    {
+      "name": "list_concept_mappings",
+      "group": "read",
+      "why": "检索与取数：list_*/semantic_*/graph_search/read/read_series/resolve_entity/四垂类读数/coverage 等。"
+    },
+    {
+      "name": "list_concepts",
+      "group": "read",
+      "why": "检索与取数：list_*/semantic_*/graph_search/read/read_series/resolve_entity/四垂类读数/coverage 等。"
+    },
+    {
+      "name": "list_entities",
+      "group": "read",
+      "why": "检索与取数：list_*/semantic_*/graph_search/read/read_series/resolve_entity/四垂类读数/coverage 等。"
+    },
+    {
+      "name": "list_registry_entries",
+      "group": "read",
+      "why": "检索与取数：list_*/semantic_*/graph_search/read/read_series/resolve_entity/四垂类读数/coverage 等。"
+    },
+    {
+      "name": "list_relationships",
+      "group": "read",
+      "why": "检索与取数：list_*/semantic_*/graph_search/read/read_series/resolve_entity/四垂类读数/coverage 等。"
+    },
+    {
+      "name": "list_schedules",
+      "group": "read",
+      "why": "检索与取数：list_*/semantic_*/graph_search/read/read_series/resolve_entity/四垂类读数/coverage 等。"
+    },
+    {
+      "name": "price_series",
+      "group": "read",
+      "why": "检索与取数：list_*/semantic_*/graph_search/read/read_series/resolve_entity/四垂类读数/coverage 等。"
+    },
+    {
+      "name": "read",
+      "group": "read",
+      "why": "检索与取数：list_*/semantic_*/graph_search/read/read_series/resolve_entity/四垂类读数/coverage 等。"
+    },
+    {
+      "name": "read_series",
+      "group": "read",
+      "why": "检索与取数：list_*/semantic_*/graph_search/read/read_series/resolve_entity/四垂类读数/coverage 等。"
+    },
+    {
+      "name": "resolve_entity",
+      "group": "read",
+      "why": "检索与取数：list_*/semantic_*/graph_search/read/read_series/resolve_entity/四垂类读数/coverage 等。"
+    },
+    {
+      "name": "restaurant_company_events",
+      "group": "read",
+      "why": "检索与取数：list_*/semantic_*/graph_search/read/read_series/resolve_entity/四垂类读数/coverage 等。"
+    },
+    {
+      "name": "restaurant_company_financials",
+      "group": "read",
+      "why": "检索与取数：list_*/semantic_*/graph_search/read/read_series/resolve_entity/四垂类读数/coverage 等。"
+    },
+    {
+      "name": "restaurant_sampling_notices",
+      "group": "read",
+      "why": "检索与取数：list_*/semantic_*/graph_search/read/read_series/resolve_entity/四垂类读数/coverage 等。"
+    },
+    {
+      "name": "restaurant_series",
+      "group": "read",
+      "why": "检索与取数：list_*/semantic_*/graph_search/read/read_series/resolve_entity/四垂类读数/coverage 等。"
+    },
+    {
+      "name": "restaurant_universe",
+      "group": "read",
+      "why": "检索与取数：list_*/semantic_*/graph_search/read/read_series/resolve_entity/四垂类读数/coverage 等。"
+    },
+    {
+      "name": "semantic_search",
+      "group": "read",
+      "why": "检索与取数：list_*/semantic_*/graph_search/read/read_series/resolve_entity/四垂类读数/coverage 等。"
+    },
+    {
+      "name": "semantic_search_entities",
+      "group": "read",
+      "why": "检索与取数：list_*/semantic_*/graph_search/read/read_series/resolve_entity/四垂类读数/coverage 等。"
+    },
+    {
+      "name": "semantic_search_unified",
+      "group": "read",
+      "why": "检索与取数：list_*/semantic_*/graph_search/read/read_series/resolve_entity/四垂类读数/coverage 等。"
+    }
+  ]
+}

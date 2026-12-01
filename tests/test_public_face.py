@@ -123,6 +123,25 @@ def test_declaration_rejects_duplicates(tmp_path):
     assert "twice" in str(exc.value)
 
 
+def test_consumer_face_registers_exactly_the_commercial_set(mcp):
+    kept = set(apply_face(mcp, "consumer"))
+    doc = load_public_declaration(public_face.DEFAULT_CONSUMER_DECLARATION)
+    assert kept == set(declared_tool_names(doc))
+    # Read surface survives; management / crawl-control / auth / scope do not.
+    assert {"read", "read_series", "list_concepts", "data_stats"} <= kept
+    for gone in ("import_catalog", "plan_crawl", "auth_status", "scope_create", "policy_create"):
+        assert gone not in kept
+
+
+def test_consumer_face_does_not_narrow_data():
+    # Data narrowing is a public-face rule; commercial agents read the full store.
+    public_face.set_active_face("consumer")
+    try:
+        public_face.assert_concept_visible(session=None, concept_id=1)
+    finally:
+        public_face.set_active_face("full")
+
+
 def test_unknown_face_refuses_startup():
     with pytest.raises(FaceConfigError) as exc:
         resolve_face("bogus")
