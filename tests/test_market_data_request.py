@@ -120,3 +120,66 @@ def test_no_rows_is_an_empty_series_not_a_fake_price():
     )
     assert out["bars"] == []
     assert out["count"] == 0
+
+
+def test_http_acquirer_parses_yahoo(monkeypatch):
+    from fd_open_data_mcp.market_data.request import HttpPriceAcquirer
+
+    acq = HttpPriceAcquirer("http://proxy")
+    monkeypatch.setattr(acq, "_get", lambda url: {
+        "chart": {"result": [{
+            "timestamp": [1786665600],
+            "indicators": {"quote": [{"open": [306.0], "high": [307.49],
+                                      "low": [304.3], "close": [305.93],
+                                      "volume": [28229375]}]},
+        }]}
+    })
+    out = acq.acquire(
+        PriceQuery("stock", "AAPL", "2026-08-01", "2026-08-14"),
+        [1, 2], 52, {1: "price.close", 2: "price.open"},
+    )
+    assert out is not None and out.rows
+    by_code = {r["concept_id"]: r["value"] for r in out.rows}
+    assert by_code[1] == 305.93
+    assert by_code[2] == 306.0
+
+
+def test_http_acquirer_parses_coingecko(monkeypatch):
+    from fd_open_data_mcp.market_data.request import HttpPriceAcquirer
+
+    acq = HttpPriceAcquirer("http://proxy")
+    calls = []
+
+    def fake_get(url):
+        calls.append(url)
+        if "yahoo" in url:
+            return None
+        return {"prices": [[1786665600000, 60000.0]]}
+
+    monkeypatch.setattr(acq, "_get", fake_get)
+    out = acq.acquire(
+        PriceQuery("crypto", "BTC", "2026-08-01", "2026-08-14"),
+        [7], 73, {7: "CRYPTO_PRICE"},
+    )
+    assert out is not None and out.rows
+    assert out.rows[0]["value"] == 60000.0
+
+
+def test_http_acquirer_is_first_when_configured(monkeypatch):
+    import os
+    from fd_open_data_mcp.market_data.request import HttpPriceAcquirer, OntologyPriceService
+    from fd_open_data_mcp.market_data import request as req
+
+    acq = HttpPriceAcquirer("http://proxy")
+    monkeypatch.setattr(acq, "_get", lambda url: {
+        "chart": {"result": [{
+            "timestamp": [1786665600],
+            "indicators": {"quote": [{"close": [225.0]}]},
+        }]}
+    })
+    monkeypatch.setenv("FD_PRICE_PROXY", "http://proxy")
+    monkeypatch.setattr(req, "HttpPriceAcquirer", lambda _url: acq)
+    out = OntologyPriceService(_session([])).series(
+        PriceQuery("stock", "AAPL", "2026-08-01", "2026-08-14")
+    )
+    assert out["bars"] and out["bars"][-1]["close"] == 225.0

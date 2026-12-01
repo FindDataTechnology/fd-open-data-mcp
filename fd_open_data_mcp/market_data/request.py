@@ -59,7 +59,11 @@ class Acquirer(Protocol):
     name: str
 
     def acquire(
-        self, query: PriceQuery, concept_ids: Sequence[int], entity_id: int
+        self,
+        query: PriceQuery,
+        concept_ids: Sequence[int],
+        entity_id: int,
+        code_by_id: dict[int, str] | None = None,
     ) -> Acquired | None: ...
 
 
@@ -72,7 +76,10 @@ class StoredPriceAcquirer:
         self._session = session
 
     def acquire(
-        self, query: PriceQuery, concept_ids: Sequence[int], entity_id: int
+        self, query: PriceQuery,
+        concept_ids: Sequence[int],
+        entity_id: int,
+        code_by_id: dict[int, str] | None = None,
     ) -> Acquired | None:
         from sqlalchemy import text
 
@@ -122,7 +129,10 @@ class FetchAcquirer:
         self._session = session
 
     def acquire(
-        self, query: PriceQuery, concept_ids: Sequence[int], entity_id: int
+        self, query: PriceQuery,
+        concept_ids: Sequence[int],
+        entity_id: int,
+        code_by_id: dict[int, str] | None = None,
     ) -> Acquired | None:
         try:
             from fd_open_data_mcp.fetch.gapfill import fill_gaps
@@ -144,15 +154,181 @@ class FetchAcquirer:
         return Acquired(rows=rows, source_used="fetch", degraded=bool(out.get("gaps")))
 
 
+class HttpPriceAcquirer:
+    """Fetch daily OHLCV from a public market API through an egress proxy.
+
+    The serving image has no upstream fetchers, and the workspace's mihomo pool
+    is the sanctioned egress for blocked sources (Yahoo/Binance/CoinGecko).
+    Configuration is a proxy URL only; which upstream serves US vs crypto is a
+    property of this acquirer, not of the request layer.
+    """
+
+    name = "http"
+
+    _TTL_SECONDS = 300.0
+
+    def __init__(self, proxy_url: str) -> None:
+        self._proxy = proxy_url
+        self._cache: dict[tuple, tuple[float, list[dict]]] = {}
+
+    @property
+    def enabled(self) -> bool:
+        return bool(self._proxy)
+
+    def acquire(self, query, concept_ids, entity_id, code_by_id=None):
+        import time as _time
+
+        key = (query.entity_type, query.code, query.start, query.end)
+        cached = self._cache.get(key)
+        if cached and _time.time() - cached[0] < self._TTL_SECONDS:
+            rows = cached[1]
+        else:
+            rows = self._fetch(query, concept_ids, code_by_id or {})
+            if rows is None:
+                return Acquired(degraded=True, reason="http upstream unavailable")
+            self._cache[key] = (_time.time(), rows)
+        if not rows:
+            return Acquired(rows=[], reason="no rows from http upstream")
+        return Acquired(rows=rows, source_used="http")
+
+    def _fetch(self, query, concept_ids, code_by_id):
+        import json
+        from datetime import datetime, timezone
+
+        code = query.code.upper()
+        if query.entity_type == "crypto":
+            symbol = f"{code}-USD"
+            urls = [
+                f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}"
+                f"?period1={_epoch(query.start)}&period2={_epoch(query.end, end=True)}&interval=1d",
+                f"https://api.coingecko.com/api/v3/coins/{_coingecko_id(code)}/market_chart"
+                f"/range?vs_currency=usd&from={_epoch(query.start)}&to={_epoch(query.end, end=True)}",
+            ]
+        elif query.entity_type == "stock" and code.isalpha() and len(code) <= 5:
+            urls = [
+                f"https://query1.finance.yahoo.com/v8/finance/chart/{code}"
+                f"?period1={_epoch(query.start)}&period2={_epoch(query.end, end=True)}&interval=1d"
+            ]
+        else:
+            return None
+
+        by_field = {
+            _field_for(code_by_id.get(cid, "")): cid for cid in concept_ids
+            if _field_for(code_by_id.get(cid, "")) is not None
+        }
+        for url in urls:
+            bars = self._get_yahoo(url) or self._get_coingecko(url)
+            if not bars:
+                continue
+            rows: list[dict] = []
+            for d, ohlcv in bars:
+                for field, cid in by_field.items():
+                    value = ohlcv.get(field)
+                    if value is None:
+                        continue
+                    rows.append({"date": d, "concept_id": cid, "value": value,
+                                 "source_used": "http"})
+            if rows:
+                return rows
+        return []
+
+    def _get(self, url: str) -> dict | None:
+        """Stdlib HTTP (no extra dependency in the serving image)."""
+        import json
+        import urllib.request
+
+        handlers = []
+        if self._proxy:
+            handlers.append(
+                urllib.request.ProxyHandler({"http": self._proxy, "https": self._proxy})
+            )
+        opener = urllib.request.build_opener(*handlers)
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        try:
+            with opener.open(req, timeout=15) as resp:
+                if resp.status != 200:
+                    return None
+                return json.loads(resp.read().decode())
+        except Exception:  # noqa: BLE001 - an upstream failure is a gap
+            return None
+
+    def _get_yahoo(self, url: str):
+        from datetime import datetime, timezone
+
+        if "finance.yahoo.com" not in url:
+            return None
+        data = self._get(url)
+        try:
+            result = (data or {}).get("chart", {}).get("result") or []
+            if not result:
+                return None
+            r0 = result[0]
+            ts = r0.get("timestamp") or []
+            quote = ((r0.get("indicators") or {}).get("quote") or [{}])[0]
+            out = []
+            for i, t in enumerate(ts):
+                d = datetime.fromtimestamp(int(t), tz=timezone.utc).date().isoformat()
+                def val(name):
+                    arr = quote.get(name) or []
+                    return arr[i] if i < len(arr) else None
+                ohlcv = {"open": val("open"), "high": val("high"), "low": val("low"),
+                         "close": val("close"), "volume": val("volume")}
+                if ohlcv["close"] is None:
+                    continue
+                out.append((d, ohlcv))
+            return out
+        except Exception:  # noqa: BLE001
+            return None
+
+    def _get_coingecko(self, url: str):
+        from datetime import datetime, timezone
+
+        if "coingecko.com" not in url:
+            return None
+        data = self._get(url)
+        try:
+            prices = (data or {}).get("prices") or []
+            out = []
+            for ts, price in prices:
+                d = datetime.fromtimestamp(ts / 1000, tz=timezone.utc).date().isoformat()
+                out.append((d, {"close": price}))
+            return out
+        except Exception:  # noqa: BLE001
+            return None
+
+
+def _epoch(value: str, *, end: bool = False) -> int:
+    from datetime import datetime, timezone
+
+    try:
+        d = datetime.fromisoformat(str(value)[:10]).replace(tzinfo=timezone.utc)
+        return int(d.timestamp()) + (86400 if end else 0)
+    except ValueError:
+        return 0
+
+
+def _coingecko_id(code: str) -> str:
+    return {"BTC": "bitcoin", "ETH": "ethereum", "SOL": "solana", "BNB": "binancecoin",
+            "XRP": "ripple", "USDT": "tether"}.get(code, code.lower())
+
+
 class OntologyPriceService:
     """Resolve ontology identities, run acquirers in order, pivot to bars."""
 
     def __init__(self, session: Any, acquirers: Sequence[Acquirer] | None = None) -> None:
         self._session = session
-        self._acquirers = list(acquirers) if acquirers is not None else [
-            StoredPriceAcquirer(session),
-            FetchAcquirer(session),
-        ]
+        if acquirers is not None:
+            self._acquirers = list(acquirers)
+        else:
+            import os
+
+            http = HttpPriceAcquirer(os.environ.get("FD_PRICE_PROXY", ""))
+            # A configured egress proxy means fresh public data should win over
+            # the (possibly frozen) stored rows.
+            self._acquirers = ([http] if http.enabled else []) + [
+                StoredPriceAcquirer(session),
+                FetchAcquirer(session),
+            ]
 
     def series(self, query: PriceQuery) -> dict[str, Any]:
         entity = self._resolve_entity(query.entity_type, query.code)
@@ -171,7 +347,7 @@ class OntologyPriceService:
 
         acquired = Acquired(rows=[], reason="no acquirer produced rows")
         for acquirer in self._acquirers:
-            result = acquirer.acquire(query, concept_ids, int(entity["id"]))
+            result = acquirer.acquire(query, concept_ids, int(entity["id"]), code_by_id)
             if result is not None and result.rows:
                 acquired = result
                 break
