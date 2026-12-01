@@ -45,7 +45,7 @@ WRITES_STATE = {
     "scope_create", "scope_update", "scope_delete", "scope_bind_caller",
     "scope_unbind_caller",
     # concept-fetch: read-through cache writes, gap fill, forced refresh
-    "read", "read_series", "fetch",
+    "read", "read_series", "fetch", "price_series",
     # scheduled refresh
     "generate_refresh_schedules", "run_schedule",
     # crawl policy
@@ -53,6 +53,8 @@ WRITES_STATE = {
     "policy_delete", "policy_trigger_now",
     # crawl platform
     "platform_trigger", "platform_cancel_run", "platform_cancel_pending",
+    # self-serve crawl-intake: submit inserts a task row
+    "crawl_request",
     # identity pool: status applies the station timeout backstop
     "auth_status", "auth_request_login", "auth_launch_login",
 }
@@ -63,6 +65,7 @@ DESTRUCTIVE = {"scope_delete", "policy_delete"}
 #: Tools whose content comes from a live, non-enumerable external source.
 OPEN_WORLD = {
     "read", "read_series", "fetch", "run_schedule", "enumerate_wbgapi_indicators",
+    "price_series",
 }
 
 #: Tools that append a new row per call (or reject the second call), so a
@@ -72,6 +75,7 @@ NOT_IDEMPOTENT = {
     "scope_delete", "policy_delete", "fetch", "run_schedule", "policy_create",
     "policy_trigger_now", "platform_trigger", "platform_cancel_run",
     "platform_cancel_pending", "auth_request_login", "auth_launch_login",
+    "crawl_request",
 }
 
 

@@ -226,6 +226,10 @@
     "note": "判据=是否只读。只读检索/取数进 commercial；任何改注册表或触发抓取的进 internal。公开只读切面见 tool-surface.public.json。",
     "commercial_exemptions": [
       {
+        "tool": "crawl_request",
+        "reason": "self-serve-crawl-intake：只写一条归属调用者自己的 crawl_tasks 行，落点由 CustodyProfile 决定（结构性不写 canonical/他人），目标过安全闸、被拒零请求；真正执行在 internal 运行面，此面不抓取。"
+      },
+      {
         "tool": "read",
         "reason": "写透明记忆化缓存与 (scope, day) 命中计数，不改变面向用户的数据"
       },

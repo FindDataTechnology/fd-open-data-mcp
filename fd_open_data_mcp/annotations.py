@@ -192,6 +192,11 @@ TOOL_ANNOTATIONS: dict[str, dict[str, Any]] = {
     # result, so replay is not safe to treat as a no-op.
     "platform_cancel_run": dict(WRITE_NOT_IDEMPOTENT),
     "platform_cancel_pending": dict(WRITE_NOT_IDEMPOTENT),
+    # self-serve crawl-intake: submit inserts one task row per call (not replay-safe);
+    # list/get are read-only owner-scoped reads.
+    "crawl_request": dict(WRITE_NOT_IDEMPOTENT),
+    "crawl_tasks": dict(READ_ONLY),
+    "crawl_task": dict(READ_ONLY),
 
     # ── crawl visibility (visibility_tools.py) ─────────────────────────────
     "crawl_status": dict(READ_ONLY),
