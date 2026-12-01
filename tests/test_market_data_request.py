@@ -219,3 +219,26 @@ def test_cold_symbol_backfills_once_then_serves_stored(monkeypatch):
     assert first.rows == got.rows
     assert len(stored) == 1          # one row landed, not one per request
     assert len(fetches) == 1         # second request issued no upstream call
+
+
+def test_stored_tail_short_of_window_triggers_a_gap_fetch(monkeypatch):
+    """A stored window that stops before the requested end must not freeze the series."""
+    from fd_open_data_mcp.market_data.request import HttpPriceAcquirer
+
+    stored = [{"date": "2026-08-13", "concept_id": 1, "value": 220, "source_used": "http"}]
+    fetches = []
+
+    def fake_fetch(query, concept_ids, code_by_id):
+        fetches.append(query)
+        return [{"date": "2026-08-14", "concept_id": 1, "value": 225, "source_used": "http"}]
+
+    acq = HttpPriceAcquirer("http://proxy", session=object())
+    monkeypatch.setattr(acq, "_fetch", fake_fetch)
+    monkeypatch.setattr(acq, "_load_stored",
+                        lambda q, c, e: [r for r in stored if q.start <= r["date"] <= q.end])
+    monkeypatch.setattr(acq, "_persist", lambda rows, q, e: stored.extend(rows))
+
+    out = acq.acquire(PriceQuery("stock", "AAPL", "2026-08-01", "2026-08-14"), [1], 52)
+    assert [r["date"] for r in out.rows] == ["2026-08-13", "2026-08-14"]
+    assert fetches  # the missing tail was requested
+    assert len(stored) == 2  # new tail persisted, existing row untouched

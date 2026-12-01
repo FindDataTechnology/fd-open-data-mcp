@@ -188,11 +188,24 @@ class HttpPriceAcquirer:
             rows = cached[1]
         else:
             rows = self._load_stored(query, concept_ids, entity_id)
-            if not rows:
-                rows = self._fetch(query, concept_ids, code_by_id or {})
-                if rows is None:
-                    return Acquired(degraded=True, reason="http upstream unavailable")
-                self._persist(rows, query, entity_id)
+            # A stored window that stops short of the requested edges is a
+            # *partial* window (the tail arrived after the first backfill, or the
+            # request spans beyond it). Serving it as-is freezes the series at
+            # the first fetch — measured 2026-12-02: BTC quotes stuck at 11-21
+            # while the upstream had 12-01. Ask upstream for the missing tail;
+            # insert-only persistence keeps history intact.
+            if not rows or max(str(r["date"]) for r in rows) < query.end:
+                fetched = self._fetch(query, concept_ids, code_by_id or {})
+                if fetched is None:
+                    if not rows:
+                        return Acquired(degraded=True, reason="http upstream unavailable")
+                else:
+                    self._persist(fetched, query, entity_id)
+                    # Union, so a partial fetch still returns the stored history.
+                    merged = {(str(r["date"]), int(r["concept_id"])): r for r in rows}
+                    merged.update({(str(r["date"]), int(r["concept_id"])): r
+                                   for r in fetched})
+                    rows = sorted(merged.values(), key=lambda r: str(r["date"]))
             self._cache[key] = (_time.time(), rows)
         if not rows:
             return Acquired(rows=[], reason="no rows from http upstream")
