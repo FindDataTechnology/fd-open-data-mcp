@@ -1,0 +1,41 @@
+"""Delivery + usage finalization (crawl-intake 5.1/5.2)."""
+from __future__ import annotations
+
+import pytest
+
+from fd_open_data_mcp.custody import submit_task, finalize_delivery, build_usage_event
+from fd_open_data_mcp.models import CrawlTask
+
+
+def test_finalize_internal_delivers_and_records(session, tmp_path, monkeypatch):
+    monkeypatch.setenv("FD_TEAM_STORE_DIR", str(tmp_path))
+    task, _ = submit_task(session, owner_kind="internal", owner_id="team-a",
+                          target_spec={"url_template": "https://example.com"})
+    session.commit()
+
+    res = finalize_delivery(session, task.id, [{"v": 1}, {"v": 2}],
+                            bytes_written=42, duration_ms=10, outcome="ok")
+    session.commit()
+    row = session.get(CrawlTask, task.id)
+    assert row.status == "delivered" and row.outcome == "ok"
+    assert res["delivery"]["rows_written"] == 2
+    assert res["usage"]["payer"] == "none"
+    assert res["usage"]["rows"] == 2
+
+
+def test_finalize_wire_unwired_marks_failed(session):
+    task, _ = submit_task(session, owner_kind="wire", owner_id="c42",
+                          target_spec={"url_template": "https://example.com"})
+    session.commit()
+    with pytest.raises(NotImplementedError):
+        finalize_delivery(session, task.id, [{"v": 1}])
+    session.commit()
+    row = session.get(CrawlTask, task.id)
+    assert row.status == "failed" and row.outcome == "delivery_failed"
+
+
+def test_build_usage_event_shape():
+    ev = build_usage_event(owner_kind="internal", owner_id="t", task_id=3,
+                           rows=5, bytes_written=100, duration_ms=9, outcome="ok")
+    assert ev == {"owner_kind": "internal", "owner_id": "t", "task_id": 3,
+                  "rows": 5, "bytes": 100, "duration_ms": 9, "outcome": "ok"}

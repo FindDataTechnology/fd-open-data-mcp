@@ -143,3 +143,53 @@ def submit_task(session, *, owner_kind: str, owner_id: str,
     session.add(task)
     session.flush()
     return task, profile
+
+
+def build_usage_event(*, owner_kind: str, owner_id: str, task_id: int,
+                      rows: int, bytes_written: int, duration_ms: int,
+                      outcome: str) -> dict:
+    """一次抓取产出一条统一 usage 事件（crawl-usage）；各适配器翻译成各自账本。"""
+    return {
+        "owner_kind": owner_kind, "owner_id": owner_id, "task_id": task_id,
+        "rows": rows, "bytes": bytes_written, "duration_ms": duration_ms,
+        "outcome": outcome,
+    }
+
+
+def finalize_delivery(session, task_id: int, rows: Iterable[dict], *,
+                      bytes_written: int = 0, duration_ms: int = 0,
+                      outcome: str = "ok") -> dict:
+    """抓取完成后收口：投递到 owner custody、记 usage、落任务结局。
+
+    投递失败 SHALL 把任务标 failed 并保留原因，不静默吞掉。返回
+    ``{"task_id", "status", "delivery", "usage"}``。
+    """
+    from fd_open_data_mcp.models import CrawlTask
+
+    task = session.get(CrawlTask, task_id)
+    if task is None:
+        raise ValueError(f"crawl task {task_id} not found")
+    profile = resolve_custody(task.owner_kind, task.owner_id)
+    adapter = adapter_for(task.owner_kind)
+    rows = list(rows)
+
+    task.status = "running"
+    session.flush()
+    try:
+        delivery = adapter.deliver(profile, task.id, rows)
+        usage = adapter.record_usage(profile, build_usage_event(
+            owner_kind=task.owner_kind, owner_id=task.owner_id, task_id=task.id,
+            rows=len(rows), bytes_written=bytes_written,
+            duration_ms=duration_ms, outcome=outcome))
+    except Exception as exc:  # noqa: BLE001 — 交付失败必须落结局，不中断调用方
+        task.status = "failed"
+        task.outcome = "delivery_failed"
+        task.reason = f"delivery failed: {exc}"
+        session.flush()
+        raise
+    task.status = "delivered"
+    task.outcome = outcome
+    task.reason = None
+    session.flush()
+    return {"task_id": task.id, "status": task.status,
+            "delivery": delivery, "usage": usage}
