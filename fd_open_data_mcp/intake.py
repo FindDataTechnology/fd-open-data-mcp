@@ -52,6 +52,30 @@ def get_crawl_task(session, *, owner_kind: str, owner_id: str,
     return row.toDict()
 
 
+def read_crawl_result(session, *, owner_kind: str, owner_id: str,
+                      task_id: int, limit: int = 100, offset: int = 0) -> dict:
+    """读取一条 CrawlTask 的抓取产出（owner 作用域、分页）。
+
+    任务不属于该 owner 返回 ``{"status": "not_found"}``。仅 delivered 任务有行。
+    这是抓取数据的「调用面」：数据在交付时已落 ``crawl_result_rows``，重启不失。
+    """
+    from fd_open_data_mcp.models import CrawlTask, CrawlResultRow
+
+    task = session.get(CrawlTask, task_id)
+    if task is None or task.owner_kind != owner_kind or task.owner_id != owner_id:
+        return {"status": "not_found"}
+    limit = max(0, min(int(limit), 1000))
+    offset = max(0, int(offset))
+    q = (session.query(CrawlResultRow)
+         .filter(CrawlResultRow.task_id == task_id)
+         .order_by(CrawlResultRow.seq))
+    total = q.count()
+    rows = q.offset(offset).limit(limit).all()
+    return {"status": task.status, "task_id": task_id, "total": total,
+            "offset": offset, "limit": limit,
+            "rows": [r.data for r in rows]}
+
+
 # ── A 档：授权使用已登记源 ──────────────────────────────────────────────────
 def authorize_source_use(owner_kind: str, owner_id: str, source: str,
                          authorized_sources) -> bool:

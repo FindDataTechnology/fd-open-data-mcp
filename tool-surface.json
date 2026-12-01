@@ -63,7 +63,8 @@
       "tools": [
         "crawl_request",
         "crawl_task",
-        "crawl_tasks"
+        "crawl_tasks",
+        "crawl_result"
       ],
       "notes": "self-serve-crawl-intake：owner 作用域提交/查看自己的抓取任务；写只落调用者自己的 custody，目标过安全闸，被拒零请求，不写 canonical。执行在 internal 运行面。"
     },
@@ -132,6 +133,7 @@
       "crawl_request",
       "crawl_task",
       "crawl_tasks",
+      "crawl_result",
       "ai_search",
       "coverage_report",
       "crossborder_merchant_status",
@@ -277,6 +279,12 @@
       "openWorldHint": false
     },
     "crawl_tasks": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "crawl_result": {
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -811,5 +819,5 @@
       "openWorldHint": true
     }
   },
-  "max_consumer_tools": 39
+  "max_consumer_tools": 40
 }

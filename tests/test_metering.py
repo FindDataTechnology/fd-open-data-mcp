@@ -40,3 +40,21 @@ def test_build_usage_event_shape():
                            rows=5, bytes_written=100, duration_ms=9, outcome="ok")
     assert ev == {"owner_kind": "internal", "owner_id": "t", "task_id": 3,
                   "rows": 5, "bytes": 100, "duration_ms": 9, "outcome": "ok"}
+
+
+def test_delivery_persists_rows_and_is_readable(session, tmp_path, monkeypatch):
+    from fd_open_data_mcp.intake import read_crawl_result
+    monkeypatch.setenv("FD_TEAM_STORE_DIR", str(tmp_path))
+    task, _ = submit_task(session, owner_kind="internal", owner_id="team-a",
+                          target_spec={"url_template": "https://example.com"})
+    session.commit()
+    finalize_delivery(session, task.id, [{"v": 1}, {"v": 2}, {"v": 3}])
+    session.commit()
+
+    out = read_crawl_result(session, owner_kind="internal", owner_id="team-a",
+                            task_id=task.id, limit=2, offset=1)
+    assert out["status"] == "delivered" and out["total"] == 3
+    assert out["rows"] == [{"v": 2}, {"v": 3}]
+    # 跨 owner 读取被拒
+    assert read_crawl_result(session, owner_kind="internal", owner_id="team-b",
+                             task_id=task.id)["status"] == "not_found"

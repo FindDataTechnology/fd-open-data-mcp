@@ -197,6 +197,7 @@ TOOL_ANNOTATIONS: dict[str, dict[str, Any]] = {
     "crawl_request": dict(WRITE_NOT_IDEMPOTENT),
     "crawl_tasks": dict(READ_ONLY),
     "crawl_task": dict(READ_ONLY),
+    "crawl_result": dict(READ_ONLY),
 
     # ── crawl visibility (visibility_tools.py) ─────────────────────────────
     "crawl_status": dict(READ_ONLY),

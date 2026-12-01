@@ -24,7 +24,7 @@ from fastmcp import FastMCP
 from fd_open_data_mcp.annotations import annotations_for
 from fd_open_data_mcp.db import get_database
 from fd_open_data_mcp.intake import (
-    submit_crawl_task, list_crawl_tasks, get_crawl_task,
+    submit_crawl_task, list_crawl_tasks, get_crawl_task, read_crawl_result,
 )
 
 logger = logging.getLogger(__name__)
@@ -82,5 +82,20 @@ def register_crawl_intake_tools(mcp: FastMCP) -> None:
             row = get_crawl_task(s, owner_kind=owner_kind, owner_id=owner_id,
                                  task_id=task_id)
             return row or {"status": "not_found"}
+        finally:
+            s.close()
+
+    @mcp.tool(annotations=annotations_for("crawl_result"))
+    def crawl_result(owner_kind: str, owner_id: str, task_id: int,
+                     limit: int = 100, offset: int = 0) -> dict:
+        """读取该 owner 某条任务抓到的数据（owner 作用域、分页，最多 1000/页）。
+
+        这是抓取产出的调用面：交付时行已持久化，重启不失。只返回该 owner
+        自己的任务；他人任务返回 not_found。
+        """
+        s = _session()
+        try:
+            return read_crawl_result(s, owner_kind=owner_kind, owner_id=owner_id,
+                                     task_id=task_id, limit=limit, offset=offset)
         finally:
             s.close()

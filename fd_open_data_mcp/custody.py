@@ -217,6 +217,12 @@ def finalize_delivery(session, task_id: int, rows: Iterable[dict], *,
         task.reason = f"delivery failed: {exc}"
         session.flush()
         raise
+    # Durable, callable home: persist rows so `crawl_result` can serve them back
+    # (custody adapters may write to ephemeral files; this table survives restarts).
+    from fd_open_data_mcp.models import CrawlResultRow
+    session.query(CrawlResultRow).filter(CrawlResultRow.task_id == task.id).delete()
+    for i, row in enumerate(rows):
+        session.add(CrawlResultRow(task_id=task.id, seq=i, data=row))
     task.status = "delivered"
     task.outcome = outcome
     task.reason = None

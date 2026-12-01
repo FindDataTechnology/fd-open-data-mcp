@@ -1297,6 +1297,28 @@ class CrawlItem(Base):
         return {"run_id": self.run_id, "idx": self.idx, "payload": self.payload}
 
 
+class CrawlResultRow(Base):
+    """Delivered rows of a CrawlTask (crawl_result_rows), keyed (task_id, seq).
+
+    The durable, callable home of self-serve crawl output: the control plane
+    writes rows here at delivery (alongside the custody adapter), and the
+    owner-scoped `crawl_result` read tool serves them back. Owner isolation is
+    enforced by joining crawl_tasks (owner_kind/owner_id); this table itself
+    carries no cross-owner query path. Canonical observations never live here.
+    """
+    __tablename__ = "crawl_result_rows"
+    __table_args__ = (
+        PrimaryKeyConstraint("task_id", "seq", name="crawl_result_rows_pkey"),
+    )
+    task_id = Column(Bigint, ForeignKey("crawl_tasks.id", ondelete="CASCADE"),
+                     nullable=False)
+    seq = Column(Integer, nullable=False)
+    data = Column(JSONB, nullable=False)
+
+    def toDict(self) -> dict:
+        return {"seq": self.seq, "data": self.data}
+
+
 class PendingRun(Base):
     """A requested-but-not-yet-executed platform run. Control planes (panel /
     MCP tools) INSERT; the site dispatcher atomically claims (status pending ->
