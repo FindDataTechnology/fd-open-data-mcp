@@ -112,19 +112,33 @@ def adapter_for(owner_kind: str) -> CustodyAdapter:
 def submit_task(session, *, owner_kind: str, owner_id: str,
                 target_spec: dict, extraction_spec=None, cadence=None,
                 source=None, label=None):
-    """intake 接缝：解析 custody → 落一条 CrawlTask 行并返回。
+    """intake 接缝：解析 custody → 过目标安全闸 → 落一条 CrawlTask 行并返回。
 
-    只做登记，不触发采集（安全闸与调度是后续任务）。调用方持有 session 事务。
+    A 档（``source`` 指向已登记源）跳过目标闸；B 档（``target_spec`` 带 URL）在
+    登记时即过闸——被拒目标落 ``status='blocked'``，不产生任何运行请求，闭环
+    「被拒目标零请求」。安全闸只判定 + 给出待连接 IP；真正「锁 IP 连接」在 fetch
+    层接线。调用方持有 session 事务。
     """
     from fd_open_data_mcp.models import CrawlTask
+    from fd_open_data_mcp.target_safety import check_url_static
 
     profile = resolve_custody(owner_kind, owner_id)
+
+    status, reason, verdict = "submitted", None, None
+    url = (target_spec or {}).get("url_template")
+    if source is None and url:
+        # 登记时只做 scheme + 字面 IP 判定；域名解析与「锁 IP 连接」在执行前
+        # 的 check_target 执行（避免登记期解析的 TOCTOU，也保持流水线快）。
+        verdict = check_url_static(url)
+        if not verdict["ok"]:
+            status, reason = "blocked", verdict["reason"]
+
     task = CrawlTask(
         owner_kind=owner_kind, owner_id=owner_id, label=label,
         source=source, target_spec=target_spec,
         extraction_spec=extraction_spec, cadence=cadence,
         destination=profile.destination, payer=profile.payer,
-        status="submitted",
+        status=status, reason=reason, safety_verdict=verdict,
     )
     session.add(task)
     session.flush()

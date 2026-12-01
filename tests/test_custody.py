@@ -80,3 +80,45 @@ def test_unwired_adapters_raise_not_silently_swallow():
     for kind in ("wire", "yizuo"):
         with pytest.raises(NotImplementedError):
             adapter_for(kind).deliver(resolve_custody(kind, "x"), 1, [])
+
+
+def test_submit_blocks_bad_scheme(session):
+    task, _ = submit_task(
+        session, owner_kind="internal", owner_id="team-a",
+        target_spec={"url_template": "file:///etc/passwd"},
+    )
+    session.commit()
+    row = session.get(CrawlTask, task.id)
+    assert row.status == "blocked" and row.reason == "scheme"
+    assert row.safety_verdict["ok"] is False
+
+
+def test_submit_blocks_literal_private_ip(session):
+    task, _ = submit_task(
+        session, owner_kind="internal", owner_id="team-a",
+        target_spec={"url_template": "http://169.254.169.254/latest"},
+    )
+    session.commit()
+    row = session.get(CrawlTask, task.id)
+    assert row.status == "blocked" and row.reason.startswith("ssrf")
+
+
+def test_submit_allows_domain_deferring_resolution(session):
+    task, _ = submit_task(
+        session, owner_kind="internal", owner_id="team-a",
+        target_spec={"url_template": "https://example.com/data"},
+    )
+    session.commit()
+    row = session.get(CrawlTask, task.id)
+    assert row.status == "submitted"
+    assert row.safety_verdict["deferred_resolution"] is True
+
+
+def test_submit_a_tier_skips_target_gate(session):
+    task, _ = submit_task(
+        session, owner_kind="internal", owner_id="team-a",
+        target_spec={}, source="cn-stats",
+    )
+    session.commit()
+    row = session.get(CrawlTask, task.id)
+    assert row.status == "submitted" and row.source == "cn-stats"
