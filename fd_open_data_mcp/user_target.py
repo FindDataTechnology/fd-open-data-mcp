@@ -20,7 +20,9 @@ import html.parser
 import urllib.parse
 from typing import Optional
 
-from fd_open_data_mcp.target_safety import check_target, check_redirect
+from fd_open_data_mcp.target_safety import (
+    check_target, check_redirect, robots_allows,
+)
 
 _MAX_REDIRECTS = 5
 
@@ -155,7 +157,8 @@ def extract_fields(html: str, spec) -> dict:
 # ── 抓取 + 逐跳复核定重定向 ─────────────────────────────────────────────────
 def fetch_and_extract(target_spec: dict, extraction_spec,
                       *, client=None, proxy_client=None,
-                      owner_kind=None, owner_id=None) -> dict:
+                      owner_kind=None, owner_id=None,
+                      respect_robots: bool = True) -> dict:
     """抓一个用户目标并按规格抽取。返回 ``{"ok", "rows"|"reason", "url"}``。
 
     ``client`` 是 httpx.Client（测试注入 MockTransport）；``proxy_client`` 给出时
@@ -182,6 +185,16 @@ def fetch_and_extract(target_spec: dict, extraction_spec,
                               timeout=30.0)
     try:
         current = url
+        if respect_robots:
+            p = urllib.parse.urlparse(url)
+            robots_url = f"{p.scheme}://{p.netloc}/robots.txt"
+            try:
+                rb = client.get(robots_url)
+                if rb.status_code == 200 and not robots_allows(
+                        p.path or "/", rb.text):
+                    return {"ok": False, "reason": "robots", "url": url}
+            except Exception:  # robots 拿不到按放行处理（保守不阻断合法目标）
+                pass
         for _ in range(_MAX_REDIRECTS + 1):
             resp = client.get(current)
             if resp.is_redirect:

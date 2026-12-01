@@ -76,3 +76,23 @@ def test_bad_scheme_blocked():
     res = fetch_and_extract({"url_template": "file:///etc/passwd"}, SPEC,
                             client=_client(lambda r: httpx.Response(200, text="")))
     assert not res["ok"] and res["reason"] == "scheme"
+
+
+def test_robots_disallow_blocks():
+    def handler(req):
+        if str(req.url).endswith("/robots.txt"):
+            return httpx.Response(200, text="User-agent: *\nDisallow: /page\n")
+        return httpx.Response(200, text=HTML)
+    res = fetch_and_extract({"url_template": "http://8.8.8.8/page"}, SPEC,
+                            client=_client(handler))
+    assert not res["ok"] and res["reason"] == "robots"
+
+
+def test_robots_can_be_disabled():
+    def handler(req):
+        if str(req.url).endswith("/robots.txt"):
+            return httpx.Response(200, text="User-agent: *\nDisallow: /page\n")
+        return httpx.Response(200, text=HTML)
+    res = fetch_and_extract({"url_template": "http://8.8.8.8/page"}, SPEC,
+                            client=_client(handler), respect_robots=False)
+    assert res["ok"]
