@@ -494,7 +494,12 @@ def judge_divergence(session, reg, today: dt.date, threshold_pct: float) -> tupl
     owner_decl = reg.get(family_owner)
     candidates = [
         d for d in reg.sources.values()
-        if "stock" in d.instrument_types and d.source_id != family_owner
+        # Only sources that claim *this* family (or claim none, i.e. pure
+        # comparison sources like akshare) belong in the cross-source check.
+        # A source that prefers another family (e.g. us_polygon_daily →
+        # price.us_equity.daily) is not an alternate caliber for CN stock.
+        if ("stock" in d.instrument_types and d.source_id != family_owner
+                and ("price.stock.daily" in d.preferred_for or not d.preferred_for))
     ]
     if not candidates:
         return [], {"note": "only one stock source registered; nothing to cross-check"}
