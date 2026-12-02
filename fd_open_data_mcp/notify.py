@@ -99,15 +99,29 @@ def _dispatch_email(ch, message, subject, smtp_send) -> dict:
 
 
 def notify(*, message: str, channels: list[dict], subject: str | None = None,
+           owner_kind: str | None = None, owner_id: str | None = None,
+           channel_resolver=None,
            http_post: HttpPost | None = None, smtp_send=None) -> dict:
     """按通道逐条投递，返回每条结局。
 
-    ``channels`` 每项 ``{channel: webhook|im|email, ...}``（来自该 owner 数据流
-    的 delivery_targets）。返回 ``{"results": [...], "sent", "failed", "skipped"}``。
+    ``channels`` 每项 ``{channel: webhook|im|email, ...}``。若 ``channels`` 为空
+    且给了 ``owner_kind/owner_id``，按 owner 解析其绑定通道（经平台通道索引；
+    ships-dark 未配置则空 → 如实记 skipped:not_bound，绝不误发）。
+    返回 ``{"results": [...], "sent", "failed", "skipped"}``。
     """
     http_post = http_post or _default_http_post
     smtp_send = smtp_send or _default_smtp_send
+    if not channels and owner_kind is not None and owner_id is not None:
+        resolver = channel_resolver
+        if resolver is None:
+            from fd_open_data_mcp.channel_bindings import resolve_owner_channels as resolver
+        try:
+            channels = resolver(owner_kind, owner_id) or []
+        except Exception:  # noqa: BLE001 — index failure ⇒ notify nothing, honest
+            channels = []
     results = []
+    if owner_kind is not None and owner_id is not None and not channels:
+        results.append({"channel": "im", "status": "skipped", "reason": "not_bound"})
     for ch in channels or []:
         kind = (ch or {}).get("channel")
         if kind == "webhook":

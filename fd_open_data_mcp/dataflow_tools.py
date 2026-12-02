@@ -103,10 +103,11 @@ def register_dataflow_tools(mcp: FastMCP) -> None:
 
     @mcp.tool(annotations=annotations_for("notify"))
     def notify(owner_kind: str, owner_id: str, message: str,
-               channels: list[dict], subject: str | None = None) -> dict:
-        """把一条消息投递到声明通道（租户 IM binding / 内部 webhook / 可选邮件）。
+               channels: list[dict] | None = None, subject: str | None = None) -> dict:
+        """把一条消息投递到声明通道；未给通道时按 owner 解析其绑定的 IM 通道。
 
-        逐条记结局（sent/failed/skipped）；单条失败不阻塞其它。未配置的通道如实
-        报 skipped，不冒充已发送。
+        逐条记结局（sent/failed/skipped）；未绑定的 owner 记 `skipped:not_bound`
+        （绝不误发）。未配置的通道如实报 skipped，不冒充已发送。
         """
-        return _notify(message=message, channels=channels or [], subject=subject)
+        return _notify(message=message, channels=channels or [], subject=subject,
+                       owner_kind=owner_kind, owner_id=owner_id)
