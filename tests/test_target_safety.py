@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 from fd_open_data_mcp.target_safety import (
-    check_target, check_redirect, robots_allows,
+    check_target, check_redirect, check_url_static, robots_allows,
 )
 
 
@@ -69,3 +69,26 @@ def test_robots_disallow():
     assert robots_allows("/private/x", robots) is False
     assert robots_allows("/public", robots) is True
     assert robots_allows("/private", "") is True  # 无 robots = 放行
+
+
+# ── B 档准入：登记时只查 scheme + 字面 IP，域名留待执行前解析 ──────────────────
+def test_registration_static_gate_blocks_literals_but_defers_domains():
+    # 字面私网/回环/元数据 IP 在登记时就拦，不必等到执行。
+    for url, why in (
+        ("http://10.0.0.5/a", "ssrf:private"),
+        ("http://127.0.0.1/a", "ssrf:loopback"),
+        ("http://169.254.169.254/a", "ssrf:metadata"),
+    ):
+        v = check_url_static(url)
+        assert not v["ok"] and v["reason"] == why
+    assert check_url_static("file:///etc/passwd")["reason"] == "scheme"
+    # 域名不解析：登记阶段放行并标记延后，解析发生在执行前 check_target。
+    ok = check_url_static("https://data.example.com/x")
+    assert ok["ok"] and ok["resolved_ips"] == [] and ok["deferred_resolution"] is True
+
+
+def test_link_local_multicast_and_reserved_blocked():
+    # B 档用户目标可能指向设备/组播/保留段，全部按 ssrf 拒。
+    for ip in ("169.254.1.1", "224.0.0.1", "240.0.0.1", "0.0.0.0", "fd00::1"):
+        v = check_target("http://x.test/", resolver=_res([ip]))
+        assert not v["ok"] and v["reason"].startswith("ssrf"), (ip, v)
