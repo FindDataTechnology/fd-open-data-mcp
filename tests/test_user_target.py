@@ -96,3 +96,83 @@ def test_robots_can_be_disabled():
     res = fetch_and_extract({"url_template": "http://8.8.8.8/page"}, SPEC,
                             client=_client(handler), respect_robots=False)
     assert res["ok"]
+
+
+class _FakeProxy:
+    """Records the acquire/release contract; returns a leased upstream."""
+
+    def __init__(self):
+        from fd_open_data_mcp.proxy.injection import Acquisition
+        self.acq = Acquisition(upstream_url="http://proxy.local:8080",
+                               addr_id=7, provider="p1")
+        self.releases = []
+
+    def acquire(self, source, exclude=None):
+        self.source = source
+        return self.acq
+
+    def release(self, source, addr_id, provider, outcome):
+        self.releases.append((source, addr_id, provider, outcome))
+
+
+def _patch_httpx_client(monkeypatch, handler):
+    """fetch_and_extract 自建 client 时套上 MockTransport，不出网。"""
+    Real = httpx.Client
+
+    def factory(*args, **kwargs):
+        return Real(transport=httpx.MockTransport(handler),
+                    follow_redirects=False)
+
+    monkeypatch.setattr(httpx, "Client", factory)
+
+
+def test_fetch_releases_egress_on_success(monkeypatch):
+    _patch_httpx_client(monkeypatch, lambda req: httpx.Response(200, text=HTML))
+    proxy = _FakeProxy()
+    res = fetch_and_extract({"url_template": "http://8.8.8.8/page"}, SPEC,
+                            proxy_client=proxy, owner_kind="internal",
+                            owner_id="team-a")
+    assert res["ok"]
+    assert proxy.releases == [("intake:internal:team-a:8.8.8.8", 7, "p1", "ok")]
+
+
+def test_fetch_releases_egress_on_failure(monkeypatch):
+    def handler(req):
+        if str(req.url).endswith("/robots.txt"):
+            return httpx.Response(200, text="")
+        raise httpx.ConnectError("boom", request=req)
+
+    _patch_httpx_client(monkeypatch, handler)
+    proxy = _FakeProxy()
+    with pytest.raises(httpx.ConnectError):
+        fetch_and_extract({"url_template": "http://8.8.8.8/page"}, SPEC,
+                          proxy_client=proxy, owner_kind="internal",
+                          owner_id="team-a")
+    # 传输失败记 transient，D4 连续失败熔断才能在 B 档触发
+    assert proxy.releases == [("intake:internal:team-a:8.8.8.8", 7, "p1",
+                               "transient")]
+
+
+def test_fetch_releases_blocked_outcome_for_policy_reject(monkeypatch):
+    def handler(req):
+        if str(req.url).endswith("/page"):
+            return httpx.Response(302, headers={"location": "http://10.0.0.1/x"})
+        return httpx.Response(200, text="")
+
+    _patch_httpx_client(monkeypatch, handler)
+    proxy = _FakeProxy()
+    res = fetch_and_extract({"url_template": "http://8.8.8.8/page"}, SPEC,
+                            proxy_client=proxy, owner_kind="internal",
+                            owner_id="team-a")
+    assert res["reason"].startswith("ssrf")
+    assert proxy.releases[-1][-1] == "blocked"
+
+
+def test_fetch_ships_dark_is_clean_noop(monkeypatch):
+    from fd_open_data_mcp.proxy.injection import proxy_client
+    monkeypatch.delenv("FD_PROXY_FORWARDER", raising=False)
+    _patch_httpx_client(monkeypatch, lambda req: httpx.Response(200, text=HTML))
+    res = fetch_and_extract({"url_template": "http://8.8.8.8/page"}, SPEC,
+                            proxy_client=proxy_client, owner_kind="internal",
+                            owner_id="team-a")
+    assert res["ok"]  # direct sentinel；release 在未配置时 no-op，不出网

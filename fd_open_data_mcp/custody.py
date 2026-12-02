@@ -163,6 +163,15 @@ def submit_task(session, *, owner_kind: str, owner_id: str,
         if not verdict["ok"]:
             status, reason = "blocked", verdict["reason"]
 
+    # B 档没有 manifest 兜底抽取，规格必须在准入时就结构可用——否则执行到
+    # fetch 才抛 ValueError，任务永远不会被标结局（crawl-intake D3）。
+    if source is None and status == "submitted":
+        from fd_open_data_mcp.user_target import validate_extraction_spec
+        try:
+            validate_extraction_spec(extraction_spec)
+        except ValueError as exc:
+            status, reason = "blocked", f"extraction: {exc}"
+
     task = CrawlTask(
         owner_kind=owner_kind, owner_id=owner_id, label=label,
         source=source, target_spec=target_spec,

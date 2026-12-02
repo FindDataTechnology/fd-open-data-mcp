@@ -116,3 +116,33 @@ def test_run_crawl_task_a_tier_delegates(session):
     session.commit()
     out = run_crawl_task(session, snap["id"])
     assert out["status"] == "delegated_to_source_scheduler"
+
+
+def test_missing_extraction_spec_rejected_at_intake(session):
+    from fd_open_data_mcp.intake import run_crawl_task
+    snap = submit_crawl_task(
+        session, owner_kind="internal", owner_id="team-a",
+        target_spec={"url_template": "http://8.8.8.8/page"})
+    session.commit()
+    assert snap["status"] == "blocked"
+    assert snap["reason"].startswith("extraction")
+    # 准入已拒：执行面短路返回 blocked，绝不抛未捕获 ValueError
+    out = run_crawl_task(session, snap["id"])
+    assert out["status"] == "blocked"
+
+
+def test_run_legacy_task_without_extraction_marks_failed(session):
+    """存量行在本闸之前已准入：执行前兜底，落 failed 而不是抛穿。"""
+    from fd_open_data_mcp.intake import run_crawl_task
+    from fd_open_data_mcp.models import CrawlTask
+    task = CrawlTask(
+        owner_kind="internal", owner_id="team-a", source=None,
+        target_spec={"url_template": "http://8.8.8.8/page"},
+        extraction_spec=None, destination="team:team-a", payer="none",
+        status="submitted")
+    session.add(task)
+    session.flush()
+    out = run_crawl_task(session, task.id)
+    assert out["status"] == "failed"
+    assert out["reason"].startswith("extraction")
+    assert session.get(CrawlTask, task.id).status == "failed"
