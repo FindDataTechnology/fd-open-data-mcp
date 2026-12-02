@@ -42,3 +42,21 @@ def test_notify_owner_unbound_is_skipped_not_bound(monkeypatch):
     out = notify(message="hi", channels=[], owner_kind="wire", owner_id="c42",
                  channel_resolver=lambda k, i: [])
     assert out["skipped"] == 1 and out["results"][0]["reason"] == "not_bound"
+
+
+def test_notify_owner_endpoint_delegates(monkeypatch):
+    monkeypatch.setenv("FD_OWNER_NOTIFY_URL", "https://paas/api/bots/relay/owner")
+    seen = {}
+    def hp(url, body, headers):
+        seen["url"] = url
+        return 200
+    out = notify(message="hi", channels=[], owner_kind="wire", owner_id="c42",
+                 http_post=hp)
+    assert out["sent"] == 1 and seen["url"].endswith("/api/bots/relay/owner")
+
+
+def test_notify_owner_endpoint_failure(monkeypatch):
+    monkeypatch.setenv("FD_OWNER_NOTIFY_URL", "https://paas/api/bots/relay/owner")
+    out = notify(message="hi", channels=[], owner_kind="wire", owner_id="c42",
+                 http_post=lambda *a: 503)
+    assert out["failed"] == 1

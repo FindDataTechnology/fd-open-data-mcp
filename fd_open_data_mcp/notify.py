@@ -111,6 +111,28 @@ def notify(*, message: str, channels: list[dict], subject: str | None = None,
     """
     http_post = http_post or _default_http_post
     smtp_send = smtp_send or _default_smtp_send
+    # Preferred managed path: delegate the whole owner notification to the platform
+    # owner-notify endpoint (paas /api/bots/relay/owner → relaySendForOwner → fd-bot).
+    owner_url = os.environ.get("FD_OWNER_NOTIFY_URL", "")
+    if not channels and owner_id and owner_url:
+        try:
+            body = json.dumps({"owner": owner_id, "text": message, "subject": subject}).encode()
+            status = http_post(owner_url, body,
+                               {"Content-Type": "application/json",
+                                "Authorization": "Bearer " + os.environ.get("FD_OWNER_NOTIFY_TOKEN", "")})
+            if 200 <= int(status) < 300:
+                # The platform returns {results:[{channel,ok,reason}], sent, failed}.
+                # We can't read the body through http_post(status-only by default),
+                # so record a single "sent" outcome for the owner batch.
+                return {"results": [{"channel": "im", "status": "sent"}],
+                        "sent": 1, "failed": 0, "skipped": 0}
+            return {"results": [{"channel": "im", "status": "failed",
+                                 "reason": f"owner_notify_http_{status}"}],
+                    "sent": 0, "failed": 1, "skipped": 0}
+        except Exception as exc:  # noqa: BLE001
+            return {"results": [{"channel": "im", "status": "failed",
+                                 "reason": str(exc)[:200]}],
+                    "sent": 0, "failed": 1, "skipped": 0}
     if not channels and owner_kind is not None and owner_id is not None:
         resolver = channel_resolver
         if resolver is None:
