@@ -115,6 +115,7 @@ def test_submit_allows_domain_deferring_resolution(session):
     task, _ = submit_task(
         session, owner_kind="internal", owner_id="team-a",
         target_spec={"url_template": "https://example.com/data"},
+        extraction_spec=[{"name": "v", "selector": ".v"}],
     )
     session.commit()
     row = session.get(CrawlTask, task.id)

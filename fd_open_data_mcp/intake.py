@@ -142,7 +142,7 @@ def run_crawl_task(session, task_id: int, *, client=None, proxy_client=None) -> 
     被安全闸拒过的任务（status=blocked）直接返回 blocked，不再发请求。
     """
     from fd_open_data_mcp.models import CrawlTask
-    from fd_open_data_mcp.user_target import fetch_and_extract
+    from fd_open_data_mcp.user_target import fetch_and_extract, validate_extraction_spec
     from fd_open_data_mcp.custody import finalize_delivery
 
     task = session.get(CrawlTask, task_id)
@@ -152,6 +152,15 @@ def run_crawl_task(session, task_id: int, *, client=None, proxy_client=None) -> 
         return {"status": "blocked", "reason": task.reason}
     if task.source:
         return {"status": "delegated_to_source_scheduler", "source": task.source}
+    # 存量行可能在本闸之前已准入：执行前再验一次，坏规格落 failed，不抛穿。
+    try:
+        validate_extraction_spec(task.extraction_spec)
+    except ValueError as exc:
+        task.status = "failed"
+        task.outcome = "invalid_extraction"
+        task.reason = f"extraction: {exc}"
+        session.flush()
+        return {"status": "failed", "reason": task.reason}
 
     task.status = "running"
     session.flush()

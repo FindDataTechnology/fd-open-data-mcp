@@ -211,13 +211,18 @@ def fetch_and_extract(target_spec: dict, extraction_spec,
 
     own_client = client is None
     pins = _pins_for(url, verdict["resolved_ips"])
+    lease = None
     if own_client:
         proxy_url = None
         if proxy_client is not None and owner_kind is not None:
-            from fd_open_data_mcp.proxy.egress import acquire_for_owner
+            from fd_open_data_mcp.proxy.egress import (
+                acquire_for_owner, egress_source_key,
+            )
             host = urllib.parse.urlparse(url).hostname or ""
-            acq = acquire_for_owner(proxy_client, owner_kind, owner_id, host)
-            proxy_url = getattr(acq, "upstream_url", None)
+            source_key = egress_source_key(owner_kind, owner_id, host)
+            lease = (source_key, acquire_for_owner(
+                proxy_client, owner_kind, owner_id, host))
+            proxy_url = getattr(lease[1], "upstream_url", None)
         if proxy_url:
             client = httpx.Client(proxy=proxy_url, follow_redirects=False,
                                   timeout=30.0)
@@ -229,6 +234,9 @@ def fetch_and_extract(target_spec: dict, extraction_spec,
                 network_backend=_PinnedBackend(pins))
             client = httpx.Client(transport=transport, follow_redirects=False,
                                   timeout=30.0)
+    # 未判定即视为传输失败：异常/超时会把电路记成 transient；目标/策略拒绝
+    # 记 blocked（出口无过）；成功记 ok。finally 必然 release，D4 熔断才看得见。
+    outcome = "transient"
     try:
         current = url
         if respect_robots:
@@ -238,6 +246,7 @@ def fetch_and_extract(target_spec: dict, extraction_spec,
                 rb = client.get(robots_url)
                 if rb.status_code == 200 and not robots_allows(
                         p.path or "/", rb.text):
+                    outcome = "blocked"
                     return {"ok": False, "reason": "robots", "url": url}
             except Exception:  # robots 拿不到按放行处理（保守不阻断合法目标）
                 pass
@@ -247,14 +256,20 @@ def fetch_and_extract(target_spec: dict, extraction_spec,
                 nxt = urllib.parse.urljoin(current, resp.headers["location"])
                 rv = check_redirect(current, nxt)
                 if not rv["ok"]:
+                    outcome = "blocked"
                     return {"ok": False, "reason": rv["reason"], "url": nxt}
                 pins.update(_pins_for(nxt, rv["resolved_ips"]))
                 current = nxt
                 continue
             rows = [dict(extract_fields(resp.text, extraction_spec),
                          _url=current)]
+            outcome = "ok"
             return {"ok": True, "rows": rows, "url": current}
+        outcome = "blocked"
         return {"ok": False, "reason": "too_many_redirects", "url": current}
     finally:
+        if lease is not None:
+            proxy_client.release(lease[0], lease[1].addr_id,
+                                 lease[1].provider, outcome)
         if own_client:
             client.close()
