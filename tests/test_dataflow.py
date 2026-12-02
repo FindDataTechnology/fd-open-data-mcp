@@ -35,7 +35,7 @@ def test_round_with_reader_and_notify(session):
                          delivery_targets=[{"channel": "webhook", "url": "https://hook"}])
     session.commit()
     sent = {}
-    def nf(*, message, channels, subject=None):
+    def nf(*, message, channels, subject=None, owner_kind=None, owner_id=None):
         sent["n"] = len(channels); return {"sent": 1, "failed": 0, "skipped": 0, "results": []}
     out = run_data_flow_round(
         session, f.id,

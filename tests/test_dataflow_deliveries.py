@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 from pathlib import Path
 
 from fd_open_data_mcp.dataflow import (
@@ -14,8 +15,9 @@ VERSIONS = Path(__file__).resolve().parent.parent / "alembic" / "versions"
 
 
 def _notify_with(http_status=200):
-    def nf(*, message, channels, subject=None):
+    def nf(*, message, channels, subject=None, owner_kind=None, owner_id=None):
         return notify(message=message, channels=channels, subject=subject,
+                      owner_kind=owner_kind, owner_id=owner_id,
                       http_post=lambda *a: http_status,
                       smtp_send=lambda *a: None)
     return nf
@@ -58,11 +60,77 @@ def test_failed_channel_is_logged_as_failed(session):
     session.commit()
     run_data_flow_round(
         session, f.id, row_reader=lambda flow: [],
-        notify_fn=lambda *, message, channels, subject=None: notify(
-            message=message, channels=channels, subject=subject, http_post=hp))
+        notify_fn=lambda *, message, channels, subject=None, owner_kind=None,
+        owner_id=None: notify(
+            message=message, channels=channels, subject=subject,
+            owner_kind=owner_kind, owner_id=owner_id, http_post=hp))
     session.commit()
     row = session.query(DataFlowDelivery).filter_by(flow_id=f.id).one()
     assert row.status == "failed" and row.error == "boom"
+
+
+def test_round_empty_targets_resolves_owner_and_logs(session, monkeypatch):
+    """Empty delivery_targets must resolve the flow owner's bound channel."""
+    monkeypatch.delenv("FD_OWNER_NOTIFY_URL", raising=False)
+    monkeypatch.setenv("FD_BOT_URL", "https://bot")
+    monkeypatch.setenv("FD_BOT_TENANT_TOKEN", "tk")
+    f = create_data_flow(session, owner_kind="wire", owner_id="c42",
+                         target={"ref": "gdp"})  # no delivery_targets
+    session.commit()
+
+    def nf(*, message, channels, subject=None, owner_kind=None, owner_id=None):
+        return notify(message=message, channels=channels, subject=subject,
+                      owner_kind=owner_kind, owner_id=owner_id,
+                      channel_resolver=lambda k, i: [
+                          {"channel": "im", "binding_id": "b", "chat_key": "c"}],
+                      http_post=lambda *a: 200)
+
+    out = run_data_flow_round(session, f.id,
+                              row_reader=lambda flow: [{"v": 1}], notify_fn=nf)
+    session.commit()
+    assert out["delivery"]["sent"] == 1
+    row = session.query(DataFlowDelivery).filter_by(flow_id=f.id).one()
+    assert (row.channel, row.status) == ("im", "sent")
+
+
+def test_round_empty_targets_unbound_logs_skipped_not_bound(session, monkeypatch):
+    """Nothing bound is an honest audit row, not a silent no-op."""
+    monkeypatch.delenv("FD_OWNER_NOTIFY_URL", raising=False)
+    monkeypatch.delenv("FD_CHANNEL_INDEX_URL", raising=False)
+    f = create_data_flow(session, owner_kind="wire", owner_id="c42",
+                         target={"ref": "gdp"})
+    session.commit()
+    out = run_data_flow_round(session, f.id,
+                              row_reader=lambda flow: [{"v": 1}],
+                              notify_fn=notify)
+    session.commit()
+    assert out["delivery"]["skipped"] == 1
+    row = session.query(DataFlowDelivery).filter_by(flow_id=f.id).one()
+    assert (row.channel, row.status, row.error) == ("im", "skipped", "not_bound")
+
+
+def test_round_owner_endpoint_channel_failure_is_persisted(session, monkeypatch):
+    """The platform's per-channel body, not the HTTP 2xx, decides the outcome."""
+    monkeypatch.setenv("FD_OWNER_NOTIFY_URL", "https://paas/api/bots/relay/owner")
+    f = create_data_flow(session, owner_kind="wire", owner_id="c42",
+                         target={"ref": "gdp"})
+    session.commit()
+    body = json.dumps({"results": [
+        {"channel": "wecom", "ok": False, "reason": "wecom_81013_user_invalid"}]})
+
+    def nf(*, message, channels, subject=None, owner_kind=None, owner_id=None):
+        return notify(message=message, channels=channels, subject=subject,
+                      owner_kind=owner_kind, owner_id=owner_id,
+                      http_post=lambda *a: (200, body))
+
+    out = run_data_flow_round(session, f.id,
+                              row_reader=lambda flow: [{"v": 1}], notify_fn=nf)
+    session.commit()
+    assert out["delivery"]["sent"] == 0 and out["delivery"]["failed"] == 1
+    row = session.query(DataFlowDelivery).filter_by(flow_id=f.id).one()
+    assert (row.channel, row.status, row.error) == (
+        "wecom", "failed", "wecom_81013_user_invalid")
+    assert session.get(DataFlow, f.id).last_outcome == "delivery_failed"
 
 
 def test_delivery_query_is_owner_scoped_and_paginates(session):

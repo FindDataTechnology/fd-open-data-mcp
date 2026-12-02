@@ -39,7 +39,7 @@ def test_reconcile_runs_only_due(session):
     session.commit()
 
     ran = {}
-    def nf(*, message, channels, subject=None):
+    def nf(*, message, channels, subject=None, owner_kind=None, owner_id=None):
         ran["x"] = True
         return {"sent": 0, "failed": 0, "skipped": 0, "results": []}
     out = reconcile_once(session, now=NOW,
@@ -56,7 +56,7 @@ def test_default_reader_empty_when_no_concept(session):
     assert default_existing_reader(session, f) == []
 
 
-def _notify_stub(*, message, channels, subject=None):
+def _notify_stub(*, message, channels, subject=None, owner_kind=None, owner_id=None):
     return {"sent": 0, "failed": 0, "skipped": 0, "results": []}
 
 

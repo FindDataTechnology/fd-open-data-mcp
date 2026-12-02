@@ -190,10 +190,13 @@ def run_data_flow_round(session, flow_id: int, *, row_reader=None,
         session.flush()
         return {"flow_id": flow_id, "status": "refresh_failed", "error": str(exc)[:200]}
 
-    # 2) notify (per-channel outcomes; single failure doesn't abort others)
+    # 2) notify (per-channel outcomes; single failure doesn't abort others).
+    # Pass the flow's owner: empty delivery_targets then resolve the owner's
+    # bound channels (or record skipped:not_bound), never a silent no-op.
     message = _build_message(flow, rows)
     delivery = notify_fn(message=message, channels=flow.delivery_targets or [],
-                         subject=flow.label)
+                         subject=flow.label, owner_kind=flow.owner_kind,
+                         owner_id=flow.owner_id)
     _log_deliveries(session, flow, message, delivery.get("results"),
                     initiator=initiator)
 
