@@ -55,6 +55,8 @@ WRITES_STATE = {
     "platform_trigger", "platform_cancel_run", "platform_cancel_pending",
     # self-serve crawl-intake: submit inserts a task row
     "crawl_request",
+    # data-flow steward: create/update/toggle write flow rows; notify pushes
+    "data_flow_create", "data_flow_update", "notify",
     # identity pool: status applies the station timeout backstop
     "auth_status", "auth_request_login", "auth_launch_login",
 }
@@ -76,6 +78,7 @@ NOT_IDEMPOTENT = {
     "policy_trigger_now", "platform_trigger", "platform_cancel_run",
     "platform_cancel_pending", "auth_request_login", "auth_launch_login",
     "crawl_request",
+    "data_flow_create", "notify",
 }
 
 

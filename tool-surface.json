@@ -69,6 +69,18 @@
       "notes": "self-serve-crawl-intake：owner 作用域提交/查看自己的抓取任务；写只落调用者自己的 custody，目标过安全闸，被拒零请求，不写 canonical。执行在 internal 运行面。"
     },
     {
+      "group": "data_flow",
+      "level": "commercial",
+      "tools": [
+        "data_flow_create",
+        "data_flow_update",
+        "data_flow_list",
+        "data_flow_get",
+        "notify"
+      ],
+      "notes": "data-flow-steward-pack：用户长期维护的数据流（owner 作用域建/改/查）+ commercial 通知出口（IM/webhook/邮件，逐条结局）。执行由平台定时器（internal）跑。"
+    },
+    {
       "group": "control",
       "level": "internal",
       "tools": [
@@ -134,6 +146,11 @@
       "crawl_task",
       "crawl_tasks",
       "crawl_result",
+      "data_flow_create",
+      "data_flow_update",
+      "data_flow_list",
+      "data_flow_get",
+      "notify",
       "ai_search",
       "coverage_report",
       "crossborder_merchant_status",
@@ -232,6 +249,18 @@
         "reason": "self-serve-crawl-intake：只写一条归属调用者自己的 crawl_tasks 行，落点由 CustodyProfile 决定（结构性不写 canonical/他人），目标过安全闸、被拒零请求；真正执行在 internal 运行面，此面不抓取。"
       },
       {
+        "tool": "data_flow_create",
+        "reason": "data-flow-steward-pack：只写一条归属调用者自己的 data_flows 行（owner 作用域），不触发执行；执行由平台定时器。"
+      },
+      {
+        "tool": "data_flow_update",
+        "reason": "data-flow-steward-pack：只改归属调用者自己的 data_flows 行，不触发执行。"
+      },
+      {
+        "tool": "notify",
+        "reason": "data-flow-steward-pack：向调用者自己声明并归属的通道（租户 IM binding/webhook/邮件）投递消息；逐条记结局、不冒充已发、单条失败不阻塞。"
+      },
+      {
         "tool": "read",
         "reason": "写透明记忆化缓存与 (scope, day) 命中计数，不改变面向用户的数据"
       },
@@ -288,6 +317,36 @@
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "data_flow_create": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "data_flow_update": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "data_flow_list": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "data_flow_get": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "notify": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
       "openWorldHint": false
     },
     "add_entity": {
@@ -819,5 +878,5 @@
       "openWorldHint": true
     }
   },
-  "max_consumer_tools": 40
+  "max_consumer_tools": 45
 }

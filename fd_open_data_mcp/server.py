@@ -64,6 +64,13 @@ from fd_open_data_mcp.intake_tools import register_crawl_intake_tools
 
 register_crawl_intake_tools(mcp)
 
+# Attach the data-flow steward + notify tools (data-flow-steward-pack): owner-scoped
+# create/update/list/get of long-lived monitored flows + a commercial notify
+# surface (IM/webhook/email). Commercial, safe by construction (owner-scoped).
+from fd_open_data_mcp.dataflow_tools import register_dataflow_tools
+
+register_dataflow_tools(mcp)
+
 # Attach the crawl-visibility tools (add-crawl-visibility): on-demand
 # `crawl_status` snapshot, shared with the scan/digest watcher entrypoints.
 from fd_open_data_mcp.visibility_tools import register_visibility_tools

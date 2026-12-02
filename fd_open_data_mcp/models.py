@@ -1319,6 +1319,57 @@ class CrawlResultRow(Base):
         return {"seq": self.seq, "data": self.data}
 
 
+class DataFlow(Base):
+    """A user-maintained, long-lived monitored data flow (data-flow-steward).
+
+    Binds what to watch (target), how the source is resolved (existing catalog
+    vs a crawl task), refresh cadence, delivery targets, and an optional
+    dashboard ref. The pack's agent creates/edits this record; the platform's
+    scheduler runs each round (refresh -> evaluate -> notify -> dashboard).
+    Owner-scoped like crawl_tasks; cross-owner reads are refused.
+    """
+    __tablename__ = "data_flows"
+    __table_args__ = (
+        Index("ix_data_flows_owner", "owner_kind", "owner_id", "created_at"),
+    )
+
+    id = Column(Bigint, primary_key=True, autoincrement=True)
+    owner_kind = Column(String(16), nullable=False)   # wire | yizuo | internal
+    owner_id = Column(Text, nullable=False)
+    label = Column(Text)
+    # what to watch: {"kind": "concept"/"series", "ref": "..."} freeform target
+    target = Column(JSONB, nullable=False)
+    # how the source resolves: 'existing' (catalog) | 'crawl' (crawl_tasks)
+    source_kind = Column(String(16), nullable=False, default="existing")
+    source_ref = Column(Text)                          # source/concept id, or crawl_task id
+    cadence = Column(Text)                             # cron expr or 'daily'/'weekly'
+    delivery_targets = Column(JSONB, nullable=False, default=list)  # [{channel, ...}]
+    dashboard_ref = Column(Text)                       # wire artifact/dashboard id (optional)
+    status = Column(String(16), nullable=False, default="active",
+                    server_default="active")           # active | paused
+    last_run_at = Column(DateTime(timezone=True))
+    last_outcome = Column(Text)
+    last_error = Column(Text)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=_now,
+                        server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), nullable=False, default=_now,
+                        server_default=func.now())
+
+    def toDict(self) -> dict:
+        return {
+            "id": self.id, "owner_kind": self.owner_kind,
+            "owner_id": self.owner_id, "label": self.label,
+            "target": self.target, "source_kind": self.source_kind,
+            "source_ref": self.source_ref, "cadence": self.cadence,
+            "delivery_targets": self.delivery_targets or [],
+            "dashboard_ref": self.dashboard_ref, "status": self.status,
+            "last_run_at": self.last_run_at.isoformat() if self.last_run_at else None,
+            "last_outcome": self.last_outcome, "last_error": self.last_error,
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+            "updated_at": self.updated_at.isoformat() if self.updated_at else None,
+        }
+
+
 class PendingRun(Base):
     """A requested-but-not-yet-executed platform run. Control planes (panel /
     MCP tools) INSERT; the site dispatcher atomically claims (status pending ->

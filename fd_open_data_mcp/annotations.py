@@ -198,6 +198,13 @@ TOOL_ANNOTATIONS: dict[str, dict[str, Any]] = {
     "crawl_tasks": dict(READ_ONLY),
     "crawl_task": dict(READ_ONLY),
     "crawl_result": dict(READ_ONLY),
+    # data-flow steward: create inserts a flow row; update converges (idempotent);
+    # list/get read; notify pushes to declared channels (not replay-safe).
+    "data_flow_create": dict(WRITE_NOT_IDEMPOTENT),
+    "data_flow_update": dict(WRITE_IDEMPOTENT),
+    "data_flow_list": dict(READ_ONLY),
+    "data_flow_get": dict(READ_ONLY),
+    "notify": dict(WRITE_NOT_IDEMPOTENT),
 
     # ── crawl visibility (visibility_tools.py) ─────────────────────────────
     "crawl_status": dict(READ_ONLY),
