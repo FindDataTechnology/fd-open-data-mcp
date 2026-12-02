@@ -20,6 +20,25 @@ from typing import Iterable
 
 VALID_OWNER_KINDS = ("wire", "yizuo", "internal")
 
+#: B-tier (user-defined target) capability switch, dark by default. Same
+#: comma-list grammar as ``federation.federated_read_enabled``: blank/0/off =
+#: off; 1/true/on/all = every owner; otherwise tokens of ``owner_kind`` (whole
+#: product line) or ``owner_kind:owner_id`` (a single owner) are admitted.
+B_TIER_FLAG_ENV = "FD_MCP_B_TIER_ENABLED"
+
+
+def b_tier_enabled(owner_kind: str, owner_id: str, raw: str | None = None) -> bool:
+    """Whether B-tier intake is open for (owner_kind, owner_id)."""
+    value = (raw if raw is not None else os.environ.get(B_TIER_FLAG_ENV, "")).strip().lower()
+    if not value or value in ("0", "false", "off", "no"):
+        return False
+    if value in ("1", "true", "on", "yes", "all"):
+        return True
+    kind = owner_kind.strip().lower()
+    owner = owner_id.strip().lower()
+    return any(tok == kind or tok == f"{kind}:{owner}"
+               for tok in (p.strip() for p in value.split(",")) if tok)
+
 
 @dataclass(frozen=True)
 class CustodyProfile:
@@ -153,6 +172,13 @@ def submit_task(session, *, owner_kind: str, owner_id: str,
     from fd_open_data_mcp.target_safety import check_url_static
 
     profile = resolve_custody(owner_kind, owner_id)
+
+    # B 档 = 用户定义目标（无登记源）。能力开关关闭时停「新」提交；已准入的存量
+    # 行不查开关、不删不改（回滚保留数据）。A 档（有 source）不受影响。
+    if source is None and not b_tier_enabled(owner_kind, owner_id):
+        raise PermissionError(
+            "b-tier:disabled: user-defined target crawl intake is not enabled "
+            f"for {owner_kind}/{owner_id}")
 
     status, reason, verdict = "submitted", None, None
     url = (target_spec or {}).get("url_template")
