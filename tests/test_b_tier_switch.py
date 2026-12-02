@@ -57,6 +57,29 @@ def test_off_leaves_existing_rows_untouched(session, monkeypatch):
                                 owner_id="team-a")) == 1
 
 
+def test_off_still_runs_previously_accepted_task(session, tmp_path, monkeypatch):
+    """开关只挡新提交，不挡存量任务的执行（回滚保留在途工作）。"""
+    import httpx
+    from fd_open_data_mcp.intake import run_crawl_task
+
+    monkeypatch.setenv(B_TIER_FLAG_ENV, "all")
+    monkeypatch.setenv("FD_TEAM_STORE_DIR", str(tmp_path))
+    snap = submit_crawl_task(session, owner_kind="internal", owner_id="team-a",
+                             target_spec={"url_template": "http://8.8.8.8/page"},
+                             extraction_spec=SPEC)
+    session.commit()
+
+    monkeypatch.delenv(B_TIER_FLAG_ENV, raising=False)
+    client = httpx.Client(
+        transport=httpx.MockTransport(
+            lambda req: httpx.Response(200, text='<span id="price">42</span>')),
+        follow_redirects=False)
+    out = run_crawl_task(session, snap["id"], client=client)
+    session.commit()
+    assert out["status"] == "delivered"
+    assert "42" in (tmp_path / "team-a" / f"task-{snap['id']}.jsonl").read_text()
+
+
 def test_on_admits_as_before(session, monkeypatch):
     monkeypatch.setenv(B_TIER_FLAG_ENV, "all")
     snap = submit_crawl_task(session, owner_kind="internal", owner_id="team-a",
