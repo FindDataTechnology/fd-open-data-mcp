@@ -11,7 +11,8 @@ bindings (two of which accounted for every fetch the fleet made on
    emits 0.85-0.9, so the review step gated nothing: all 1,033 machine
    proposals were live.
 
-The tightened gate narrows live candidates, so it ships report-only by default.
+The tightened gate narrows live candidates, so it defaults to ``enforce``;
+``report`` remains an explicit escape hatch for comparison.
 """
 from __future__ import annotations
 
@@ -200,11 +201,12 @@ def test_a_low_confidence_machine_proposal_is_withheld_in_both_modes(session):
     assert bindings.dispatch_candidates(session, concept.id) == []
 
 
-# --- 3.3 report-only default -------------------------------------------------
+# --- 3.3 report-mode escape hatch -------------------------------------------
 
-def test_report_mode_returns_exactly_the_pre_change_set(session):
-    """With the gate unreported, dispatch behavior is unchanged — a mis-written
-    gate must not be able to narrow a live crawl by itself."""
+def test_report_mode_returns_exactly_the_pre_change_set(session, monkeypatch):
+    """Explicit report mode keeps dispatch behavior unchanged, so enforcing can
+    be compared against the pre-change set."""
+    monkeypatch.setenv(bindings.ELIGIBILITY_GATE_ENV, "report")
     concept = _seed_bindings(session, [
         ("stock_zh_a_hist", "收盘", "llm", False, 0.9),
         ("stock_zh_a_daily", "收盘", "manual", True, 0.9),
@@ -221,11 +223,11 @@ def test_report_mode_returns_exactly_the_pre_change_set(session):
 
 def test_the_env_var_selects_the_mode(monkeypatch):
     monkeypatch.delenv(bindings.ELIGIBILITY_GATE_ENV, raising=False)
+    assert bindings.gate_mode() == "enforce"    # default is enforce (design D3)
+    monkeypatch.setenv(bindings.ELIGIBILITY_GATE_ENV, "report")
     assert bindings.gate_mode() == "report"
-    monkeypatch.setenv(bindings.ELIGIBILITY_GATE_ENV, "enforce")
-    assert bindings.gate_mode() == "enforce"
     monkeypatch.setenv(bindings.ELIGIBILITY_GATE_ENV, "nonsense")
-    assert bindings.gate_mode() == "report"   # never fails open into enforcing
+    assert bindings.gate_mode() == "enforce"    # never silently opens the gate
 
 
 # --- 3.4 the report ----------------------------------------------------------
@@ -238,7 +240,7 @@ def test_eligibility_report_states_the_delta(session):
     ])
     report = bindings.eligibility_report(session)
 
-    assert report["gate_mode"] == "report"
+    assert report["gate_mode"] == "enforce"
     assert report["candidates_before"][concept.id] == 2   # manual + 0.9 llm
     assert report["candidates_after"][concept.id] == 1    # manual only
     assert report["bindings_withheld"] == 1
@@ -505,3 +507,81 @@ def test_a_command_naming_another_instrument_overrides_the_source_default():
     assert function_domain("ticker_history", "yfinance") == "stock"
     assert propose_concept("volume", command="ticker_option_chain",
                            source="yfinance") is None
+
+
+# --- 2.3 enforce default + over-binding cleanup ------------------------------
+
+def test_enforce_is_the_default_and_withholds_unconfirmed(session, monkeypatch):
+    """With no env set, an unconfirmed machine proposal does not enter dispatch."""
+    monkeypatch.delenv(bindings.ELIGIBILITY_GATE_ENV, raising=False)
+    concept = _seed_bindings(session, [
+        ("stock_zh_a_hist", "收盘", "llm", False, 0.9),    # unconfirmed
+        ("stock_zh_a_daily", "收盘", "manual", True, 0.9),  # confirmed
+    ])
+    assert bindings.gate_mode() == "enforce"
+    assert [b.provenance for b in bindings.dispatch_candidates(session, concept.id)] \
+        == ["manual"]
+
+
+_OVER_BILLING_SPECS = [
+    ("f_manual", "收盘", "manual", True, 0.7),
+    ("f_sample", "收盘", "sample-confirmed", True, 0.8),
+    ("f_rule", "收盘", "rule-confirmed", True, 0.9),
+    ("f_llm_rev", "收盘", "llm", True, 0.9),
+    ("f_llm_a", "收盘", "llm", False, 0.9),
+    ("f_llm_b", "收盘", "llm", False, 0.6),
+    ("f_llm_c", "收盘", "llm", False, 0.5),
+]
+
+
+def test_cleanup_is_a_dry_run_by_default(session):
+    _seed_bindings(session, _OVER_BILLING_SPECS)
+    out = bindings.cleanup_over_bindings(session, max_per_concept=3)
+
+    assert out["dry_run"] is True
+    assert out["bindings_before"] == 7
+    assert out["bindings_after"] == 3
+    assert out["removed_total"] == 4
+    assert session.query(ConceptBinding).count() == 7
+
+
+def test_cleanup_keeps_the_best_evidenced_and_records_before_after(session):
+    concept = _seed_bindings(session, _OVER_BILLING_SPECS)
+    out = bindings.cleanup_over_bindings(session, max_per_concept=3, dry_run=False)
+
+    assert out["concepts_over_bound"] == [concept.id]
+    assert out["bindings_before"] == 7
+    assert out["bindings_after"] == 3
+    assert out["removed_total"] == 4
+    # a human confirmation outranks a sample, which outranks a rule confirmation
+    kept = {b.provenance for b in
+            session.query(ConceptBinding).filter_by(concept_id=concept.id)}
+    assert kept == {"manual", "sample-confirmed", "rule-confirmed"}
+    assert session.query(ConceptBinding).count() == 3
+    # each removed row carries enough identity to restore it per column
+    for row in out["removed"]:
+        assert row["concept_id"] == concept.id
+        assert row["concept_code"] == "price.close"
+        assert row["column"] == "收盘"
+        assert row["function_id"] is not None
+        assert row["command"].startswith("f_llm")
+    # the kept rows are exactly what dispatch admits
+    assert len(bindings.dispatch_candidates(session, concept.id)) == 3
+
+
+def test_cleanup_is_idempotent(session):
+    _seed_bindings(session, _OVER_BILLING_SPECS)
+    bindings.cleanup_over_bindings(session, max_per_concept=3, dry_run=False)
+    second = bindings.cleanup_over_bindings(session, max_per_concept=3, dry_run=False)
+
+    assert second["concepts_over_bound"] == []
+    assert second["removed_total"] == 0
+    assert session.query(ConceptBinding).count() == 3
+
+
+def test_cleanup_leaves_a_concept_at_the_cap_alone(session):
+    _seed_bindings(session, _OVER_BILLING_SPECS[:3])
+    out = bindings.cleanup_over_bindings(session, max_per_concept=3, dry_run=False)
+    assert out["concepts_over_bound"] == []
+    assert out["removed_total"] == 0
+    assert session.query(ConceptBinding).count() == 3

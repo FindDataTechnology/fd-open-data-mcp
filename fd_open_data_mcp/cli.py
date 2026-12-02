@@ -283,6 +283,33 @@ def propose_bindings_cmd():
         s.close()
 
 
+@cli.command("cleanup-over-bindings")
+@click.option("--max-per-concept", type=int, default=None,
+              help="Bindings kept per concept (env FD_OVER_BINDING_MAX_PER_CONCEPT, default 5).")
+@click.option("--apply", "apply_", is_flag=True, default=False,
+              help="Delete the excess rows. Without it this is a dry run.")
+@click.option("--ledger", type=click.Path(dir_okay=False),
+              help="Write the before/after ledger JSON here (reversible snapshot).")
+def cleanup_over_bindings_cmd(max_per_concept, apply_, ledger):
+    """Remove over-binding rows, keeping the best-evidenced bindings per concept."""
+    from pathlib import Path
+
+    from fd_open_data_mcp.db import get_database
+    from fd_open_data_mcp.semantic.bindings import cleanup_over_bindings
+
+    s = get_database().get_session()
+    try:
+        out = cleanup_over_bindings(s, max_per_concept=max_per_concept,
+                                    dry_run=not apply_)
+    finally:
+        s.close()
+    if ledger:
+        Path(ledger).write_text(
+            json.dumps(out, ensure_ascii=False, default=str, indent=2),
+            encoding="utf-8")
+    _echo(out)
+
+
 @cli.command("seed-entities")
 def seed_entities_cmd():
     """Seed akshare/yfinance/worldbank entity identifier mappings."""

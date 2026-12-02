@@ -12,10 +12,17 @@ The gate was previously satisfiable by confidence alone. The rule table emits
 0.85-0.9, so every machine proposal cleared it and the review step gated
 nothing — concept `price.close`/`stock` reached 117 dispatch-eligible bindings.
 A machine-proposed binding now needs confirmation, with confidence as a floor
-rather than a substitute. That is a visible narrowing of live candidates, so it
-ships behind ``FD_BINDING_ELIGIBILITY_GATE`` defaulting to ``report``:
-:func:`dispatch_candidates` keeps its current behavior, and
-:func:`eligibility_report` says what enforcing would withhold.
+rather than a substitute. ``FD_BINDING_ELIGIBILITY_GATE`` defaults to
+``enforce`` (design D3): :func:`dispatch_candidates` applies the tightened
+predicate. ``report`` remains as an explicit escape hatch for comparison — it
+keeps the pre-change set — and :func:`eligibility_report` states the difference
+under either mode.
+
+Over-binding (one concept accumulating an unbounded number of bindings, e.g.
+``price.close``/``stock`` at 117) is cleaned up by
+:func:`cleanup_over_bindings`, which keeps the best-evidenced bindings up to a
+per-concept cap and records before/after counts plus a restorable snapshot of
+every removed row.
 """
 from __future__ import annotations
 
@@ -161,18 +168,18 @@ def _concept_entity_types(session: Session, concept_ids: list[int]) -> dict[int,
     return out
 
 
-# Rollout switch for the tightened eligibility gate. "report" (default) keeps the
-# pre-change behavior so a mis-written gate cannot silently narrow a live crawl;
-# "enforce" applies it.
+# Rollout switch for the tightened eligibility gate. "enforce" (default) applies
+# it; "report" keeps the pre-change behavior for comparison. Any other value is
+# treated as the default rather than silently opening the gate.
 ELIGIBILITY_GATE_ENV = "FD_BINDING_ELIGIBILITY_GATE"
 _MODE_REPORT = "report"
 _MODE_ENFORCE = "enforce"
 
 
 def gate_mode() -> str:
-    """The active gate mode, ``report`` or ``enforce``."""
-    raw = (os.environ.get(ELIGIBILITY_GATE_ENV) or _MODE_REPORT).strip().lower()
-    return _MODE_ENFORCE if raw == _MODE_ENFORCE else _MODE_REPORT
+    """The active gate mode, ``enforce`` (default) or ``report``."""
+    raw = (os.environ.get(ELIGIBILITY_GATE_ENV) or _MODE_ENFORCE).strip().lower()
+    return _MODE_REPORT if raw == _MODE_REPORT else _MODE_ENFORCE
 
 
 def _legacy_eligible(binding: ConceptBinding, threshold: float) -> bool:
@@ -255,10 +262,10 @@ def dispatch_candidates(
 ) -> list[ConceptBinding]:
     """Bindings eligible for dispatch for a concept.
 
-    Report-only by default: the eligible set is the pre-change set, so the gate
-    cannot narrow a live crawl before it has been reviewed. In ``enforce`` mode
-    the tightened predicate applies (a machine-proposed binding needs
-    confirmation). :func:`eligibility_report` states the difference.
+    In the default ``enforce`` mode the tightened predicate applies (a
+    machine-proposed binding needs confirmation). ``report`` mode returns the
+    pre-change set so the difference can be compared.
+    :func:`eligibility_report` states the difference under either mode.
     """
     rows = session.query(ConceptBinding).filter_by(concept_id=concept_id).all()
     predicate = (_gated_eligible if gate_mode() == _MODE_ENFORCE
@@ -328,6 +335,115 @@ def eligibility_report(session: Session, concept_ids: Optional[list[int]] = None
         "candidates_after": after,
         "concepts_losing_candidates": sorted(losing),
         "concepts_left_with_none": sorted(emptied),
+    }
+
+
+# Per-concept binding cap for over-binding cleanup. Overridable so an operator
+# can widen it before running the cleanup against a store with legitimately
+# multi-source concepts.
+OVER_BINDING_MAX_ENV = "FD_OVER_BINDING_MAX_PER_CONCEPT"
+DEFAULT_OVER_BINDING_MAX = 5
+
+# Keep-order: a human confirmation outranks a sample, which outranks a rule
+# confirmation, which outranks a reviewed machine proposal. Confidence only
+# orders within a tier, so a low-confidence manual binding is never dropped in
+# favour of a confident machine one (the incident's failure mode).
+_PROVENANCE_RANK = {"manual": 4, "sample-confirmed": 3, CONFIRMED_BY_RULE: 2}
+
+
+def _binding_keep_rank(binding: ConceptBinding) -> tuple:
+    if binding.provenance == "llm":
+        tier = 1 if binding.reviewed else 0
+    else:
+        tier = _PROVENANCE_RANK.get(binding.provenance, 1)
+    return (tier, binding.confidence, -binding.id)
+
+
+def cleanup_over_bindings(
+    session: Session,
+    max_per_concept: Optional[int] = None,
+    dry_run: bool = True,
+    concept_ids: Optional[list[int]] = None,
+) -> dict:
+    """Remove over-binding rows, keeping the best-evidenced ``max_per_concept``.
+
+    A concept with more bindings than the cap is over-bound. The kept set is
+    ordered by evidence tier first, then confidence, then id, so the removed
+    rows are the least-evidenced ones. Every removed row is snapshotted with its
+    column/function identity, which is what makes the cleanup reversible per
+    column and auditable after the fact.
+
+    Idempotent: a second run finds no concept over the cap and removes nothing.
+    ``dry_run`` (the default) reports the plan without writing.
+    """
+    if max_per_concept is None:
+        raw = os.environ.get(OVER_BINDING_MAX_ENV)
+        try:
+            max_per_concept = int(raw) if raw is not None else DEFAULT_OVER_BINDING_MAX
+        except ValueError:
+            max_per_concept = DEFAULT_OVER_BINDING_MAX
+    if max_per_concept < 1:
+        raise ValueError("max_per_concept must be >= 1")
+
+    query = session.query(ConceptBinding.concept_id).distinct()
+    if concept_ids is not None:
+        query = query.filter(ConceptBinding.concept_id.in_(list(concept_ids)))
+    ids = [cid for (cid,) in query.all()]
+
+    over: list[dict] = []
+    removed: list[dict] = []
+    before_total = 0
+    after_total = 0
+    concept_codes = _concept_codes(session, ids)
+
+    for cid in ids:
+        rows = session.query(ConceptBinding).filter_by(concept_id=cid).all()
+        if len(rows) <= max_per_concept:
+            continue
+        ranked = sorted(rows, key=_binding_keep_rank, reverse=True)
+        cut = ranked[max_per_concept:]
+        before_total += len(rows)
+        after_total += len(rows) - len(cut)
+        concept_removed = []
+        for b in cut:
+            col = session.get(FunctionColumn, b.column_id)
+            fn = col.function if col is not None else None
+            row = {
+                "binding_id": b.id, "concept_id": cid,
+                "concept_code": concept_codes.get(cid),
+                "column_id": b.column_id, "column": col.name if col else None,
+                "function_id": col.function_id if col is not None else None,
+                "command": fn.command if fn is not None else None,
+                "provenance": b.provenance, "reviewed": b.reviewed,
+                "confidence": b.confidence,
+            }
+            concept_removed.append(row)
+            removed.append(row)
+        over.append({
+            "concept_id": cid, "concept_code": concept_codes.get(cid),
+            "before": len(rows), "after": len(rows) - len(cut),
+            "removed": concept_removed,
+        })
+
+    if not dry_run and removed:
+        binding_ids = [r["binding_id"] for r in removed]
+        for start in range(0, len(binding_ids), 500):
+            session.query(ConceptBinding).filter(
+                ConceptBinding.id.in_(binding_ids[start:start + 500])
+            ).delete(synchronize_session=False)
+        session.commit()
+
+    return {
+        "gate_mode": gate_mode(),
+        "max_per_concept": max_per_concept,
+        "dry_run": dry_run,
+        "concepts_scanned": len(ids),
+        "concepts_over_bound": [c["concept_id"] for c in over],
+        "bindings_before": before_total,
+        "bindings_after": after_total,
+        "removed_total": len(removed),
+        "over_bound": over,
+        "removed": removed,
     }
 
 
