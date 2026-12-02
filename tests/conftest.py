@@ -37,6 +37,15 @@ from fd_open_data_mcp import db as dbmod
 from fd_open_data_mcp.models import Base
 
 
+@pytest.fixture(autouse=True)
+def _b_tier_open_for_existing_tests(monkeypatch):
+    """B-tier intake is dark by default; existing tests exercise it, so open it.
+
+    Tests for the switch itself monkeypatch/delenv this env var explicitly.
+    """
+    monkeypatch.setenv("FD_MCP_B_TIER_ENABLED", "all")
+
+
 @pytest.fixture
 def session(tmp_path, monkeypatch):
     db_path = tmp_path / "test.db"
