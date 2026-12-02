@@ -105,10 +105,11 @@ def register_dataflow_tools(mcp: FastMCP) -> None:
     @mcp.tool(annotations=annotations_for("data_flow_deliveries"))
     def data_flow_deliveries(owner_kind: str, owner_id: str, flow_id: int,
                              limit: int = 50, offset: int = 0) -> dict:
-        """查该 owner 某条数据流的逐条投递历史（通道/目标/结局/时间，新到旧）。
+        """查该 owner 某条数据流的逐条投递历史（发起者/通道/目标/结局/时间，新到旧）。
 
-        只返回自己的流；不属于该 owner 返回 `{"status": "not_found"}`。
-        ``limit`` 上限 200，``offset`` 翻页。
+        每行含 ``initiator``（触发该轮的主体，如 ``scheduler``）、``owner_*``、
+        ``channel``、``target``、``status``、``error``。只返回自己的流；不属于该
+        owner 返回 `{"status": "not_found"}`。``limit`` 上限 200，``offset`` 翻页。
         """
         s = _session()
         try:

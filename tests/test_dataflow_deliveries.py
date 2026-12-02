@@ -85,6 +85,40 @@ def test_delivery_query_is_owner_scoped_and_paginates(session):
     assert len(page) == 1
 
 
+def test_delivery_records_and_exposes_initiator(session):
+    f = create_data_flow(session, owner_kind="wire", owner_id="c42",
+                         target={"ref": "x"},
+                         delivery_targets=[{"channel": "webhook", "url": "https://h"}])
+    session.commit()
+    run_data_flow_round(session, f.id, row_reader=lambda flow: [],
+                        notify_fn=_notify_with(), initiator="user:alice")
+    run_data_flow_round(session, f.id, row_reader=lambda flow: [],
+                        notify_fn=_notify_with())  # scheduler default
+    session.commit()
+
+    rows = list_data_flow_deliveries(session, owner_kind="wire", owner_id="c42",
+                                     flow_id=f.id)
+    # newest first: default-scheduler row, then the explicit actor.
+    assert [r["initiator"] for r in rows] == ["scheduler", "user:alice"]
+    assert all(r["owner_id"] == "c42" for r in rows)
+
+
+def test_migration_0031_adds_initiator(session):
+    spec = importlib.util.spec_from_file_location(
+        "mig_0031", VERSIONS / "0031_data_flow_delivery_initiator.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    assert mod.revision == "0031_data_flow_delivery_initiator"
+    assert mod.down_revision == "0030_data_flow_deliveries"
+    assert "initiator" in Base.metadata.tables["data_flow_deliveries"].columns
+
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    with Operations.context(MigrationContext.configure(session.connection())):
+        mod.upgrade()    # PG-only DDL: no-op on sqlite, must not raise
+        mod.downgrade()
+
+
 def test_migration_revision_chains_and_is_sqlite_noop(session):
     spec = importlib.util.spec_from_file_location(
         "mig_0030", VERSIONS / "0030_data_flow_deliveries.py")

@@ -105,7 +105,8 @@ def _delivery_target(ch: dict, kind: str):
     return None
 
 
-def _log_deliveries(session, flow, message: str, results: list[dict] | None) -> None:
+def _log_deliveries(session, flow, message: str, results: list[dict] | None,
+                    initiator: str | None = None) -> None:
     """Persist one row per channel attempt from a notify() result batch."""
     from fd_open_data_mcp.models import DataFlowDelivery
     digest = hashlib.sha256((message or "").encode()).hexdigest()[:16]
@@ -118,6 +119,7 @@ def _log_deliveries(session, flow, message: str, results: list[dict] | None) -> 
             error = f"http_{r['http_status']}"
         session.add(DataFlowDelivery(
             flow_id=flow.id, owner_kind=flow.owner_kind, owner_id=flow.owner_id,
+            initiator=(initiator or "scheduler")[:255],
             channel=kind[:16] or "unknown", target=_delivery_target(ch, kind),
             status=str(r.get("status") or "failed")[:16],
             error=error, message_digest=digest))
@@ -148,7 +150,7 @@ def list_data_flow_deliveries(session, *, owner_kind: str, owner_id: str,
 
 def run_data_flow_round(session, flow_id: int, *, row_reader=None,
                         client=None, proxy_client=None, notify_fn=None,
-                        dashboard_update=None) -> dict:
+                        dashboard_update=None, initiator: str | None = None) -> dict:
     """Run one refresh→evaluate→notify→dashboard round for a flow.
 
     ``row_reader(flow) -> list[dict]`` supplies rows for 'existing' sources;
@@ -192,7 +194,8 @@ def run_data_flow_round(session, flow_id: int, *, row_reader=None,
     message = _build_message(flow, rows)
     delivery = notify_fn(message=message, channels=flow.delivery_targets or [],
                          subject=flow.label)
-    _log_deliveries(session, flow, message, delivery.get("results"))
+    _log_deliveries(session, flow, message, delivery.get("results"),
+                    initiator=initiator)
 
     # 3) dashboard (optional; skipped explicitly if not wired)
     dash = {"status": "skipped", "reason": "no_dashboard_updater"}

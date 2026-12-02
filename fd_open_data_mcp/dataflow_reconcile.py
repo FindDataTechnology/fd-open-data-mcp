@@ -89,7 +89,8 @@ def reconcile_once(session, *, now=None, row_reader=None, notify_fn=None,
         try:
             out = run_data_flow_round(session, flow.id, row_reader=reader,
                                       notify_fn=notify_fn,
-                                      dashboard_update=dashboard_update)
+                                      dashboard_update=dashboard_update,
+                                      initiator="scheduler")
             session.commit()
             ran.append({"flow_id": flow.id, "status": out.get("status")})
         except Exception as exc:  # noqa: BLE001 — one flow must not sink the tick

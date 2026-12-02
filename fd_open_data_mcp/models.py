@@ -1388,6 +1388,7 @@ class DataFlowDelivery(Base):
                      nullable=False)
     owner_kind = Column(String(16), nullable=False)
     owner_id = Column(Text, nullable=False)
+    initiator = Column(String(255))                    # actor that ran the round
     channel = Column(String(16), nullable=False)       # im | webhook | email
     target = Column(Text)                              # url / chat/binding / email to
     status = Column(String(16), nullable=False)        # sent | failed | skipped
@@ -1400,6 +1401,7 @@ class DataFlowDelivery(Base):
         return {
             "id": self.id, "flow_id": self.flow_id,
             "owner_kind": self.owner_kind, "owner_id": self.owner_id,
+            "initiator": self.initiator,
             "channel": self.channel, "target": self.target,
             "status": self.status, "error": self.error,
             "message_digest": self.message_digest,
