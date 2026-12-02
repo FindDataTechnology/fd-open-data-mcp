@@ -8,8 +8,10 @@ B 档的核心执行原语：给一个 target_spec（URL）+ extraction_spec（�
 * 抽选用**最小 CSS 子集**（tag / .class / #id / 组合 / [attr=val]），只为把契约
   跑通与可测；生产执行面用 fd-industry-data 的 scrapling 做完整抽选，本模块的
   ``extract_fields`` 是可替换的抽取器。不在这里手搓完整 CSS 引擎。
-* 连接用 ``check_target`` 校验过的目标；真正「锁 IP 连接」由 httpx transport/
-  出口层承担，本模块负责「校验在请求前、重定向逐跳复核」。
+* 连接用 ``check_target`` 校验过的 IP：``_PinnedBackend`` 在 TCP connect 时把
+  目标 host 换成 ``resolved_ips`` 里的 IP（URL 不变，故 Host/SNI/TLS 校验仍按
+  原域名），杜绝「校验时公网、连接时重解析到私网」的 DNS 重绑定。经代理的请求
+  由 forwarder 自己解析，客户端无从钉 IP。
 * httpx 可用（仓库已有），不新增依赖。
 
 ponytail: 新逻辑带测试 ``tests/test_user_target.py``（MockTransport，不出网）。
@@ -155,6 +157,40 @@ def extract_fields(html: str, spec) -> dict:
 
 
 # ── 抓取 + 逐跳复核定重定向 ─────────────────────────────────────────────────
+class _PinnedBackend:
+    """httpcore 网络后端：TCP connect 时把校验过的 host 换成定死的 IP。
+
+    只换 connect 目标，URL/Host/SNI 仍是原域名（httpcore 用 origin host 建 TLS
+    SNI），所以证书校验、Host 头、代理路径都不变。
+    """
+
+    def __init__(self, pins: dict[str, str]):
+        from httpcore._backends.sync import SyncBackend
+        self._inner = SyncBackend()
+        self.pins = pins
+
+    def connect_tcp(self, host, port, timeout=None, local_address=None,
+                    socket_options=None):
+        return self._inner.connect_tcp(
+            self.pins.get(host, host), port, timeout=timeout,
+            local_address=local_address, socket_options=socket_options)
+
+    def connect_unix_socket(self, *args, **kwargs):
+        return self._inner.connect_unix_socket(*args, **kwargs)
+
+    def sleep(self, seconds):
+        self._inner.sleep(seconds)
+
+
+def _pins_for(url: str, resolved_ips) -> dict[str, str]:
+    host = urllib.parse.urlsplit(url).hostname
+    if not host or not resolved_ips:
+        return {}
+    # 优先 IPv4，避免无 IPv6 网络把首跳连挂。
+    ipv4 = [ip for ip in resolved_ips if ":" not in ip]
+    return {host: (ipv4 or resolved_ips)[0]}
+
+
 def fetch_and_extract(target_spec: dict, extraction_spec,
                       *, client=None, proxy_client=None,
                       owner_kind=None, owner_id=None,
@@ -174,6 +210,7 @@ def fetch_and_extract(target_spec: dict, extraction_spec,
         return {"ok": False, "reason": verdict["reason"], "url": url}
 
     own_client = client is None
+    pins = _pins_for(url, verdict["resolved_ips"])
     if own_client:
         proxy_url = None
         if proxy_client is not None and owner_kind is not None:
@@ -181,8 +218,17 @@ def fetch_and_extract(target_spec: dict, extraction_spec,
             host = urllib.parse.urlparse(url).hostname or ""
             acq = acquire_for_owner(proxy_client, owner_kind, owner_id, host)
             proxy_url = getattr(acq, "upstream_url", None)
-        client = httpx.Client(proxy=proxy_url, follow_redirects=False,
-                              timeout=30.0)
+        if proxy_url:
+            client = httpx.Client(proxy=proxy_url, follow_redirects=False,
+                                  timeout=30.0)
+        else:
+            import httpcore
+            transport = httpx.HTTPTransport()
+            # httpx 0.28 不暴露 network_backend 注入口，只能换内部 pool。
+            transport._pool = httpcore.ConnectionPool(
+                network_backend=_PinnedBackend(pins))
+            client = httpx.Client(transport=transport, follow_redirects=False,
+                                  timeout=30.0)
     try:
         current = url
         if respect_robots:
@@ -202,6 +248,7 @@ def fetch_and_extract(target_spec: dict, extraction_spec,
                 rv = check_redirect(current, nxt)
                 if not rv["ok"]:
                     return {"ok": False, "reason": rv["reason"], "url": nxt}
+                pins.update(_pins_for(nxt, rv["resolved_ips"]))
                 current = nxt
                 continue
             rows = [dict(extract_fields(resp.text, extraction_spec),

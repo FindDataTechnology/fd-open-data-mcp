@@ -96,3 +96,88 @@ def test_robots_can_be_disabled():
     res = fetch_and_extract({"url_template": "http://8.8.8.8/page"}, SPEC,
                             client=_client(handler), respect_robots=False)
     assert res["ok"]
+
+
+# ── task 2.2: 解析与连接锁定同一批 IP（防 DNS 重绑定）─────────────────────────
+def test_connect_uses_validated_ip_not_re_resolved(monkeypatch):
+    """check_target 校验到公网 IP 后，连接必须用它，而不是再解析一次。"""
+    import socket
+
+    from fd_open_data_mcp import target_safety
+    from fd_open_data_mcp.user_target import fetch_and_extract
+
+    # 第一次（校验）解析出公网 IP；若 fetch 层重新解析会拿到私网地址。
+    seq = iter([["93.184.216.34"], ["10.0.0.1"]])
+    monkeypatch.setattr(target_safety, "_default_resolver",
+                        lambda host: next(seq))
+    seen = []
+
+    def fake_conn(address, *a, **k):
+        seen.append(address[0])
+        raise OSError("stop in test")
+
+    monkeypatch.setattr(socket, "create_connection", fake_conn)
+    with pytest.raises(httpx.ConnectError):
+        fetch_and_extract({"url_template": "http://rebind.example/page"}, SPEC,
+                          respect_robots=False)
+    assert seen == ["93.184.216.34"]
+
+
+def test_pinned_connect_preserves_host_header():
+    """连到定死的 IP，但 Host 头仍是原域名（URL 未被改写）。"""
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    from fd_open_data_mcp.user_target import _PinnedBackend
+
+    captured = {}
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            captured["host"] = self.headers.get("Host")
+            body = b"<html><body><span id='price'>1</span></body></html>"
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    srv = HTTPServer(("127.0.0.1", 0), Handler)
+    t = threading.Thread(target=srv.handle_request)
+    t.start()
+    try:
+        import httpcore
+        port = srv.server_address[1]
+        transport = httpx.HTTPTransport()
+        transport._pool = httpcore.ConnectionPool(
+            network_backend=_PinnedBackend({"example.com": "127.0.0.1"}))
+        client = httpx.Client(transport=transport)
+        try:
+            resp = client.get(f"http://example.com:{port}/")
+        finally:
+            client.close()
+        assert resp.status_code == 200 and "1" in resp.text
+        assert captured["host"] == f"example.com:{port}"
+    finally:
+        srv.server_close()
+        t.join()
+
+
+def test_unpinned_backend_uses_hostname(monkeypatch):
+    """无 resolved_ips 时行为不变：按原 hostname 连接（向后兼容）。"""
+    import socket
+
+    from fd_open_data_mcp.user_target import _PinnedBackend
+
+    seen = []
+
+    def fake_conn(address, *a, **k):
+        seen.append(address)
+        raise OSError("stop in test")
+
+    monkeypatch.setattr(socket, "create_connection", fake_conn)
+    with pytest.raises(Exception):  # httpcore 把 OSError 包成 ConnectError
+        _PinnedBackend({}).connect_tcp("plain.example", 80)
+    assert seen == [("plain.example", 80)]
