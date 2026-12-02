@@ -14,6 +14,7 @@ Four honesty rules, each with the failure it prevents:
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -131,6 +132,37 @@ def test_consumer_face_registers_exactly_the_commercial_set(mcp):
     assert {"read", "read_series", "list_concepts", "data_stats"} <= kept
     for gone in ("import_catalog", "plan_crawl", "auth_status", "scope_create", "policy_create"):
         assert gone not in kept
+
+
+def test_consumer_surface_equals_the_manifest_commercial_set(mcp):
+    """The consumer declaration must track every commercial tool.
+
+    Consumer deployments ship only this file. A tool promoted to commercial in
+    tool-surface.json that is missing here is silently dropped from the running
+    face — exactly how the 36-tool whitelist hid the whole data-flow surface
+    from the data-flow-steward pack.
+    """
+    root = Path(__file__).resolve().parents[1]
+    manifest = json.loads((root / "tool-surface.json").read_text(encoding="utf-8"))
+    commercial = set(manifest["rules"]["commercial_tools"])
+    declared = set(
+        declared_tool_names(load_public_declaration(public_face.DEFAULT_CONSUMER_DECLARATION))
+    )
+    assert declared == commercial
+    # Every consumer tool carries behavior hints (selfcheck arm 丙, checked here
+    # against the runtime annotation table the tools actually register with).
+    from fd_open_data_mcp.annotations import TOOL_ANNOTATIONS
+
+    assert declared <= set(TOOL_ANNOTATIONS)
+    # The data-flow steward pack needs these to survive the face.
+    kept = set(apply_face(mcp, "consumer"))
+    assert kept == commercial
+    assert {
+        "data_flow_create", "data_flow_update", "data_flow_list", "data_flow_get",
+        "data_flow_deliveries", "notify",
+        "crawl_request", "crawl_tasks", "crawl_task", "crawl_result",
+        "read_series",
+    } <= kept
 
 
 def test_consumer_face_does_not_narrow_data():

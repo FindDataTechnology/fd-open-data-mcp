@@ -15,9 +15,54 @@
       "why": "检索与取数：list_*/semantic_*/graph_search/read/read_series/resolve_entity/四垂类读数/coverage 等。"
     },
     {
+      "name": "crawl_request",
+      "group": "crawl_intake",
+      "why": "self-serve-crawl-intake：owner 作用域提交/查看自己的抓取任务；写只落调用者自己的 custody，目标过安全闸，被拒零请求，不写 canonical。执行在 internal 运行面。"
+    },
+    {
+      "name": "crawl_result",
+      "group": "crawl_intake",
+      "why": "self-serve-crawl-intake：owner 作用域提交/查看自己的抓取任务；写只落调用者自己的 custody，目标过安全闸，被拒零请求，不写 canonical。执行在 internal 运行面。"
+    },
+    {
+      "name": "crawl_task",
+      "group": "crawl_intake",
+      "why": "self-serve-crawl-intake：owner 作用域提交/查看自己的抓取任务；写只落调用者自己的 custody，目标过安全闸，被拒零请求，不写 canonical。执行在 internal 运行面。"
+    },
+    {
+      "name": "crawl_tasks",
+      "group": "crawl_intake",
+      "why": "self-serve-crawl-intake：owner 作用域提交/查看自己的抓取任务；写只落调用者自己的 custody，目标过安全闸，被拒零请求，不写 canonical。执行在 internal 运行面。"
+    },
+    {
       "name": "crossborder_merchant_status",
       "group": "read",
       "why": "检索与取数：list_*/semantic_*/graph_search/read/read_series/resolve_entity/四垂类读数/coverage 等。"
+    },
+    {
+      "name": "data_flow_create",
+      "group": "data_flow",
+      "why": "data-flow-steward-pack：用户长期维护的数据流（owner 作用域建/改/查）+ commercial 通知出口（IM/webhook/邮件，逐条结局）。执行由平台定时器（internal）跑。"
+    },
+    {
+      "name": "data_flow_deliveries",
+      "group": "data_flow",
+      "why": "data-flow-steward-pack：用户长期维护的数据流（owner 作用域建/改/查）+ commercial 通知出口（IM/webhook/邮件，逐条结局）。执行由平台定时器（internal）跑。"
+    },
+    {
+      "name": "data_flow_get",
+      "group": "data_flow",
+      "why": "data-flow-steward-pack：用户长期维护的数据流（owner 作用域建/改/查）+ commercial 通知出口（IM/webhook/邮件，逐条结局）。执行由平台定时器（internal）跑。"
+    },
+    {
+      "name": "data_flow_list",
+      "group": "data_flow",
+      "why": "data-flow-steward-pack：用户长期维护的数据流（owner 作用域建/改/查）+ commercial 通知出口（IM/webhook/邮件，逐条结局）。执行由平台定时器（internal）跑。"
+    },
+    {
+      "name": "data_flow_update",
+      "group": "data_flow",
+      "why": "data-flow-steward-pack：用户长期维护的数据流（owner 作用域建/改/查）+ commercial 通知出口（IM/webhook/邮件，逐条结局）。执行由平台定时器（internal）跑。"
     },
     {
       "name": "data_stats",
@@ -123,6 +168,11 @@
       "name": "list_schedules",
       "group": "read",
       "why": "检索与取数：list_*/semantic_*/graph_search/read/read_series/resolve_entity/四垂类读数/coverage 等。"
+    },
+    {
+      "name": "notify",
+      "group": "data_flow",
+      "why": "data-flow-steward-pack：用户长期维护的数据流（owner 作用域建/改/查）+ commercial 通知出口（IM/webhook/邮件，逐条结局）。执行由平台定时器（internal）跑。"
     },
     {
       "name": "price_series",
