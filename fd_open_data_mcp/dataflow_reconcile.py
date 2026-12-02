@@ -8,6 +8,12 @@ cadence is due, run one round (refresh -> notify -> dashboard) via
 Existing-source reader reads real rows from ``semantic_observations`` (by the
 flow target's concept code) — the platform's own data, not a stub. Dashboard
 updating is injected; absent ⇒ skipped explicitly (no silent success).
+
+Dashboard refresh ownership: 壹座 chart-refresh can only follow an allowlisted
+MCP read tool (``chart-bindings.js`` binds ``fd-open-data-mcp.read_series`` over
+the catalog). A flow on an ``existing`` source has such a binding, so 壹座 owns
+its dashboard; a ``crawl``-task source has none, so the reconciler keeps
+refreshing that flow's dashboard itself (the fallback).
 """
 from __future__ import annotations
 
@@ -18,6 +24,9 @@ import sys
 logger = logging.getLogger("fd_open_data_mcp.dataflow_reconcile")
 
 _INTERVALS = {"hourly": 3600, "daily": 86400, "weekly": 604800}
+
+# Source kinds 壹座 chart-refresh can follow (bindable MCP read tools).
+YIZUO_DASHBOARD_SOURCE_KINDS = ("existing",)
 
 
 def _interval_seconds(cadence: str | None) -> int | None:
@@ -72,6 +81,15 @@ def default_existing_reader(session, flow) -> list[dict]:
     return out
 
 
+def has_yizuo_dashboard_capability(flow) -> bool:
+    """True when 壹座 chart-refresh can own this flow's dashboard refresh.
+
+    壹座 binds only allowlisted MCP read tools; an ``existing`` catalog source is
+    served by ``read_series``, a crawl-task source is not.
+    """
+    return (flow.source_kind or "") in YIZUO_DASHBOARD_SOURCE_KINDS
+
+
 def reconcile_once(session, *, now=None, row_reader=None, notify_fn=None,
                    dashboard_update=None) -> dict:
     """Run one reconcile tick. Returns a summary."""
@@ -86,10 +104,15 @@ def reconcile_once(session, *, now=None, row_reader=None, notify_fn=None,
         if not is_due(flow, now):
             skipped.append(flow.id)
             continue
+        # 壹座 chart-refresh owns 壹座-capable dashboards; keep the reconciler's
+        # own refresh only for backend sources 壹座 cannot bind (4.3 fallback).
+        upd = dashboard_update
+        if upd is not None and has_yizuo_dashboard_capability(flow):
+            upd = None
         try:
             out = run_data_flow_round(session, flow.id, row_reader=reader,
                                       notify_fn=notify_fn,
-                                      dashboard_update=dashboard_update,
+                                      dashboard_update=upd,
                                       initiator="scheduler")
             session.commit()
             ran.append({"flow_id": flow.id, "status": out.get("status")})
