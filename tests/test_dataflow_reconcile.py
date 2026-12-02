@@ -4,7 +4,10 @@ from __future__ import annotations
 import datetime as dt
 
 from fd_open_data_mcp.dataflow import create_data_flow, update_data_flow
-from fd_open_data_mcp.dataflow_reconcile import is_due, reconcile_once, default_existing_reader
+from fd_open_data_mcp.dataflow_reconcile import (
+    is_due, reconcile_once, default_existing_reader,
+    has_yizuo_dashboard_capability,
+)
 
 NOW = dt.datetime(2026, 12, 2, 12, 0, tzinfo=dt.timezone.utc)
 
@@ -51,3 +54,56 @@ def test_default_reader_empty_when_no_concept(session):
                          target={"ref": "no-such-concept"})
     session.commit()
     assert default_existing_reader(session, f) == []
+
+
+def _notify_stub(*, message, channels, subject=None):
+    return {"sent": 0, "failed": 0, "skipped": 0, "results": []}
+
+
+class _F_kind:
+    def __init__(self, kind):
+        self.source_kind = kind
+
+
+def test_capability_is_source_kind_bound():
+    # 壹座 can bind the catalog read tool; a crawl-task source has no binding.
+    assert has_yizuo_dashboard_capability(_F_kind("existing")) is True
+    assert has_yizuo_dashboard_capability(_F_kind("crawl")) is False
+
+
+def test_reconciler_fallback_refreshes_dashboard_without_yizuo_capability(session):
+    # 4.3: a crawl-sourced flow is not bindable by 壹座 chart-refresh, so the
+    # reconciler must still run and refresh its dashboard itself.
+    flow = create_data_flow(session, owner_kind="internal", owner_id="t",
+                            target={"ref": "x"}, source_kind="crawl",
+                            dashboard_ref="self:1", cadence="daily")
+    session.commit()
+    calls = []
+
+    def upd(f, rows):
+        calls.append((f.id, rows))
+
+    out = reconcile_once(session, now=NOW, row_reader=lambda fl: [],
+                         notify_fn=_notify_stub, dashboard_update=upd)
+    assert [r["flow_id"] for r in out["ran"]] == [flow.id]
+    assert calls == [(flow.id, [])]
+    session.refresh(flow)
+    assert flow.last_outcome == "ok"
+
+
+def test_reconciler_leaves_yizuo_capable_dashboard_to_chart_refresh(session):
+    # An existing/catalog flow is 壹座-bindable; the reconciler must not
+    # double-refresh it (chart-refresh owns that dashboard).
+    flow = create_data_flow(session, owner_kind="internal", owner_id="t",
+                            target={"ref": "x"}, source_kind="existing",
+                            dashboard_ref="dashboard-1", cadence="daily")
+    session.commit()
+    calls = []
+
+    def upd(f, rows):
+        calls.append((f.id, rows))
+
+    out = reconcile_once(session, now=NOW, row_reader=lambda fl: [],
+                         notify_fn=_notify_stub, dashboard_update=upd)
+    assert [r["flow_id"] for r in out["ran"]] == [flow.id]
+    assert calls == []
