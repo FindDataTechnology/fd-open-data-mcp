@@ -204,6 +204,7 @@ TOOL_ANNOTATIONS: dict[str, dict[str, Any]] = {
     "data_flow_update": dict(WRITE_IDEMPOTENT),
     "data_flow_list": dict(READ_ONLY),
     "data_flow_get": dict(READ_ONLY),
+    "data_flow_deliveries": dict(READ_ONLY),
     "notify": dict(WRITE_NOT_IDEMPOTENT),
 
     # ── crawl visibility (visibility_tools.py) ─────────────────────────────

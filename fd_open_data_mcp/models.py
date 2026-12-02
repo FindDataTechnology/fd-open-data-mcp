@@ -1370,6 +1370,43 @@ class DataFlow(Base):
         }
 
 
+class DataFlowDelivery(Base):
+    """One delivery attempt for a data flow (data-flow-steward 4.3 audit).
+
+    A row per channel attempt: which flow, channel kind, target, outcome,
+    error, and a short message digest. Owner is denormalized so the
+    owner-scoped query needs no join; cascade keeps it bounded by the flow.
+    """
+    __tablename__ = "data_flow_deliveries"
+    __table_args__ = (
+        Index("ix_data_flow_deliveries_flow", "flow_id", "created_at"),
+        Index("ix_data_flow_deliveries_owner", "owner_kind", "owner_id", "created_at"),
+    )
+
+    id = Column(Bigint, primary_key=True, autoincrement=True)
+    flow_id = Column(Bigint, ForeignKey("data_flows.id", ondelete="CASCADE"),
+                     nullable=False)
+    owner_kind = Column(String(16), nullable=False)
+    owner_id = Column(Text, nullable=False)
+    channel = Column(String(16), nullable=False)       # im | webhook | email
+    target = Column(Text)                              # url / chat/binding / email to
+    status = Column(String(16), nullable=False)        # sent | failed | skipped
+    error = Column(Text)                               # skip/failure reason
+    message_digest = Column(String(64))                # sha256(message)[:16]
+    created_at = Column(DateTime(timezone=True), nullable=False, default=_now,
+                        server_default=func.now())
+
+    def toDict(self) -> dict:
+        return {
+            "id": self.id, "flow_id": self.flow_id,
+            "owner_kind": self.owner_kind, "owner_id": self.owner_id,
+            "channel": self.channel, "target": self.target,
+            "status": self.status, "error": self.error,
+            "message_digest": self.message_digest,
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+        }
+
+
 class PendingRun(Base):
     """A requested-but-not-yet-executed platform run. Control planes (panel /
     MCP tools) INSERT; the site dispatcher atomically claims (status pending ->

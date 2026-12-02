@@ -19,6 +19,7 @@ from fd_open_data_mcp.annotations import annotations_for
 from fd_open_data_mcp.db import get_database
 from fd_open_data_mcp.dataflow import (
     create_data_flow, update_data_flow, list_data_flows, get_data_flow,
+    list_data_flow_deliveries,
 )
 from fd_open_data_mcp.notify import notify as _notify
 
@@ -98,6 +99,25 @@ def register_dataflow_tools(mcp: FastMCP) -> None:
             row = get_data_flow(s, owner_kind=owner_kind, owner_id=owner_id,
                                 flow_id=flow_id)
             return row or {"status": "not_found"}
+        finally:
+            s.close()
+
+    @mcp.tool(annotations=annotations_for("data_flow_deliveries"))
+    def data_flow_deliveries(owner_kind: str, owner_id: str, flow_id: int,
+                             limit: int = 50, offset: int = 0) -> dict:
+        """查该 owner 某条数据流的逐条投递历史（通道/目标/结局/时间，新到旧）。
+
+        只返回自己的流；不属于该 owner 返回 `{"status": "not_found"}`。
+        ``limit`` 上限 200，``offset`` 翻页。
+        """
+        s = _session()
+        try:
+            rows = list_data_flow_deliveries(
+                s, owner_kind=owner_kind, owner_id=owner_id, flow_id=flow_id,
+                limit=limit, offset=offset)
+            if rows is None:
+                return {"status": "not_found"}
+            return {"flow_id": flow_id, "deliveries": rows, "count": len(rows)}
         finally:
             s.close()
 

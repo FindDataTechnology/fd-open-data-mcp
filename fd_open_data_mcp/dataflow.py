@@ -12,6 +12,7 @@ never a silent success.
 from __future__ import annotations
 
 import datetime as _dt
+import hashlib
 import logging
 
 from fd_open_data_mcp.notify import notify as _notify
@@ -91,6 +92,60 @@ def _build_message(flow, rows: list[dict]) -> str:
     return "\n".join(lines)
 
 
+# ── delivery history (4.3 audit) ────────────────────────────────────────────
+def _delivery_target(ch: dict, kind: str):
+    if kind == "webhook":
+        return ch.get("url")
+    if kind == "im":
+        return (ch.get("chat_key") or ch.get("chatKey")
+                or ch.get("binding_id") or ch.get("bindingId"))
+    if kind == "email":
+        to = ch.get("to")
+        return ", ".join(to) if isinstance(to, (list, tuple)) else to
+    return None
+
+
+def _log_deliveries(session, flow, message: str, results: list[dict] | None) -> None:
+    """Persist one row per channel attempt from a notify() result batch."""
+    from fd_open_data_mcp.models import DataFlowDelivery
+    digest = hashlib.sha256((message or "").encode()).hexdigest()[:16]
+    channels = flow.delivery_targets or []
+    for i, r in enumerate(results or []):
+        ch = channels[i] if i < len(channels) else {}
+        kind = str(r.get("channel") or "")
+        error = r.get("reason")
+        if not error and r.get("http_status") is not None:
+            error = f"http_{r['http_status']}"
+        session.add(DataFlowDelivery(
+            flow_id=flow.id, owner_kind=flow.owner_kind, owner_id=flow.owner_id,
+            channel=kind[:16] or "unknown", target=_delivery_target(ch, kind),
+            status=str(r.get("status") or "failed")[:16],
+            error=error, message_digest=digest))
+    session.flush()
+
+
+def list_data_flow_deliveries(session, *, owner_kind: str, owner_id: str,
+                              flow_id: int, limit: int = 50,
+                              offset: int = 0):
+    """Owner-scoped delivery history for one flow (newest first).
+
+    Returns None when the flow is not owned by the caller (cross-owner refused).
+    """
+    from fd_open_data_mcp.models import DataFlowDelivery
+    if _own_flow(session, owner_kind, owner_id, flow_id) is None:
+        return None
+    limit = max(1, min(int(limit), 200))
+    offset = max(0, int(offset))
+    rows = (session.query(DataFlowDelivery)
+            .filter(DataFlowDelivery.flow_id == flow_id,
+                    DataFlowDelivery.owner_kind == owner_kind,
+                    DataFlowDelivery.owner_id == owner_id)
+            .order_by(DataFlowDelivery.created_at.desc(),
+                      DataFlowDelivery.id.desc())
+            .offset(offset).limit(limit).all())
+    return [r.toDict() for r in rows]
+
+
 def run_data_flow_round(session, flow_id: int, *, row_reader=None,
                         client=None, proxy_client=None, notify_fn=None,
                         dashboard_update=None) -> dict:
@@ -137,6 +192,7 @@ def run_data_flow_round(session, flow_id: int, *, row_reader=None,
     message = _build_message(flow, rows)
     delivery = notify_fn(message=message, channels=flow.delivery_targets or [],
                          subject=flow.label)
+    _log_deliveries(session, flow, message, delivery.get("results"))
 
     # 3) dashboard (optional; skipped explicitly if not wired)
     dash = {"status": "skipped", "reason": "no_dashboard_updater"}
