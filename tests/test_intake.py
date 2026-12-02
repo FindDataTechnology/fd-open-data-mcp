@@ -116,3 +116,44 @@ def test_run_crawl_task_a_tier_delegates(session):
     session.commit()
     out = run_crawl_task(session, snap["id"])
     assert out["status"] == "delegated_to_source_scheduler"
+
+
+# ── B 档准入：被拒目标零请求、零运行；交付后生命周期按 owner 可见 ─────────────
+def test_blocked_b_tier_creates_no_run(session):
+    from fd_open_data_mcp.models import CrawlRun, PendingRun
+
+    snap = submit_crawl_task(
+        session, owner_kind="internal", owner_id="team-a",
+        target_spec={"url_template": "http://169.254.169.254/latest/meta-data/"})
+    session.commit()
+    assert snap["status"] == "blocked"
+    assert snap["safety_verdict"]["reason"].startswith("ssrf")
+    assert session.query(CrawlRun).count() == 0
+    assert session.query(PendingRun).count() == 0
+
+
+def test_b_tier_delivery_lifecycle_owner_scoped(session, tmp_path, monkeypatch):
+    import httpx
+    from fd_open_data_mcp.intake import run_crawl_task
+
+    monkeypatch.setenv("FD_TEAM_STORE_DIR", str(tmp_path))
+    snap = submit_crawl_task(
+        session, owner_kind="internal", owner_id="team-a",
+        target_spec={"url_template": "http://8.8.8.8/page"},
+        extraction_spec=[{"name": "p", "selector": "#p"}])
+    session.commit()
+
+    client = httpx.Client(
+        transport=httpx.MockTransport(
+            lambda req: httpx.Response(200, text='<span id="p">7</span>')),
+        follow_redirects=False)
+    out = run_crawl_task(session, snap["id"], client=client)
+    session.commit()
+    assert out["status"] == "delivered"
+
+    seen = get_crawl_task(session, owner_kind="internal", owner_id="team-a",
+                          task_id=snap["id"])
+    assert seen["status"] == "delivered" and seen["outcome"] == "ok"
+    # 交付后跨 owner 仍不可见
+    assert get_crawl_task(session, owner_kind="internal", owner_id="team-b",
+                          task_id=snap["id"]) is None
