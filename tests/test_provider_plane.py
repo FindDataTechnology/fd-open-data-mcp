@@ -341,3 +341,13 @@ def test_runner_reports_failure_and_never_posts_empty_success():
         assert posts[0]["observations"] == []
     finally:
         r._post = original
+
+
+def test_pair_stores_the_key_0600(tmp_path, monkeypatch):
+    import stat
+    import fd_open_data_mcp.edge.runner as r
+
+    monkeypatch.setattr(r, "_post", lambda *a, **k: {"key": "fwk_once"})
+    path = r.pair("http://hub", "fwp_t", key_path=tmp_path / "key")
+    assert path.read_text() == "fwk_once"
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
