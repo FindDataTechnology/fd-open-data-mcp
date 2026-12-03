@@ -102,7 +102,8 @@ def test_series_mode_split(session):
     items = split_plan(session, plan, max_cells_per_item=3)
     assert verify_partition(list(range(1, 11)), items)
     for it in items:
-        assert it.plan_cells == len(it.entity_scope.entity_ids)  # series: 1 per entity
+        # series: one request per (entity, concept, ranked source); two concepts, one source each
+        assert it.plan_cells == len(it.entity_scope.entity_ids) * 2
 
 
 def test_split_plan_empty_concepts_returns_empty(session):

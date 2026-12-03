@@ -283,13 +283,16 @@ def _count_cells(
     session: Session, wanted: list, entity_scope: EntityScope,
     date_range: DateRange, mode: str,
 ) -> int:
-    """Cells the executor will emit — the no_op/zero_yield discriminator (D3).
+    """Evaluation units (requests) the executor will emit — the no_op/zero_yield
+    discriminator (D3).
 
-    Mirrors the executor's expansion: per_date = entities x dates, series =
-    entities, and a bulk_snapshot source collapses to ONE cell per date
-    regardless of entity count. For a lazy scope (entity_ids None) the entity
-    count is the distinct identifiers for the ranked sources — the same
-    estimate the guardrail uses; exact scopes are exact.
+    Mirrors the executor's expansion: per_date = entities x dates x ranked
+    sources, series = entities x ranked sources (the spider emits one request
+    per ranked source, each with its own source first in the failover chain),
+    and a bulk_snapshot source collapses to ONE request per date regardless of
+    entity or source count. For a lazy scope (entity_ids None) the entity count
+    is the distinct identifiers for the ranked sources — the same estimate the
+    guardrail uses; exact scopes are exact.
     """
     if not wanted:
         return 0
@@ -319,7 +322,7 @@ def _count_cells(
         else:
             n_dates = _date_count(date_range.start, date_range.end,
                                   pc.frequency or date_range.frequency)
-        total += n_entities * n_dates
+        total += n_entities * n_dates * len(pc.ranked_sources)
     return total
 
 

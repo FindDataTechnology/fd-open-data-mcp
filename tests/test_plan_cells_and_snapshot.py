@@ -95,6 +95,28 @@ def test_fund_manager_snapshot_collapses_full_scope_to_ten_cells(session):
     assert plan.plan_cells == 10
 
 
+def test_multi_candidate_cells_are_counted_consistently(session):
+    """Each ranked source is its own request; the denominator must count them."""
+    cid, _ = _register(session)
+    # a second datasource binding the SAME concept -> two ranked sources
+    register_datasource(DatasourceManifest(
+        name="test-src2", label="Test Src 2",
+        functions=[FunctionSpec(
+            command="get_hist2", frequency="daily", parameters=[],
+            columns=[ColumnSpec(name="close", type="float", frequency="daily")],
+        )],
+        concepts=[ConceptHint(column="close", concept="price.close",
+                              entity_type="stock", unit="currency", frequency="daily")],
+    ), session)
+    plan = plan_crawl(
+        session, [cid], EntityScope(entity_type="stock", entity_ids=[1, 2]),
+        DateRange(start="2024-01-01", end="2024-01-03", frequency="daily"),
+    )
+    assert len(plan.wanted_concepts[0].ranked_sources) == 2
+    # 2 entities x 3 dates x 2 ranked sources (old code counted 2*3 -> red)
+    assert plan.plan_cells == 2 * 3 * 2
+
+
 def test_wider_explicit_scope_keeps_fanout(session):
     cid, _ = _register(session)
     fn = session.query(Function).filter_by(command="get_hist").one()
