@@ -200,6 +200,47 @@ def consume_indicator_defs(
     }
 
 
+def backfill_concept_families(session: Session) -> dict:
+    """Materialize every declared family and give each live Variable a family.
+
+    Unlike :func:`consume_indicator_defs` this touches **only** existing rows:
+    it never seeds Variables, and it leaves deprecated rows (legacy history) as
+    they are. Idempotent: a second run creates nothing and backfills nothing.
+    Returns the affected ids/codes so a data migration can record its scope.
+    """
+    vocab = _shipped_vocabulary()
+    existing_codes = {code for (code, ) in session.query(ConceptFamily.code)}
+    for entry in vocab.concept_families():
+        materialize_family(session, entry)
+
+    orphans = (
+        session.query(Concept)
+        .filter(
+            Concept.deprecated.is_(False),
+            or_(Concept.concept_code.is_(None), Concept.concept_code == ""),
+        )
+        .order_by(Concept.id)
+        .all()
+    )
+    backfilled = []
+    for concept in orphans:
+        backfilled.append({"id": concept.id, "concept_code": assign_family(session, concept)})
+    session.flush()
+
+    # New codes cover both declared families and the family-of-ones the D4
+    # fallback spawned — a data migration needs all of them to undo itself.
+    created_family_codes = sorted(
+        {code for (code, ) in session.query(ConceptFamily.code)} - existing_codes
+    )
+    return {
+        "families_created": len(created_family_codes),
+        "family_codes_created": created_family_codes,
+        "concepts_backfilled": len(backfilled),
+        "backfilled": backfilled,
+        "families_total": session.query(ConceptFamily).count(),
+    }
+
+
 def _family_labels(session: Session) -> dict[str, str]:
     """``family code -> display label`` for every materialized family."""
     return {

@@ -14,7 +14,7 @@ import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-from fd_open_data_mcp.models import Base, Concept
+from fd_open_data_mcp.models import Base, Concept, ConceptFamily
 from fd_open_data_protocol.vocabulary import load_vocabulary
 
 _SCRIPT = Path(__file__).parent.parent / "scripts" / "check_vocabulary_conformance.py"
@@ -29,10 +29,19 @@ def _engine(tmp_path):
     return engine
 
 
-def _add_concept(engine, *, code: str, concept_code: str | None) -> None:
+def _add_family(engine, code: str) -> None:
     Session = sessionmaker(bind=engine)
     with Session() as session:
-        session.add(Concept(code=code, entity_type="country", concept_code=concept_code))
+        session.add(ConceptFamily(code=code))
+        session.commit()
+
+
+def _add_concept(engine, *, code: str, concept_code: str | None,
+                 deprecated: bool = False) -> None:
+    Session = sessionmaker(bind=engine)
+    with Session() as session:
+        session.add(Concept(code=code, entity_type="country",
+                            concept_code=concept_code, deprecated=deprecated))
         session.commit()
 
 
@@ -49,16 +58,69 @@ def test_bogus_concept_code_is_flagged(tmp_path):
     engine.dispose()
 
 
-def test_valid_family_id_is_clean(tmp_path):
+def test_null_concept_code_is_flagged(tmp_path):
+    """Negative arm 1: the old gate's WHERE clause skipped NULL codes."""
     engine = _engine(tmp_path)
-    _add_concept(
-        engine,
-        code="test.gdp",
-        concept_code=load_vocabulary().ids("concept")[0],
-    )
-    _add_concept(engine, code="test.nocode", concept_code=None)  # NULL never offends
+    _add_family(engine, "Present")
+    _add_concept(engine, code="test.nocode", concept_code=None)
+
+    problems = check_vocabulary_conformance.conformance_problems(engine)
+
+    assert len(problems) == 1
+    assert "NULL/empty" in problems[0]
+    assert "test.nocode" in problems[0]
+    engine.dispose()
+
+
+def test_unmaterialized_vocabulary_id_is_flagged(tmp_path):
+    """Negative arm 2: a declared vocabulary id with no family row.
+
+    The old gate compared against the shipped vocabulary ids, so this passed;
+    the new gate compares against the materialized table and must fail.
+    """
+    engine = _engine(tmp_path)
+    _add_family(engine, "Present")
+    _add_concept(engine, code="test.declared",
+                 concept_code=load_vocabulary().ids("concept")[0])
+
+    problems = check_vocabulary_conformance.conformance_problems(engine)
+
+    assert len(problems) == 1
+    assert load_vocabulary().ids("concept")[0] in problems[0]
+    engine.dispose()
+
+
+def test_materialized_family_is_clean(tmp_path):
+    engine = _engine(tmp_path)
+    _add_family(engine, "Present")
+    _add_concept(engine, code="test.ok", concept_code="Present")
 
     assert check_vocabulary_conformance.conformance_problems(engine) == []
+    engine.dispose()
+
+
+def test_deprecated_rows_are_out_of_scope(tmp_path):
+    """Legacy deprecated history is not rewritten by this change."""
+    engine = _engine(tmp_path)
+    _add_family(engine, "Present")
+    _add_concept(engine, code="test.legacy", concept_code=None, deprecated=True)
+
+    assert check_vocabulary_conformance.conformance_problems(engine) == []
+    engine.dispose()
+
+
+def test_missing_families_table_is_flagged(tmp_path):
+    engine = create_engine(f"sqlite:///{tmp_path / 'nofam.db'}")
+    with engine.begin() as conn:
+        from sqlalchemy import text
+        conn.execute(text(
+            "CREATE TABLE concepts (id INTEGER PRIMARY KEY, code VARCHAR(128), "
+            "concept_code VARCHAR(128), deprecated BOOLEAN DEFAULT 0)"))
+
+    problems = check_vocabulary_conformance.conformance_problems(engine)
+
+    assert len(problems) == 1
+    assert "concept_families" in problems[0]
     engine.dispose()
 
 
@@ -69,6 +131,11 @@ def test_missing_concepts_table_is_pre_adoption_not_a_crash(tmp_path):
     assert not check_vocabulary_conformance.concepts_table_exists(engine)
     assert check_vocabulary_conformance.conformance_problems(engine) == []
     engine.dispose()
+
+
+def test_self_test_both_negative_arms_fire(capsys):
+    assert check_vocabulary_conformance.main(["--self-test"]) == 0
+    assert capsys.readouterr().out.count("PASS") == 3
 
 
 def test_report_is_capped_at_sample_limit(tmp_path):
