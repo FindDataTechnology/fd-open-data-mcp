@@ -70,12 +70,15 @@ def test_empty_window_still_declares_the_whole_gap(seeded):
 
 
 def test_points_are_untouched_by_the_declaration(seeded):
-    """只加声明，不改数据形状：points 仍是原来的 4 键结构。"""
+    """只加声明，不改原有键：points 仍带 date/value/unit/source_used。
+
+    ``granularity`` 是 `unify-observation-read-modes` 加的第五个键（同日混合
+    粒度必须可区分），不是本声明的副作用。"""
     out = _read_series(seeded, "2026-01-01", "2026-01-03")
 
     assert out["count"] == 3
     for p in out["points"]:
-        assert set(p) == {"date", "value", "unit", "source_used"}
+        assert set(p) == {"date", "value", "unit", "source_used", "granularity"}
 
 
 def test_coverage_failure_says_unknown_not_complete(seeded, monkeypatch):

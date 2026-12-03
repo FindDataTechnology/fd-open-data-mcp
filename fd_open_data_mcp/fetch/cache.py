@@ -6,18 +6,17 @@ different sources COEXIST, never merged or overwritten; a plain read returns
 the highest-ranked source's row (source_rankings at query time, so ranking
 churn takes effect without rewriting rows).
 
-Sharded reads: on the Postgres coordinator (canonical PG) the dedup view
-``semantic_observations_read`` unions the local base table with the FDW-backed
-shards (e.g. astock_daily on xinru3), preferring a fresh local row over a stale
-shard row per (concept, entity, date, granularity) key. The READ path
-(``read_cache`` / ``read_cache_range``) consults that view when present so
-shard rows are visible to dispatch; the WRITE path keeps targeting the base
-table (the view is read-only), so upserts are unaffected. On SQLite / a local
-DB without the view, reads transparently fall back to the base table. The view
-collapses sources per point (its dedup is not yet source-aware — see the
-007 ops note in docs/migrations-archive/), so view-path reads return the
-view's chosen row;
-source-specific reads and ``all_sources`` query the base table directly.
+Sharded reads: observations are sharded (astock_daily on xinru3, akshare /
+financials on xinru2) and the shards are mirrored on the coordinator as FDW
+foreign tables (``ft_sem_obs_<shard>``). All three read modes
+(``read_cache`` / ``read_cache_range`` / ``read_cache_all``) share ONE union —
+base table ∪ every discovered shard FT — so ``source=`` and ``all_sources`` see
+shard-hosted rows (the old base-only reads returned a false empty). The union
+keeps each source's raw row; dedupe/selection happens in Python via
+``source_rankings`` (``_source_order``), so a ranking change takes effect on the
+next read without rewriting rows. The WRITE path keeps targeting the base table
+(foreign tables are the write target of the shard ingest scripts, not here), so
+upserts are unaffected.
 
 Historical immutability: an observation whose period has fully elapsed
 (yesterday's close, last month's CPI, last year's GDP) is a final fact — its
@@ -30,11 +29,13 @@ every read.
 from __future__ import annotations
 
 import logging
+import re
+import weakref
 from datetime import datetime, timedelta, timezone
 from typing import Iterable, Mapping, Optional, Union
 from uuid import uuid4
 
-from sqlalchemy import or_, text
+from sqlalchemy import inspect, or_, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -185,32 +186,27 @@ def is_stale(obs, frequency: Optional[str]) -> bool:
     return datetime.now(timezone.utc) - fetched > ttl_for(frequency)
 
 
-# --- read relation: dedup view (PG coordinator) or base table (fallback) -----
+# --- read relation: base table ∪ shard foreign tables ------------------------
 
-# Memoized per engine: does the coordinator expose semantic_observations_read?
-# Keyed by id(engine); safe because prod keeps one PG engine for the process
-# lifetime and the SQLite test path short-circuits without probing.
-_view_available: dict[int, bool] = {}
-
-# Columns selected from the view, in a stable order for _ReadRow. A static
-# literal (no user input) so interpolating it into the statement is safe.
+# Columns selected from the union of observation relations, in a stable order
+# for _ReadRow. A static literal (no user input) so interpolating it is safe.
 _READ_COLS = (
     "id, concept_id, entity_type, entity_id, date, granularity, "
     "value, unit, source_used, fetched_at"
 )
 
-# A cached read may return a mapped SemanticObservation (base-table fallback)
-# or a _ReadRow (view path); dispatch only reads attributes off either.
+# A cached read may return a mapped SemanticObservation or a _ReadRow (union
+# path); dispatch only reads attributes off either.
 CachedObs = Union[SemanticObservation, "_ReadRow"]
 
 
 class _ReadRow:
-    """Lightweight attribute bag for a row read from the dedup view.
+    """Lightweight attribute bag for a row read from the union relation.
 
-    Not an ORM-mapped class (the view is read-only and exists only on the PG
-    coordinator), so it never participates in ``Base.metadata.create_all`` and
-    can never be accidentally written. Dispatch only reads attributes off it,
-    which matches how it reads ``SemanticObservation``.
+    Not an ORM-mapped class (shard rows are read-only foreign tables), so it
+    never participates in ``Base.metadata.create_all`` and can never be
+    accidentally written. Dispatch only reads attributes off it, which matches
+    how it reads ``SemanticObservation``.
     """
 
     __slots__ = (
@@ -222,34 +218,87 @@ class _ReadRow:
         m = dict(row._mapping)
         for k in self.__slots__:
             setattr(self, k, m.get(k))
+        if isinstance(self.fetched_at, str):  # SQLite returns text for TIMESTAMP
+            try:
+                self.fetched_at = datetime.fromisoformat(
+                    self.fetched_at.replace("Z", "+00:00"))
+            except ValueError:
+                pass
 
 
-def _use_view(session: Session) -> bool:
+#: Foreign tables mirroring an observation shard. The writable ``_w`` twins
+#: map the same remote rows, so they are excluded to avoid double-counting.
+_SHARD_FT_PREFIX = "ft_sem_obs_"
+_SQL_IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+# Per-engine discovered shard relation names (one catalog probe per engine).
+_shard_tables_cache: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()
+
+
+def _shard_tables(session: Session) -> list[str]:
+    """Names of the shard foreign tables to union with the base table.
+
+    Discovered from the catalog (``pg_foreign_table``), never hard-coded, and
+    probed once per engine. SQLite has no FDW; there, same-named tables stand
+    in for the shards so the union is testable.
+    """
     eng = session.get_bind()
-    key = id(eng)
-    cached = _view_available.get(key)
+    cached = _shard_tables_cache.get(eng)
     if cached is not None:
         return cached
-    # SQLite (unit tests, local dev) never has the view — skip the probe.
-    if eng.dialect.name == "sqlite":
-        _view_available[key] = False
-        return False
     try:
-        # to_regclass is a cheap catalog lookup; it does NOT execute the
-        # view. A bare SELECT ... LIMIT 1 on the UNION ALL view can
-        # materialize both arms + the row_number window (the 5GB spill
-        # that once filled the GZ disk), so we must not probe that way.
-        oid = session.execute(
-            text("SELECT to_regclass('semantic_observations_read')")
-        ).scalar()
-    except Exception:  # noqa: BLE101 — transient (e.g. a tunnel reset) -> base fallback
-        # Do NOT memoize: a momentary connection reset at startup would
-        # otherwise permanently disable view reads for the process lifetime.
-        # Fall back to the base table for THIS read and re-probe next time.
-        return False
-    available = bool(oid)
-    _view_available[key] = available
-    return available
+        if eng.dialect.name == "sqlite":
+            names = inspect(eng).get_table_names()
+        else:
+            names = [r[0] for r in session.execute(text(
+                "SELECT c.relname FROM pg_class c "
+                "JOIN pg_foreign_table ft ON ft.ftrelid = c.oid"
+            )).fetchall()]
+    except Exception:  # noqa: BLE101 — no catalog visibility -> base table only
+        return []
+    tables = [n for n in names
+              if n.startswith(_SHARD_FT_PREFIX) and not n.endswith("_w")
+              and _SQL_IDENT.match(n)]
+    _shard_tables_cache[eng] = tables
+    return tables
+
+
+def _read_union(
+    session: Session, concept_id: int, entity_type: str, entity_id: int,
+    *, date: Optional[str] = None, prefixes: Optional[list[str]] = None,
+    lo: Optional[str] = None, hi: Optional[str] = None,
+    source: Optional[str] = None,
+) -> list["_ReadRow"]:
+    """Raw rows for one point or window from the base table ∪ every shard FT.
+
+    Per-source rows are preserved (no dedup here) so ``source=`` and
+    ``all_sources`` see rows that live only on a shard; callers dedupe through
+    ``_source_order``. All three read modes share this one union.
+    """
+    clauses = ["concept_id=:c", "entity_type=:t", "entity_id=:e"]
+    params: dict = {"c": concept_id, "t": entity_type, "e": entity_id}
+    if prefixes:
+        ors = []
+        for i, p in enumerate(prefixes):
+            ors.append(f"date LIKE :p{i}")
+            params[f"p{i}"] = f"{p}%"
+        clauses.append("(" + " OR ".join(ors) + ")")
+    elif date is not None:
+        clauses.append("date=:d")
+        params["d"] = date
+    else:
+        clauses.append("date>=:lo")
+        clauses.append("date<=:hi")
+        params["lo"] = lo
+        params["hi"] = hi
+    if source is not None:
+        clauses.append("source_used=:s")
+        params["s"] = source
+    where = " AND ".join(clauses)
+    rels = ["semantic_observations", *_shard_tables(session)]
+    sql = " UNION ALL ".join(
+        f"SELECT {_READ_COLS} FROM {rel} WHERE {where}" for rel in rels)
+    return [_ReadRow(r) for r in session.execute(text(sql), params).all()]
 
 
 def _source_order(session: Session, concept_id: int) -> dict[str, int]:
@@ -269,15 +318,30 @@ def _source_order(session: Session, concept_id: int) -> dict[str, int]:
 
 
 def _prefer(candidates: list, concept_id: int, order: dict[str, int]):
-    """Pick the highest-ranked row among candidates (ties: alphabetical source,
-    then row id). candidates share one observation point."""
+    """Pick the highest-ranked row among candidates (ties: freshest, then
+    alphabetical source, then row id). candidates share one observation point;
+    the same source can appear on both the base table and a shard, so freshness
+    breaks that tie."""
     if not candidates:
         return None
     unranked = len(order)
 
+    def _ts(o):
+        v = getattr(o, "fetched_at", None)
+        if v is None:
+            return 0.0
+        if isinstance(v, str):  # SQLite CURRENT_TIMESTAMP returns text
+            try:
+                v = datetime.fromisoformat(v.replace("Z", "+00:00"))
+            except ValueError:
+                return 0.0
+        if getattr(v, "tzinfo", None) is None:
+            v = v.replace(tzinfo=timezone.utc)
+        return v.timestamp()
+
     def _key(o):
         src = o.source_used or ""
-        return (order.get(src, unranked), src, o.id or 0)
+        return (order.get(src, unranked), src, -_ts(o), o.id or 0)
 
     return min(candidates, key=_key)
 
@@ -288,45 +352,22 @@ def read_cache(
 ) -> Optional[CachedObs]:
     """Read one cached observation for the dispatch (read) path.
 
-    Prefers the dedup view (so FDW-backed shard rows are visible); falls back
-    to the base table on SQLite / a DB without the view. ``source`` selects one
-    source's row explicitly (base-table query: the view collapses sources).
-    Without ``source``, the highest-ranked source's row wins (base path; the
-    view path returns the view's pre-deduped row — see module docstring).
+    Reads the base table ∪ the shard foreign tables, so FDW-backed shard rows
+    are visible. ``source`` selects one source's row explicitly. Without
+    ``source``, the highest-ranked source's row wins (``source_rankings``).
     """
     check_entity_identity(session, entity_type, entity_id)
     prefixes = period_prefixes(date, frequency)
-    if source is not None:
-        rows = _read_base_period(session, concept_id, entity_type, entity_id, date,
-                                 prefixes, source=source)
-        chosen = _pick_period_date(rows, date)
-        return next((r for r in rows if r.date == chosen), None) if chosen else None
-    if _use_view(session):
-        if prefixes:
-            clause = " OR ".join(f"date LIKE '{p}%'" for p in prefixes)  # literal prefixes, no user input
-            rows = session.execute(text(
-                f"SELECT {_READ_COLS} FROM semantic_observations_read "
-                f"WHERE concept_id=:c AND entity_type=:t AND entity_id=:e AND ({clause})"
-            ), {"c": concept_id, "t": entity_type, "e": entity_id}).all()
-            if not rows:
-                return None
-            wrapped = [_ReadRow(r) for r in rows]
-            chosen = _pick_period_date(wrapped, date)
-            return next((r for r in wrapped if r.date == chosen), None)
-        row = session.execute(text(
-            f"SELECT {_READ_COLS} FROM semantic_observations_read "
-            "WHERE concept_id=:c AND entity_type=:t AND entity_id=:e AND date=:d "
-            "LIMIT 1"
-        ), {"c": concept_id, "t": entity_type, "e": entity_id, "d": date}).first()
-        return _ReadRow(row) if row else None
-    rows = _read_base_period(session, concept_id, entity_type, entity_id, date, prefixes)
+    rows = _read_union(session, concept_id, entity_type, entity_id,
+                       date=None if prefixes else date, prefixes=prefixes,
+                       source=source)
     if not rows:
         return None
-    if len(rows) == 1:
-        return rows[0]
     chosen = _pick_period_date(rows, date)
+    if chosen is None:
+        return None
     same = [r for r in rows if r.date == chosen]
-    if len(same) == 1:
+    if source is not None or len(same) == 1:
         return same[0]
     return _prefer(same, concept_id, _source_order(session, concept_id))
 
@@ -336,17 +377,16 @@ def read_cache_all(
 ) -> list:
     """Every held row for one observation point, best-ranked source first.
 
-    Base-table only: the coordinator dedup view collapses sources per point, so
-    comparison mode must bypass it (shard rows are not included — see module
-    docstring). Never dispatches; a missing source is a coverage gap, not a
-    surprise fetch.
+    Base table ∪ shard foreign tables — comparison mode sees shard-only sources
+    too. Never dispatches; a missing source is a coverage gap, not a surprise
+    fetch.
     """
     check_entity_identity(session, entity_type, entity_id)
-    rows = _read_base_all(session, concept_id, entity_type, entity_id, date)
+    rows = _read_union(session, concept_id, entity_type, entity_id, date=date)
     if len(rows) > 1:
         order = _source_order(session, concept_id)
         rows = sorted(rows, key=lambda o: (order.get(o.source_used or "", len(order)),
-                                           o.source_used or ""))
+                                           o.source_used or "", o.date, o.id or 0))
     return rows
 
 
@@ -378,25 +418,16 @@ def read_cache_range(
     sorts above every ``YYYY-…`` string). Those rows are never silently put in
     a window; a caller that asks gets them reported instead of dropped.
 
-    Prefers the dedup view; falls back to the base table. When several sources
+    Reads the base table ∪ the shard foreign tables. When several sources
     hold the same (date, granularity) point, the highest-ranked source's row is
-    returned — one row per point, as plain reads expect. ``source`` narrows to
-    one source's rows (base-table query).
+    returned (``source_rankings``) — one row per point, as plain reads expect.
+    ``source`` narrows to one source's rows (also across shards).
     """
     check_entity_identity(session, entity_type, entity_id)
     lo, hi = sql_bounds(start, end)
-    if source is not None or not _use_view(session):
-        rows = _read_base_range(session, concept_id, entity_type, entity_id, lo, hi,
-                                source=source)
-        rows = _dedupe_range(rows, concept_id, session)
-    else:
-        result = session.execute(text(
-            f"SELECT {_READ_COLS} FROM semantic_observations_read "
-            "WHERE concept_id=:c AND entity_type=:t AND entity_id=:e "
-            "AND date>=:s AND date<=:e2 ORDER BY date"
-        ), {"c": concept_id, "t": entity_type, "e": entity_id,
-            "s": lo, "e2": hi})
-        rows = [_ReadRow(r) for r in result]
+    rows = _read_union(session, concept_id, entity_type, entity_id,
+                       lo=lo, hi=hi, source=source)
+    rows = _dedupe_range(rows, concept_id, session)
     if excluded is not None:
         excluded.extend(_unmappable_dates(session, concept_id, entity_type, entity_id,
                                           source=source))
@@ -489,31 +520,6 @@ def _read_base(
     if source is not None:
         q = q.filter(SemanticObservation.source_used == source)
     return q.first()
-
-
-def _read_base_all(
-    session: Session, concept_id: int, entity_type: str, entity_id: int, date: str,
-) -> list[SemanticObservation]:
-    return session.query(SemanticObservation).filter_by(
-        concept_id=concept_id, entity_type=entity_type, entity_id=entity_id, date=date,
-    ).all()
-
-
-def _read_base_period(
-    session: Session, concept_id: int, entity_type: str, entity_id: int, date: str,
-    prefixes: Optional[list[str]] = None, source: Optional[str] = None,
-) -> list[SemanticObservation]:
-    """Base-table lookup by period prefix (exact date when ``prefixes`` is None)."""
-    q = session.query(SemanticObservation).filter_by(
-        concept_id=concept_id, entity_type=entity_type, entity_id=entity_id,
-    )
-    if prefixes:
-        q = q.filter(or_(*[SemanticObservation.date.like(f"{p}%") for p in prefixes]))
-    else:
-        q = q.filter(SemanticObservation.date == date)
-    if source is not None:
-        q = q.filter(SemanticObservation.source_used == source)
-    return q.all()
 
 
 def _read_base_range(

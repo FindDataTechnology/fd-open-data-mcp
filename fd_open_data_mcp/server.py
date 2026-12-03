@@ -1688,7 +1688,8 @@ def read_series(concept_id: int | str, entity_type: str | None = None,
         kept = rows[-MAX_SERIES_ROWS:] if truncated else rows
         points = [
             {"date": r.date, "value": _coerce_value(r.value),
-             "unit": r.unit, "source_used": r.source_used}
+             "unit": r.unit, "source_used": r.source_used,
+             "granularity": getattr(r, "granularity", None) or "day"}
             for r in kept
         ]
         out = {
@@ -1713,7 +1714,8 @@ def read_series(concept_id: int | str, entity_type: str | None = None,
                         kept = alt[-MAX_SERIES_ROWS:]
                         points = [
                             {"date": r.date, "value": _coerce_value(r.value),
-                             "unit": r.unit, "source_used": r.source_used}
+                             "unit": r.unit, "source_used": r.source_used,
+                             "granularity": getattr(r, "granularity", None) or "day"}
                             for r in kept
                         ]
             if points:
