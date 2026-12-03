@@ -358,3 +358,16 @@ def test_read_without_encryption_key_fails_closed(session, monkeypatch):
     monkeypatch.delenv("FD_PROVIDER_CREDENTIAL_KEY")
     with pytest.raises(Exception, match="FD_PROVIDER_CREDENTIAL_KEY"):
         get_provider_key(session, "caller-a", "paid-api")
+
+
+def test_registration_persists_provider_declarations(session):
+    from fd_open_data_protocol.schema import DatasourceManifest
+
+    from fd_open_data_mcp.catalog.register import register_datasource
+
+    manifest = DatasourceManifest(
+        name="edge-paid", label="Edge Paid", placement="edge", credential="user",
+        functions=[{"command": "f", "columns": []}])
+    register_datasource(manifest, session)
+    src = session.query(Source).filter_by(name="edge-paid").one()
+    assert (src.placement, src.credential, src.provider_kind) == ("edge", "user", "data")
