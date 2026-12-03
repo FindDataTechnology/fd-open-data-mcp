@@ -351,3 +351,10 @@ def test_pair_stores_the_key_0600(tmp_path, monkeypatch):
     path = r.pair("http://hub", "fwp_t", key_path=tmp_path / "key")
     assert path.read_text() == "fwk_once"
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+def test_read_without_encryption_key_fails_closed(session, monkeypatch):
+    bind_provider_key(session, "caller-a", "paid-api", "sk-a")
+    monkeypatch.delenv("FD_PROVIDER_CREDENTIAL_KEY")
+    with pytest.raises(Exception, match="FD_PROVIDER_CREDENTIAL_KEY"):
+        get_provider_key(session, "caller-a", "paid-api")

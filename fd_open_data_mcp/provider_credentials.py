@@ -120,6 +120,8 @@ def _decrypt(caller_key: str, provider_name: str, envelope: str) -> str:
         ) from exc
     try:
         return _cipher().decrypt(nonce, ct, _aad(caller_key, provider_name)).decode("utf-8")
+    except ProviderCredentialUnavailable:
+        raise
     except Exception as exc:  # noqa: BLE001 - bad tag / wrong key -> explicit denial
         raise ProviderCredentialError(
             f"provider credential for {provider_name!r} failed authentication"
