@@ -42,6 +42,9 @@ _EXTERNALLY_OWNED_NO_MODEL = frozenset(
     {
         "registry_entries",
         "registry_indicator_embeddings",
+        # 0033 的数据迁移账本（记录回填范围，供 downgrade 撤销）；无模型。
+        "concept_family_backfill_log",
+        "concept_family_backfill_family_log",
     }
 )
 
