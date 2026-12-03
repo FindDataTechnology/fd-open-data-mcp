@@ -1,7 +1,7 @@
 """provider plane — placement/credential declarations, BYOK keys, edge pairing.
 
-Revision ID: 0030_provider_plane
-Revises: 0029_data_flows
+Revision ID: 0032_provider_plane
+Revises: 0031_data_flow_delivery_initiator
 
 Change: unify-data-provider-plane. Backward compatible: existing sources get
 cloud/hub/data, so every pre-change manifest keeps its behavior.
@@ -9,8 +9,8 @@ cloud/hub/data, so every pre-change manifest keeps its behavior.
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0030_provider_plane"
-down_revision = "0029_data_flows"
+revision = "0032_provider_plane"
+down_revision = "0031_data_flow_delivery_initiator"
 branch_labels = None
 depends_on = None
 
