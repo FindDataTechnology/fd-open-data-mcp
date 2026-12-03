@@ -66,8 +66,21 @@ def chunk_ids(ids: list[int], max_per_item: int) -> list[list[int]]:
     return [ids[i:i + max_per_item] for i in range(0, len(ids), max_per_item)]
 
 
+def _concept_units(plan: CrawlPlan) -> int:
+    """Requests one entity contributes across the plan's concepts.
+
+    The executor emits one request per ranked source (each chain leads with its
+    own source); a bulk_snapshot concept collapses to one request per date.
+    """
+    units = 0
+    for pc in plan.wanted_concepts:
+        units += (1 if any(ps.bulk_snapshot for ps in pc.ranked_sources)
+                  else len(pc.ranked_sources))
+    return max(1, units)
+
+
 def _estimate_per_entity(plan: CrawlPlan) -> int:
-    """Fetch cells per entity for this plan (dates × concepts, series=1 date)."""
+    """Fetch requests per entity for this plan (dates × concepts × sources)."""
     from fd_open_data_mcp.refresh.reconciler import _date_count
     if plan.mode == "series":
         n_dates = 1
@@ -79,7 +92,7 @@ def _estimate_per_entity(plan: CrawlPlan) -> int:
                 _date_count(plan.date_range.start, plan.date_range.end,
                             pc.frequency or plan.date_range.frequency)
                 for pc in plan.wanted_concepts) or 1
-    return max(1, n_dates * len(plan.wanted_concepts))
+    return max(1, n_dates * _concept_units(plan))
 
 
 def split_plan(session: Session, plan: CrawlPlan, *, max_cells_per_item: int
@@ -110,8 +123,8 @@ def split_plan(session: Session, plan: CrawlPlan, *, max_cells_per_item: int
         sub.entity_scope = EntityScope(
             entity_type=plan.entity_scope.entity_type,
             entity_ids=group, filter=None)
-        # plan_cells recomputed for the slice (the executor's own count)
-        sub.plan_cells = len(group) * per_entity if plan.mode != "series" else len(group)
+        # plan_cells recomputed for the slice (the executor's request count)
+        sub.plan_cells = len(group) * per_entity
         items.append(sub)
     return items
 
