@@ -80,7 +80,11 @@ def test_include_batch_must_be_explicit(session, cid):
                           dry_run=False, now=NOW)
 
     assert out["deleted"] == 1
-    assert session.query(ObservationRevision).count() == 0
+    assert session.query(ObservationRevision).filter(
+        ObservationRevision.revision_kind != "pruned").count() == 0
+    # 唯一修订被删 → 留一行 pruned 标记，回放才不会误判 absent
+    assert session.query(ObservationRevision).filter(
+        ObservationRevision.revision_kind == "pruned").count() == 1
 
 
 def test_only_rows_older_than_cutoff_are_deleted(session, cid):
@@ -90,7 +94,8 @@ def test_only_rows_older_than_cutoff_are_deleted(session, cid):
     out = prune_revisions(session, older_than_days=365, dry_run=False, now=NOW)
 
     assert out["deleted"] == 1
-    left = session.query(ObservationRevision).all()
+    left = session.query(ObservationRevision).filter(
+        ObservationRevision.revision_kind != "pruned").all()
     assert [r.date for r in left] == ["2025-12-31"]
 
 
@@ -102,7 +107,10 @@ def test_batched_deletion_covers_everything(session, cid):
                           batch_size=2, now=NOW)
 
     assert out["deleted"] == 7
-    assert session.query(ObservationRevision).count() == 0
+    assert session.query(ObservationRevision).filter(
+        ObservationRevision.revision_kind != "pruned").count() == 0
+    assert session.query(ObservationRevision).filter(
+        ObservationRevision.revision_kind == "pruned").count() == 7
 
 
 def test_negative_window_rejected(session, cid):
@@ -144,7 +152,8 @@ def test_granularity_scope_protects_annual_revisions(session, cid):
                           dry_run=False, now=NOW)
 
     assert out["deleted"] == 1
-    left = session.query(ObservationRevision).all()
+    left = session.query(ObservationRevision).filter(
+        ObservationRevision.revision_kind != "pruned").all()
     assert [r.granularity for r in left] == ["year"], "年度修订不得被日频策略带走"
 
 
@@ -159,3 +168,28 @@ def test_granularity_scope_applies_to_counting_too(session, cid):
     assert out["candidates"]["overwrite"] == 1
     assert out["deleted"] == 0
     assert session.query(ObservationRevision).count() == 2
+
+
+def test_pruning_only_revision_replays_unavailable_not_absent(session, cid):
+    """负例(c)：修剪某点唯一修订后，回放 MUST vintage_unavailable，不得假 absent。
+
+    旧码删完修订退回 fetched_at（晚于 as_of）→ absent。
+    """
+    from fd_open_data_mcp.fetch.vintage import read_range_as_of
+    from fd_open_data_mcp.models import SemanticObservation
+
+    session.add(SemanticObservation(
+        concept_id=cid, entity_type="country", entity_id=1, date="2020-12-31",
+        granularity="year", value="2", unit="%", source_used="probe",
+        fetched_at=datetime(2026, 1, 1),
+    ))
+    session.commit()
+    add_rev(session, cid, days_ago=900)  # 唯一修订，早于 cut-off
+
+    out = prune_revisions(session, older_than_days=365, dry_run=False, now=NOW)
+    assert out["deleted"] == 1
+
+    res = read_range_as_of(session, cid, "country", 1,
+                           "2020-01-01", "2020-12-31", "2021-01-01")
+    assert res["vintage"]["vintage_unavailable"] == 1
+    assert res["vintage"]["absent"] == 0

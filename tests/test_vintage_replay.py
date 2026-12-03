@@ -114,11 +114,14 @@ def test_never_revised_and_no_write_time_is_unavailable():
     assert out.status == VINTAGE_UNAVAILABLE
 
 
-def test_point_written_after_as_of_is_absent_not_unavailable():
-    """首次写入晚于请求时点 → 「那时还不知道」，与「无历史」是两件事。"""
+def test_unrevised_point_written_after_as_of_is_unavailable_not_absent():
+    """无修订且 fetched_at 晚于请求时点 → 不知道当时有没有，不得断言 absent。
+
+    负例(a2)：fetched_at 可能只是幂等重取 bump 过的，不能当首次写入用。
+    """
     out = replay_point("2020-12-31", "year", "5.2", t(2022, 3, 1), [], "2021-01-01")
 
-    assert out.status == ABSENT
+    assert out.status == VINTAGE_UNAVAILABLE
     assert out.value is None
 
 
@@ -133,7 +136,9 @@ def test_the_four_states_are_distinct():
                                "2020-01-01", "2024-04-30", 1)], "2024-06-01"),           # batch
         replay_point("2019-12-31", "year", "3", None,
                      [Revision(t(2024, 6, 1), None, "9", revision_id=2)], "2020-01-01"),  # unavailable
-        replay_point("2020-12-31", "year", "4", t(2022, 3, 1), [], "2021-01-01"),        # absent
+        replay_point("2020-12-31", "year", "4", t(2021, 1, 1),
+                     [Revision(t(2021, 6, 1), "4", None, revision_id=4)],
+                     "2022-01-01"),                                                    # absent
     ]
     statuses = [r.status for r in results]
 

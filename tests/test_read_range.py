@@ -161,12 +161,17 @@ def test_stale_cache_row_triggers_refetch(session, catalog, monkeypatch):
     row.fetched_at = stale_ts
     session.commit()
 
+    # 重取拿到的是**不同**的值：这才是真正的刷新。幂等重取（值未变）不退
+    # fetched_at，否则历史点会被判成旧值（vintage false-absent）。
+    two_day_df.loc[1, "收盘"] = 1855.0
+
     out = read_range(session, [catalog.id], ENTITY_TYPE, ENTITY_ID, start, end)
     assert len(calls) == 2  # today's row is TTL-stale (48h > 20h) -> refetch
     assert len(out[catalog.id]) == 2
     refreshed = session.query(SemanticObservation).filter_by(
         concept_id=catalog.id, date=end,
     ).one()
+    assert refreshed.value == "1855.0"
     assert refreshed.fetched_at.replace(tzinfo=timezone.utc) > stale_ts
 
 

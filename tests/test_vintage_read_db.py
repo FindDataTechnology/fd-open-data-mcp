@@ -76,14 +76,38 @@ def test_batch_span_omits_value_and_self_reports(session, priced):
     assert out["details"][0]["batch_id"] == "adj-1"
 
 
-def test_point_absent_at_requested_instant(session, priced):
+def test_point_written_after_as_of_is_unavailable_not_absent(session, priced):
+    """仅凭 fetched_at 晚于请求时点，不能断言当时不存在（可能被重取 bump 过）。"""
     seed(session, priced, "2020-12-31", "5.2", fetched_at=datetime(2022, 3, 1))
 
     out = read_range_as_of(session, priced.id, "country", 1,
                            "2020-01-01", "2020-12-31", "2021-01-01")
 
     assert out["count"] == 0
-    assert out["vintage"]["absent"] == 1
+    assert out["vintage"]["vintage_unavailable"] == 1
+    assert out["vintage"]["absent"] == 0
+
+
+def test_idempotent_refetch_keeps_fetched_at_and_replay_exact(session, priced):
+    """负例(a)：幂等重取 MUST NOT 改 fetched_at，同点回放仍须 exact。
+
+    旧码会把 fetched_at 推到今天 → 本断言红，且 as_of 落在首写与重取之间读成 absent。
+    """
+    from fd_open_data_mcp.fetch.cache import write_cache_range
+
+    row = seed(session, priced, "2020-12-31", "5.2",
+               fetched_at=datetime(2020, 6, 1))
+    before = row.fetched_at
+    write_cache_range(session, priced.id, "country", 1, {"2020-12-31": "5.2"},
+                      "%", "probe", granularity="year")
+    session.refresh(row)
+
+    assert row.fetched_at == before, "幂等重写不得 bump fetched_at"
+    out = read_range_as_of(session, priced.id, "country", 1,
+                           "2020-01-01", "2020-12-31", "2021-06-01")
+    assert out["count"] == 1
+    assert out["values"][0]["value"] == "5.2"
+    assert out["vintage"]["absent"] == 0
 
 
 def test_no_as_of_returns_current_values(session, priced):
