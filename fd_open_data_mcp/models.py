@@ -110,12 +110,12 @@ class ProviderCredential(Base):
         UniqueConstraint("caller_key", "provider_name", name="uq_provider_credential"),
     )
 
-    id = Column(Integer, primary_key=True, autoincrement=True)
+    id = Column(Bigint, primary_key=True, autoincrement=True)
     caller_key = Column(String(255), nullable=False, index=True)
     provider_name = Column(String(128), nullable=False)
     ciphertext = Column(Text, nullable=False)
-    created_at = Column(DateTime, default=_now)
-    updated_at = Column(DateTime, default=_now, onupdate=_now)
+    created_at = Column(DateTime, nullable=False, default=_now)
+    updated_at = Column(DateTime, nullable=False, default=_now, onupdate=_now)
 
 
 class EdgePairingToken(Base):
@@ -123,12 +123,12 @@ class EdgePairingToken(Base):
 
     __tablename__ = "edge_pairing_tokens"
 
-    id = Column(Integer, primary_key=True, autoincrement=True)
+    id = Column(Bigint, primary_key=True, autoincrement=True)
     token_hash = Column(String(64), unique=True, nullable=False, index=True)
     label = Column(String(128), nullable=True)
     expires_at = Column(DateTime, nullable=True)
     used_at = Column(DateTime, nullable=True)
-    created_at = Column(DateTime, default=_now)
+    created_at = Column(DateTime, nullable=False, default=_now)
 
 
 class EdgeConnectorKey(Base):
@@ -136,12 +136,12 @@ class EdgeConnectorKey(Base):
 
     __tablename__ = "edge_connector_keys"
 
-    id = Column(Integer, primary_key=True, autoincrement=True)
+    id = Column(Bigint, primary_key=True, autoincrement=True)
     key_hash = Column(String(64), unique=True, nullable=False, index=True)
     label = Column(String(128), nullable=True)
     revoked_at = Column(DateTime, nullable=True)
     last_seen_at = Column(DateTime, nullable=True)
-    created_at = Column(DateTime, default=_now)
+    created_at = Column(DateTime, nullable=False, default=_now)
 
 
 class EdgeProviderState(Base):
@@ -154,7 +154,7 @@ class EdgeProviderState(Base):
 
     __tablename__ = "edge_provider_state"
 
-    id = Column(Integer, primary_key=True, autoincrement=True)
+    id = Column(Bigint, primary_key=True, autoincrement=True)
     provider_name = Column(String(128), unique=True, nullable=False, index=True)
     last_outcome = Column(String(32), nullable=True)  # ok | no_data | edge_unreachable
     last_error = Column(Text, nullable=True)

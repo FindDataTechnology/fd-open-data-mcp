@@ -36,7 +36,7 @@ def upgrade() -> None:
         sa.Column("updated_at", sa.DateTime(), server_default=sa.text("now()"), nullable=False),
         sa.UniqueConstraint("caller_key", "provider_name", name="uq_provider_credential"),
     )
-    op.create_index("ix_provider_credentials_caller", "provider_credentials", ["caller_key"])
+    op.create_index("ix_provider_credentials_caller_key", "provider_credentials", ["caller_key"])
 
     op.create_table(
         "edge_pairing_tokens",
@@ -47,7 +47,7 @@ def upgrade() -> None:
         sa.Column("used_at", sa.DateTime()),
         sa.Column("created_at", sa.DateTime(), server_default=sa.text("now()"), nullable=False),
     )
-    op.create_index("ix_edge_pairing_tokens_hash", "edge_pairing_tokens", ["token_hash"],
+    op.create_index("ix_edge_pairing_tokens_token_hash", "edge_pairing_tokens", ["token_hash"],
                     unique=True)
 
     op.create_table(
@@ -59,7 +59,7 @@ def upgrade() -> None:
         sa.Column("last_seen_at", sa.DateTime()),
         sa.Column("created_at", sa.DateTime(), server_default=sa.text("now()"), nullable=False),
     )
-    op.create_index("ix_edge_connector_keys_hash", "edge_connector_keys", ["key_hash"],
+    op.create_index("ix_edge_connector_keys_key_hash", "edge_connector_keys", ["key_hash"],
                     unique=True)
 
     op.create_table(
@@ -70,7 +70,7 @@ def upgrade() -> None:
         sa.Column("last_error", sa.Text()),
         sa.Column("last_seen_at", sa.DateTime()),
     )
-    op.create_index("ix_edge_provider_state_name", "edge_provider_state", ["provider_name"],
+    op.create_index("ix_edge_provider_state_provider_name", "edge_provider_state", ["provider_name"],
                     unique=True)
 
 
