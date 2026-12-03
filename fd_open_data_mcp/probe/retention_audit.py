@@ -69,11 +69,32 @@ def classify(rc: int | None, stdout: str, stderr: str) -> tuple[int, str]:
     return 2, "failed: eviction exited 1 but produced no reconciliation line"
 
 
+def _find_script(name: str = "evict_retention_window.py") -> Path | None:
+    """Locate the eviction script using the reconciler's established order.
+
+    Relative-to-__file__ only works from a repo checkout. In the scraw image
+    the package is installed under site-packages while the scripts are vendored
+    at /app/scripts, so a source-relative lookup finds nothing and the probe
+    reported cannot-judge instead of running. Same search dirs as
+    refresh/reconciler.py::_read_script, so there is one convention, not two.
+    """
+    import os
+    here = Path(__file__).resolve().parents[2] / "scripts" / name
+    search = [str(here.parent), "/app/scripts", "/opt/fd-scripts", os.environ.get("FD_SCRIPTS_DIR", "")]
+    for base in search:
+        if not base:
+            continue
+        p = Path(base) / name
+        if p.is_file():
+            return p
+    return None
+
+
 def collect_evidence(*, apply: bool, db_url: str | None, timeout: int = 300) -> dict:
     """Run the eviction script and capture its native result."""
-    script = Path(__file__).resolve().parents[2] / "scripts" / "evict_retention_window.py"
-    if not script.is_file():
-        return {"ran": False, "stderr": f"eviction script not found at {script}"}
+    script = _find_script()
+    if script is None:
+        return {"ran": False, "stderr": "eviction script not found in repo scripts, /app/scripts, /opt/fd-scripts or FD_SCRIPTS_DIR"}
     cmd = [sys.executable, str(script)]
     if db_url:
         cmd += ["--db-url", db_url]
