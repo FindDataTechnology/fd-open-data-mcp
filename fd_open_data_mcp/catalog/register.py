@@ -140,6 +140,11 @@ def register_datasource(manifest: Any, session: Session) -> dict:
     else:
         src.label = manifest.label
         src.url = manifest.source_url
+    # Provider-plane declarations travel with the manifest (defaults cloud/hub/
+    # data keep every pre-change manifest on its old behavior).
+    src.placement = getattr(manifest, "placement", "cloud")
+    src.credential = getattr(manifest, "credential", "hub")
+    src.provider_kind = getattr(manifest, "provider_kind", "data")
 
     fn_count = col_count = 0
     col_by_name: dict[str, FunctionColumn] = {}  # first occurrence per name (for concept hints)

@@ -78,6 +78,11 @@ class Source(Base):
     description = Column(String, nullable=True)
     url = Column(String(512), nullable=True)
     scanner_version = Column(String(32), nullable=True)
+    # Provider-plane declarations (unify-data-provider-plane). Defaults keep
+    # every existing row on the pre-change behavior (in-process, platform key).
+    placement = Column(String(8), nullable=False, default="cloud", server_default="cloud")
+    credential = Column(String(8), nullable=False, default="hub", server_default="hub")
+    provider_kind = Column(String(16), nullable=False, default="data", server_default="data")
     created_at = Column(DateTime, default=_now)
     updated_at = Column(DateTime, default=_now, onupdate=_now)
 
@@ -87,7 +92,73 @@ class Source(Base):
         return {
             "name": self.name, "label": self.label, "description": self.description,
             "url": self.url, "scanner_version": self.scanner_version,
+            "placement": self.placement, "credential": self.credential,
+            "provider_kind": self.provider_kind,
         }
+
+
+class ProviderCredential(Base):
+    """A caller's own key for one provider (BYOK; provider-credential-binding).
+
+    ``ciphertext`` is an AES-256-GCM envelope — never a plaintext key. The
+    unique key is ``(caller_key, provider_name)``: one caller's key is
+    invisible to another caller and to the hub's shared env credential.
+    """
+
+    __tablename__ = "provider_credentials"
+    __table_args__ = (
+        UniqueConstraint("caller_key", "provider_name", name="uq_provider_credential"),
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    caller_key = Column(String(255), nullable=False, index=True)
+    provider_name = Column(String(128), nullable=False)
+    ciphertext = Column(Text, nullable=False)
+    created_at = Column(DateTime, default=_now)
+    updated_at = Column(DateTime, default=_now, onupdate=_now)
+
+
+class EdgePairingToken(Base):
+    """One-time token a customer-side edge runner redeems for a long key."""
+
+    __tablename__ = "edge_pairing_tokens"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    token_hash = Column(String(64), unique=True, nullable=False, index=True)
+    label = Column(String(128), nullable=True)
+    expires_at = Column(DateTime, nullable=True)
+    used_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=_now)
+
+
+class EdgeConnectorKey(Base):
+    """Long-lived edge runner key; revocation is checked on every request."""
+
+    __tablename__ = "edge_connector_keys"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    key_hash = Column(String(64), unique=True, nullable=False, index=True)
+    label = Column(String(128), nullable=True)
+    revoked_at = Column(DateTime, nullable=True)
+    last_seen_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=_now)
+
+
+class EdgeProviderState(Base):
+    """Last delivery outcome for one edge provider.
+
+    Lets the hub tell "the runner reported and there is no value in this period"
+    from "the runner never got here / could not reach the customer data" — an
+    empty observation list alone cannot.
+    """
+
+    __tablename__ = "edge_provider_state"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    provider_name = Column(String(128), unique=True, nullable=False, index=True)
+    last_outcome = Column(String(32), nullable=True)  # ok | no_data | edge_unreachable
+    last_error = Column(Text, nullable=True)
+    last_seen_at = Column(DateTime, nullable=True)
 
 
 class Function(Base):

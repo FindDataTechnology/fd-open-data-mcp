@@ -290,7 +290,28 @@ RUNNERS: dict[str, Any] = {
 }
 
 
-def run_upstream(source: str, command: str, params: dict) -> Any:
+def run_upstream(source: str, command: str, params: dict, *,
+                 credential: Optional[str] = None,
+                 caller_key: Optional[str] = None,
+                 session: Any = None) -> Any:
+    """Invoke the provider's runner — the one place provider credentials enter.
+
+    ``credential="user"`` (BYOK) resolves the caller's key for this provider and
+    exposes it through ``provider_credentials.bound_secret()`` for the duration
+    of the call. An unbound caller raises ``NeedsKeyBinding`` — never a shared
+    key. ``credential="hub"``/None keeps the pre-change env behavior.
+    """
+    secret: Optional[str] = None
+    if credential == "user":
+        from fd_open_data_mcp.provider_credentials import (
+            NeedsKeyBinding, get_provider_key, use_bound_secret,
+        )
+
+        if session is None or not caller_key:
+            raise NeedsKeyBinding(caller_key or "", source)
+        secret = get_provider_key(session, caller_key, source)
+        if secret is None:
+            raise NeedsKeyBinding(caller_key, source)
     runner = RUNNERS.get(source)
     if runner is None:
         # Name the miss AND the alternatives in one line: the caller is usually a
@@ -301,7 +322,10 @@ def run_upstream(source: str, command: str, params: dict) -> Any:
             f"no runner for source {source}; "
             f"available: {', '.join(sorted(RUNNERS))}"
         )
-    return runner(command, params)
+    if secret is None:
+        return runner(command, params)
+    with use_bound_secret(secret):
+        return runner(command, params)
 
 
 def returned_columns(result: Any) -> list[tuple[str, str]]:

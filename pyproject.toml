@@ -39,6 +39,8 @@ dependencies = [
     "uvicorn>=0.29",
     # PostgreSQL driver for the live deployment DB (reconciler/panel/crawler)
     "psycopg2-binary>=2.9",
+    # BYOK provider keys are AES-256-GCM envelopes (provider-credential-binding).
+    "cryptography>=42.0",
 ]
 
 [tool.uv.sources]

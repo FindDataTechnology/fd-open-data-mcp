@@ -166,6 +166,8 @@ def instrumented_fetch(
     max_proxies: int = 3,
     real_source: Optional[str] = None,
     function_id: Optional[int] = None,
+    credential: Optional[str] = None,
+    caller_key: Optional[str] = None,
 ) -> Any:
     """Run an upstream fetch through the proxy/circuit pipeline. Returns the
     upstream result. Raises ``FetchError`` on a transient failure that exhausts
@@ -209,7 +211,8 @@ def instrumented_fetch(
     if source in _DIRECT_SOURCES:
         t0 = time.time()
         try:
-            value = run_upstream(source, command, params)
+            value = run_upstream(source, command, params, credential=credential,
+                                 caller_key=caller_key, session=session)
             elapsed_ms = int((time.time() - t0) * 1000)
             _record(session, source, None, "ok", elapsed_ms, "ok", None,
                     concept_id, entity_type, entity_id, real_source,
@@ -253,7 +256,9 @@ def instrumented_fetch(
                 value: Any = None
                 try:
                     with injection.use_proxy(acq.upstream_url):
-                        value = run_upstream(source, command, params)
+                        value = run_upstream(source, command, params,
+                                             credential=credential,
+                                             caller_key=caller_key, session=session)
                 except FetchError as e:
                     detail = str(e)
                     last_error = detail

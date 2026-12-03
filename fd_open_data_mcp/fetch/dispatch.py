@@ -42,6 +42,7 @@ from fd_open_data_mcp.fetch.finalization import finalized_through, resolve_windo
 from fd_open_data_mcp.fetch.instrumentation import SourceUnavailable, instrumented_fetch
 from fd_open_data_mcp.fetch.runner import FetchError, returned_columns
 from fd_open_data_mcp.models import Concept, ConceptBinding, Function
+from fd_open_data_mcp.provider_credentials import NeedsKeyBinding
 from fd_open_data_mcp.ranking.scorer import rank_sources_for_concept, record_fetch_outcome
 from fd_open_data_mcp.semantic.bindings import dispatch_candidates, promote_on_sample
 
@@ -65,6 +66,12 @@ def _write_granularity(frequency: str | None) -> str:
 
 THRESHOLD = 0.6
 logger = logging.getLogger(__name__)
+
+
+def _caller_key() -> Optional[str]:
+    from fd_open_data_mcp.scoping import current_caller_key
+
+    return current_caller_key()
 
 
 def _ms(t0: datetime) -> int:
@@ -262,6 +269,8 @@ def dispatch_one(
     candidates_seen = 0
     identifiers_resolved = 0
     attempts = 0
+    edge_seen = False
+    edge_provider_name: Optional[str] = None
 
     for cand in rank_sources_for_concept(session, concept_id, requested_date):
         cand_source = cand["source"]
@@ -273,6 +282,22 @@ def dispatch_one(
             continue  # graceful degradation: no per-source id for this entity
         identifiers_resolved += 1
         for binding, fn in _bindings_for_source(session, concept_id, cand_source):
+            # placement=edge: the provider runs in the customer environment and
+            # posts observations into this same table. The hub never calls it
+            # upstream and never holds its source credential; it only consumes
+            # what the runner delivered.
+            if getattr(fn.source, "placement", "cloud") == "edge":
+                edge_seen = True
+                edge_provider_name = cand_source
+                delivered = read_cache(session, concept_id, entity_type, entity_id,
+                                       date, source=cand_source,
+                                       frequency=concept.frequency)
+                if delivered is not None:
+                    return {"date": date, "value": _coerce_value(delivered.value),
+                            "unit": delivered.unit, "source_used": delivered.source_used,
+                            "from_cache": True, "edge": True,
+                            "stale": is_stale(delivered, concept.frequency)}
+                continue
             attempts += 1
             params = _build_params(fn, identifier, date, binding)
 
@@ -295,7 +320,14 @@ def dispatch_one(
                         real_source=real_source,  # Pass real_source for circuit tracking
                         session=session, function_id=fn.id,
                         concept_id=concept_id, entity_type=entity_type, entity_id=entity_id,
+                        credential=fn.source.credential, caller_key=_caller_key(),
                     )
+                except NeedsKeyBinding as exc:
+                    # Explicit, no shared-key fallback and no failover: another
+                    # source's credential must not answer this caller's request.
+                    record_fetch_outcome(session, cand_source, concept_id, "error", _ms(t0))
+                    return {"date": date, "value": None, **exc.to_dict(),
+                            "series_state": _series_state(session, concept_id, entity_id)}
                 except SourceUnavailable:
                     # All proxies for this real_source are down
                     if len(sources_to_try) > 1:
@@ -336,6 +368,21 @@ def dispatch_one(
                     # 调用方以为这条已经进了库——静默丢弃与"写入成功"长得一样。
                     out["stored"] = False
                 return out
+
+    if edge_seen and attempts == 0:
+        # "The runner reported and this period has no value" and "the runner
+        # never reached the customer data" are different facts; keep them so.
+        from fd_open_data_mcp.models import EdgeProviderState
+        state = (session.query(EdgeProviderState)
+                 .filter_by(provider_name=edge_provider_name).first())
+        if state is None or state.last_outcome not in ("ok", "no_data"):
+            return {"date": date, "value": None, "error": "edge_unreachable",
+                    "detail": (f"edge provider {edge_provider_name!r} has not delivered and has "
+                               f"no healthy report ({state.last_error if state else 'never paired'})"),
+                    "series_state": _series_state(session, concept_id, entity_id)}
+        return {"date": date, "value": None, "error": "no data",
+                "detail": f"edge provider {edge_provider_name!r} delivered no value for this date",
+                "series_state": _series_state(session, concept_id, entity_id)}
 
     if candidates_seen == 0:
         return {"date": date, "value": None, "error": "no eligible source",

@@ -268,6 +268,21 @@ python -m fd_open_data_mcp.refresh.reconciler
   direct sentinel → direct egress); cluster crawling uses the standalone
   `fd-proxy-service` forwarder for proxy selection. The legacy vars
   `FD_PROXY_POOL`/`FD_EGRESS_MODE` are no longer read.
+- `FD_PROVIDER_CREDENTIAL_KEY` — root key for caller-bound provider keys
+  (BYOK, AES-256-GCM at rest). Unset ⇒ the BYOK store fails closed (bind/read
+  raise); it never falls back to plaintext or a shared key.
+- `EDGE_API_TOKEN` — bearer for `POST /edge/revoke`; unset ⇒ the admin surface
+  is disabled (503). Edge runners use their own `fwk_` key (`X-FD-Edge-Key`).
+
+## Provider plane (placement / BYOK / edge)
+
+`placement=cloud` providers run in this process; `placement=edge` providers are
+run by a customer-side runner and only deliver observations to
+`POST /edge/observations` over the same `write_cache` path (the hub never calls
+them upstream and holds no source credential). Pairing:
+`POST /edge/pair` with a one-time token; the returned long key is shown once.
+`credential=user` providers resolve the caller's key at `run_upstream` and
+return `needs_key_binding` when unbound — never a shared fallback.
 
 ## Tests
 

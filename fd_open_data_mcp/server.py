@@ -2119,7 +2119,11 @@ def _http_asgi():
         from fd_open_data_mcp.scope_rest import app as scope_rest_asgi
     except Exception:  # noqa: BLE001 - REST face optional at runtime
         scope_rest_asgi = None
-    if panel_asgi is None and scope_rest_asgi is None:
+    try:
+        from fd_open_data_mcp.edge.rest import app as edge_rest_asgi
+    except Exception:  # noqa: BLE001 - edge face optional at runtime
+        edge_rest_asgi = None
+    if panel_asgi is None and scope_rest_asgi is None and edge_rest_asgi is None:
         return mcp_asgi
 
     async def composite(scope, receive, send):
@@ -2146,6 +2150,12 @@ def _http_asgi():
                 and (scope["path"].startswith("/scopes")
                      or scope["path"].startswith("/indicators"))):
             await scope_rest_asgi(scope, receive, send)
+            return
+        # Edge face (provider-placement): pairing + observation delivery. Its
+        # own key/token gates apply; no MCP session is opened.
+        if (scope["type"] == "http" and edge_rest_asgi is not None
+                and scope["path"].startswith("/edge")):
+            await edge_rest_asgi(scope, receive, send)
             return
         await mcp_asgi(scope, receive, send)
 
