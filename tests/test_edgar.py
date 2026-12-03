@@ -44,7 +44,7 @@ def test_run_edgar_identity_unset(monkeypatch):
     monkeypatch.delenv("EDGAR_IDENTITY", raising=False)
 
     import fd_open_data_mcp.fetch.runner as runner
-    monkeypatch.setattr(runner, "_EDGAR_IDENTITY_SET", False)
+    monkeypatch.setattr(runner, "_EDGAR_IDENTITY_APPLIED", None)
 
     with pytest.raises(runner.FetchError) as ei:
         runner.run_edgar("company_get_financials", {"ticker": "AAPL"})

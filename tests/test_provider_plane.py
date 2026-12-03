@@ -371,3 +371,83 @@ def test_registration_persists_provider_declarations(session):
     register_datasource(manifest, session)
     src = session.query(Source).filter_by(name="edge-paid").one()
     assert (src.placement, src.credential, src.provider_kind) == ("edge", "user", "data")
+
+
+# --- 3.1 negative arms on a REAL env-reading runner (edgar) --------------------
+#
+# The pipe test above only proves the ContextVar carries the key; it uses a fake
+# runner and would stay green even if no real runner ever read bound_secret().
+# These drive run_edgar, which reads a process-global identity, so they fail on
+# the old one-shot latch (first caller's identity welded into the process).
+
+def _fake_edgar(monkeypatch):
+    import sys
+    import types
+    from fd_open_data_mcp.fetch import runner
+
+    calls: list[str] = []
+    fake = types.ModuleType("edgar")
+    fake.set_identity = calls.append
+    fake.probe = lambda **p: "ok"
+    monkeypatch.setitem(sys.modules, "edgar", fake)
+    monkeypatch.setattr(runner, "_EDGAR_IDENTITY_APPLIED", None)
+    return calls
+
+
+def test_edgar_uses_each_callers_bound_key_no_bleed(session, monkeypatch):
+    """Two callers with different bound keys: the second call must not carry the
+    first caller's SEC identity (old latch leaked caller 1 to caller 2)."""
+    from fd_open_data_mcp.fetch import runner
+
+    calls = _fake_edgar(monkeypatch)
+    monkeypatch.setenv("EDGAR_IDENTITY", "hub@example.com")
+    bind_provider_key(session, "caller-a", "edgar", "a@example.com")
+    bind_provider_key(session, "caller-b", "edgar", "b@example.com")
+
+    runner.run_upstream("edgar", "probe", {}, credential="user",
+                        caller_key="caller-a", session=session)
+    runner.run_upstream("edgar", "probe", {}, credential="user",
+                        caller_key="caller-b", session=session)
+
+    assert calls == ["a@example.com", "b@example.com"]
+
+
+def test_edgar_bound_key_beats_env_and_hub_falls_back(session, monkeypatch):
+    """bound key wins over env; a later hub call resets to env (no weld)."""
+    from fd_open_data_mcp.fetch import runner
+
+    calls = _fake_edgar(monkeypatch)
+    monkeypatch.setenv("EDGAR_IDENTITY", "hub@example.com")
+    bind_provider_key(session, "caller-a", "edgar", "a@example.com")
+
+    runner.run_upstream("edgar", "probe", {}, credential="user",
+                        caller_key="caller-a", session=session)
+    runner.run_upstream("edgar", "probe", {}, credential="hub",
+                        caller_key="caller-a", session=session)
+
+    assert calls == ["a@example.com", "hub@example.com"]
+
+
+def test_edgar_user_without_binding_raises_and_never_reads_env(session, monkeypatch):
+    """credential=user with no bound key: NeedsKeyBinding, not an env fallback."""
+    from fd_open_data_mcp.fetch import runner
+
+    calls = _fake_edgar(monkeypatch)
+    monkeypatch.setenv("EDGAR_IDENTITY", "hub@example.com")
+
+    with pytest.raises(NeedsKeyBinding):
+        runner.run_upstream("edgar", "probe", {}, credential="user",
+                            caller_key="caller-unbound", session=session)
+    assert calls == [], "env identity must not be used to fake a successful BYOK call"
+
+
+def test_edgar_hub_path_still_works(session, monkeypatch):
+    """Positive arm: no BYOK, the pre-change env behavior is unchanged."""
+    from fd_open_data_mcp.fetch import runner
+
+    calls = _fake_edgar(monkeypatch)
+    monkeypatch.setenv("EDGAR_IDENTITY", "hub@example.com")
+
+    assert runner.run_upstream("edgar", "probe", {}, credential="hub",
+                               caller_key="caller-a", session=session) == "ok"
+    assert calls == ["hub@example.com"]

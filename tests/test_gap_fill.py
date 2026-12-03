@@ -489,3 +489,38 @@ def test_holiday_is_recorded_and_a_recovers(session, cid, monkeypatch) -> None:
     assert out["missing"] == [], (
         f"a proven-empty holiday must not stay in missing: {out['missing']}"
     )
+
+
+def test_fetch_interval_threads_credential_and_caller_key(session, cid, monkeypatch):
+    """The BYOK bound key must reach the runner. gapfill used to call
+    instrumented_fetch without credential/caller_key, so a credential=user
+    provider silently fell back to the shared hub key."""
+    from fd_open_data_mcp.fetch import dispatch as dispatch_mod
+    from fd_open_data_mcp.fetch import gapfill as gapfill_mod
+
+    monkeypatch.setattr(
+        dispatch_mod, "rank_sources_for_concept",
+        lambda *a, **kw: [{"source": SRC}],
+    )
+    monkeypatch.setattr(dispatch_mod, "resolve_identifier", lambda *a, **kw: "IDENT")
+    binding, fn = MagicMock(name="binding"), MagicMock(name="fn")
+    fn.command = "cmd"
+    fn.source.credential = "user"
+    monkeypatch.setattr(
+        dispatch_mod, "_bindings_for_source",
+        lambda *a, **kw: [(binding, fn)],
+    )
+    monkeypatch.setattr(dispatch_mod, "_caller_key", lambda: "caller-a")
+    seen: dict = {}
+
+    def _capture(*a, **kw):
+        seen.update(kw)
+        return {"data": []}
+
+    monkeypatch.setattr(dispatch_mod, "instrumented_fetch", _capture)
+    monkeypatch.setattr(dispatch_mod, "_extract_series", lambda *a, **kw: {})
+
+    concept = session.get(Concept, cid)
+    gapfill_mod._fetch_interval(session, concept, T, EID, "2026-10-01", "2026-10-07")
+    assert seen.get("credential") == "user"
+    assert seen.get("caller_key") == "caller-a"

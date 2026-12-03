@@ -839,7 +839,13 @@ def _read_range_one_ex(
                         real_source=real_source,
                         session=session, function_id=fn.id,
                         concept_id=concept_id, entity_type=entity_type, entity_id=entity_id,
+                        credential=fn.source.credential, caller_key=_caller_key(),
                     )
+                except NeedsKeyBinding:
+                    # Explicit, no shared-key fallback and no failover: another
+                    # source's credential must not answer this caller's request.
+                    record_fetch_outcome(session, source, concept_id, "error", _ms(t0))
+                    raise
                 except SourceUnavailable:
                     record_fetch_outcome(session, source, concept_id, "error", _ms(t0))
                     failed.append(str(real_source or source))

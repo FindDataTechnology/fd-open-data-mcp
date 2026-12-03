@@ -156,24 +156,30 @@ def _run_yfinance_inner(yf, command: str, params: dict) -> Any:
         raise FetchError(f"yfinance {command} raised: {e}", status, text) from e
 
 
-_EDGAR_IDENTITY_SET = False
+_EDGAR_IDENTITY_APPLIED: Optional[str] = None
 
 
 def _ensure_edgar_identity() -> None:
-    """Call ``edgar.set_identity(EDGAR_IDENTITY)`` once. Raise FetchError if unset."""
-    global _EDGAR_IDENTITY_SET
-    if _EDGAR_IDENTITY_SET:
-        return
-    import os
+    """Apply the caller-bound SEC identity, falling back to ``EDGAR_IDENTITY``.
 
-    identity = os.environ.get("EDGAR_IDENTITY")
+    edgar keeps its identity in process state, so skip the set only when the
+    identity is unchanged. A one-shot boolean latch would weld the first
+    caller's identity into the process and leak it to every later caller.
+    """
+    global _EDGAR_IDENTITY_APPLIED
+    from fd_open_data_mcp.provider_credentials import bound_secret
+
+    identity = bound_secret() or os.environ.get("EDGAR_IDENTITY")
     if not identity:
         raise FetchError(
-            "EDGAR_IDENTITY env var is not set; the SEC requires a User-Agent identity"
+            "EDGAR_IDENTITY env var is not set and the caller has no bound "
+            "credential; the SEC requires a User-Agent identity"
         )
+    if identity == _EDGAR_IDENTITY_APPLIED:
+        return
     import edgar
     edgar.set_identity(identity)
-    _EDGAR_IDENTITY_SET = True
+    _EDGAR_IDENTITY_APPLIED = identity
 
 
 def run_edgar(command: str, params: dict) -> Any:
