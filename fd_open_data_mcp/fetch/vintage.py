@@ -18,8 +18,9 @@
    该点在请求时点之前没有任何可判定依据：既无更早的修订记录，也无可信的写入时点。
    早于修订留痕启用（迁移 0018）的区间典型属这一类。
 
-另有 ``absent``：该点在请求时点尚不存在（首次写入晚于请求时点）。这不是回放失败，
-是「那时还不知道」，与「无数据」同形但语义不同，故单独命名。
+另有 ``absent``：请求时点确知该点没有值（当时生效的修订记录 ``new_value`` 为空）。
+「首次写入晚于请求时点」曾经也判 ``absent``，但幂等重取会把 ``fetched_at`` 推到很晚，
+那只是「我们不知道当时有没有」，已降级为 ``vintage_unavailable``。
 """
 
 from __future__ import annotations
@@ -130,7 +131,8 @@ def replay_point(
         revisions,
         key=lambda r: (_naive_utc(r.revised_at), r.revision_id or 0),
     )
-    overwrites = [r for r in revs if r.revision_kind != "batch"]
+    overwrites = [r for r in revs if r.revision_kind == "overwrite"]
+    pruned = [r for r in revs if r.revision_kind == "pruned"]
 
     batch = _covered_by_batch(obs_date, granularity, revs, as_of)
     if batch is not None:
@@ -159,7 +161,18 @@ def replay_point(
             detail="该点早于首条可追溯修订，且旧值未留存",
         )
 
-    # 从未被修订过：写入时点早于 as_of 即可视作当时已存在。
+    # 修订行被保留期清理删掉（prune 留下 ``pruned`` 标记）：早于修剪时点，历史
+    # 已经不存在，MUST 报 ``vintage_unavailable``，既不能拿当前值冒充当年值，
+    # 也不能断言 ``absent``。修剪之后（as_of ≥ 标记时点）当前行仍有效，继续回退。
+    if pruned and all(_naive_utc(p.revised_at) > as_of for p in pruned):
+        return ReplayResult(
+            None, VINTAGE_UNAVAILABLE,
+            detail="该点的历史修订已按保留策略修剪，无法判定该时点的值",
+        )
+
+    # 从未被修订过。``fetched_at`` 在修好幂等重写之前可能已被重取 bump 到很晚，
+    # 所以它**不再是可信的首次写入时点**：此时无法断定当时有没有，只能诚实地说
+    # ``vintage_unavailable``，MUST NOT 断言 ``absent``（那是对不知道的事下确定结论）。
     if fetched_at is None:
         return ReplayResult(
             None, VINTAGE_UNAVAILABLE, detail="无修订记录且无写入时点，无法判定"
@@ -167,7 +180,9 @@ def replay_point(
     if _naive_utc(fetched_at) <= as_of:
         return ReplayResult(current_value, EXACT)
     return ReplayResult(
-        None, ABSENT, detail=f"首次写入晚于请求时点（fetched_at={_naive_utc(fetched_at)}）"
+        None, VINTAGE_UNAVAILABLE,
+        detail=(f"无修订记录，写入时点晚于请求时点（fetched_at="
+                f"{_naive_utc(fetched_at)}），无法断定该时点是否存在"),
     )
 
 

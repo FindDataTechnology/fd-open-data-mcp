@@ -13,10 +13,10 @@
 删除不会制造"假的精确"
 ----------------------
 曾担心过：删掉修订后，某点会不会看起来"从未被修订过"从而被报成 `exact`？不会——
-覆写会同时前推 `fetched_at`，而 `replayed_point` 对"无修订且 `fetched_at > 请求时点""
-的点判 `absent`。所以删除的后果是**可用性下降**（原本能回放的时点变成 absent /
-unavailable），不是把不确定伪装成确定。这个方向是可接受的降级；反过来（把不可知报成
-已知）才是不能接受的。
+删掉某点**全部**修订前，`prune_revisions` 先落一条 ``revision_kind='pruned'`` 标记；
+回放读到该标记（且 as_of 早于修剪时点）即返回 `vintage_unavailable`，既不会拿当前值
+冒充当年值，也不会把「历史被丢弃」报成一句假的 `absent`。这个方向是可接受的降级；
+反过来（把不可知报成已知）才是不能接受的。
 """
 
 from __future__ import annotations
@@ -57,7 +57,7 @@ def prune_revisions(
       kept_batch —— 因 include_batch=False 而未删的 batch 行数；
       dry_run —— 回显本次是否只统计。
     """
-    from sqlalchemy import func
+    from sqlalchemy import func, tuple_
     from fd_open_data_mcp.models import ObservationRevision
 
     result = {
@@ -96,6 +96,17 @@ def prune_revisions(
         return result
 
     kinds = ["overwrite"] + (["batch"] if include_batch else [])
+    scope = [ObservationRevision.revised_at < cutoff,
+             ObservationRevision.revision_kind.in_(kinds)]
+    if granularities:
+        scope.append(ObservationRevision.granularity.in_(list(granularities)))
+    coord_cols = (
+        ObservationRevision.concept_id, ObservationRevision.entity_type,
+        ObservationRevision.entity_id, ObservationRevision.date,
+        ObservationRevision.granularity, ObservationRevision.source_used,
+    )
+
+    marked: set[tuple] = set()
     total = 0
     while True:
         q = (
@@ -109,6 +120,39 @@ def prune_revisions(
                .limit(batch_size).all()]
         if not ids:
             break
+        # 删掉某点**全部**修订前先落 ``pruned`` 标记：否则回放退回 fetched_at，
+        # 把「历史已被丢弃」变成一句假的 ``absent``。标记落在坐标上，回放读到它
+        # 即返回 ``vintage_unavailable``。
+        batch_coords = [
+            tuple(r)
+            for r in session.query(*coord_cols)
+            .filter(ObservationRevision.id.in_(ids)).all()
+        ]
+        doing = {
+            tuple(r[:6]): r[6]
+            for r in session.query(*coord_cols, func.count(ObservationRevision.id))
+            .filter(tuple_(*coord_cols).in_(batch_coords))
+            .filter(*scope)
+            .group_by(*coord_cols).all()
+        }
+        totals = {
+            tuple(r[:6]): r[6]
+            for r in session.query(*coord_cols, func.count(ObservationRevision.id))
+            .filter(tuple_(*coord_cols).in_(batch_coords))
+            .group_by(*coord_cols).all()
+        }
+        for coord in dict.fromkeys(batch_coords):
+            if coord in marked:
+                continue
+            if doing.get(coord, 0) == totals.get(coord, 0):
+                session.add(ObservationRevision(
+                    concept_id=coord[0], entity_type=coord[1],
+                    entity_id=coord[2], date=coord[3],
+                    granularity=coord[4], source_used=coord[5],
+                    revision_kind="pruned", reason="retention_prune",
+                    revised_at=base_now,
+                ))
+                marked.add(coord)
         total += (
             session.query(ObservationRevision)
             .filter(ObservationRevision.id.in_(ids))

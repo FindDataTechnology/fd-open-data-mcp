@@ -665,6 +665,9 @@ def write_cache(
         # 于是单点刷新（`read` 的活路径）覆盖掉的旧值永久消失——as-of 回放对这类点
         # 只能判 `vintage_unavailable`。这是 `define-ingest-revision-and-coverage` R1
         # 要求「定型前修订 MUST 留痕」在单点写路径上的缺口，本 change 一并补上。
+        # 幂等重写（值/单位未变）MUST NOT 改 fetched_at：它是 as-of 回放的
+        # 「首次写入」依据，bump 会把长期存在的点误判成当时 absent，也违反
+        # observation-extraction-cadence「重复抽取 MUST NOT 改既有行时刻戳」。
         if str(obs.value) != str(value) or obs.unit != unit:
             session.add(ObservationRevision(
                 concept_id=concept_id, entity_type=entity_type, entity_id=entity_id,
@@ -672,10 +675,10 @@ def write_cache(
                 revision_kind="overwrite", old_value=obs.value, new_value=value,
                 reason=reason, revised_at=now,
             ))
-        obs.value = value
-        obs.unit = unit
-        obs.fetched_at = now
-        obs.obs_month = obs_month_of(date)
+            obs.value = value
+            obs.unit = unit
+            obs.fetched_at = now
+            obs.obs_month = obs_month_of(date)
         inserted, touched = [], [date]
     bump_rollups(session, concept_id, entity_type, entity_id, source_used,
                  inserted, touched, now, granularity=granularity)
@@ -991,8 +994,8 @@ def write_cache_range(
             new_value = str(value)
             if str(obs.value) == new_value and obs.unit == unit:
                 # 幂等重写（at-least-once 重投递）：旧值与新值相同，没有"改了什么"
-                # 可回答。写一条 old==new 的修订行会让 as-of 回放看到不存在的变更。
-                obs.fetched_at = now
+                # 可回答。写一条 old==new 的修订行会让 as-of 回放看到不存在的变更；
+                # bump fetched_at 则会把它误判成「当时不存在」（见 write_cache）。
                 touched.append(d)
                 continue
             if revision_batch_id is None:

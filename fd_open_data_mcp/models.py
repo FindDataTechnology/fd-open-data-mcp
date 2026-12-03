@@ -539,7 +539,7 @@ class ObservationRevision(Base):
 
     __tablename__ = "observation_revisions"
     __table_args__ = (
-        CheckConstraint("revision_kind IN ('overwrite','batch')",
+        CheckConstraint("revision_kind IN ('overwrite','batch','pruned')",
                         name="ck_obs_revision_kind"),
         Index("ix_obs_revision_coord", "concept_id", "entity_type", "entity_id",
               "date", "granularity"),
