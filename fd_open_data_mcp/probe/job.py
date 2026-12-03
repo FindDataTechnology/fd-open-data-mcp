@@ -60,7 +60,7 @@ def _probe_one(session, source: str, proxy: Proxy) -> bool:
     classification = "ok"
     try:
         with use_proxy(proxy):
-            run_upstream(source, command, params)
+            run_upstream(source, command, params, credential="hub")
     except FetchError as e:
         detail = str(e)
         status = "error"

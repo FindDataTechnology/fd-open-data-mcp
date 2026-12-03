@@ -34,6 +34,7 @@ from typing import Callable, Optional
 from sqlalchemy.orm import Session
 
 from fd_open_data_mcp.fetch import dispatch as _dispatch
+from fd_open_data_mcp.provider_credentials import NeedsKeyBinding
 from fd_open_data_mcp.fetch.cache import (
     _read_base_range,
     read_cache_range,
@@ -327,7 +328,12 @@ def _fetch_interval(
                     session=session, function_id=fn.id,
                     concept_id=concept.id, entity_type=entity_type,
                     entity_id=entity_id,
+                    credential=fn.source.credential, caller_key=_dispatch._caller_key(),
                 )
+            except NeedsKeyBinding:
+                # A missing caller key is not a source failure: fail over to
+                # another source would silently spend a shared key.
+                raise
             except Exception as exc:  # noqa: BLE001 - ranked failover: try the next
                 logger.warning(
                     "gap fill source %s failed for [%s..%s]: %s",

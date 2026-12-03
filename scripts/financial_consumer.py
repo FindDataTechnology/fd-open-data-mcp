@@ -28,7 +28,7 @@ def execute_task(task):
     from fd_open_data_mcp.fetch.runner import run_upstream
     
     try:
-        df = run_upstream(source, func_name, task)
+        df = run_upstream(source, func_name, task, credential="hub")
         
         # Parse DataFrame and extract observations
         observations = []

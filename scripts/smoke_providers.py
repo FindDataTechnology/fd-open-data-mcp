@@ -67,7 +67,7 @@ def main() -> int:
     for source, command, params in SMOKE:
         t0 = time.time()
         try:
-            r = run_upstream(source, command, params)
+            r = run_upstream(source, command, params, credential="hub")
             ms = int((time.time() - t0) * 1000)
             print(f"{source:<28} {command:<26} {'OK':<8} {ms:>6}  {_fmt(r)}")
             ok += 1
