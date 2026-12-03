@@ -115,12 +115,17 @@ def _victims_sql(cls: str) -> str:
 
 
 def _row_counts(conn) -> dict[str, int]:
-    """三张关键表的行数——用于"搬运前后必须对得上账"的不变式。"""
+    """两张参与对账的表 —— 修订层不在这里，见 `_revision_counts`。
+
+    修订表**刻意不取全局 count(*)**：并发爬取在窗口内合法追加一行，
+    全局计数就会变，而那不是本工具造成的删除。2026-12-03 实测：
+    retention-audit 每天因此回滚（"observation_revisions 变化 +11 行"），
+    隔离表卡在 175 万行从未搬动过一次。
+    """
     from sqlalchemy import text
 
     out = {}
-    for name in ("semantic_observations", "semantic_observations_quarantine",
-                 "observation_revisions"):
+    for name in ("semantic_observations", "semantic_observations_quarantine"):
         try:
             out[name] = conn.execute(text(f"SELECT count(*) FROM {name}")).scalar() or 0
         except Exception:  # noqa: BLE001 - 隔离表可能不存在
@@ -128,12 +133,59 @@ def _row_counts(conn) -> dict[str, int]:
     return out
 
 
+#: 本次淘汰触及的坐标集 -> 该坐标上的修订行数。
+#: 判据是「同一条坐标上的修订行在事务前后不变」，不是「全表不变」——
+#: 前者只受本工具影响，后者会被无关的并发写入打翻。
+RevisionCounts = dict[tuple, int]
+
+
+def _revision_counts(conn, coords) -> RevisionCounts:
+    """按坐标逐个取 `observation_revisions` 行数（作用域内，不是全表）。
+
+    `observation_revisions` 与 `semantic_observations` 无外键（models.py:456），
+    按 (concept_id, entity_type, entity_id, date, granularity) 逻辑关联。
+    把本次删掉的每一个坐标都取一遍：并发写的是**别的**坐标，不进这张表。
+    """
+    from sqlalchemy import text
+
+    out: RevisionCounts = {}
+    for cid, et, eid, date, gran in coords:
+        out[(cid, et, eid, date, gran)] = conn.execute(text("""
+            SELECT count(*) FROM observation_revisions
+             WHERE concept_id = :cid AND entity_type = :et AND entity_id = :eid
+               AND date = :date AND granularity = :gran
+        """), {"cid": cid, "et": et, "eid": eid, "date": date, "gran": gran}).scalar() or 0
+    return out
+
+
+def _victim_coords(conn, ids) -> set[tuple]:
+    """被删 id 对应的坐标集 —— 必须在 DELETE 之前取（删完就查不到了）。"""
+    from sqlalchemy import text
+
+    if not ids:
+        return set()
+    params = {f"id{i}": v for i, v in enumerate(ids)}
+    ph = ",".join(f":id{i}" for i in range(len(ids)))
+    rows = conn.execute(text(f"""
+        SELECT concept_id, entity_type, entity_id, date, granularity
+          FROM semantic_observations WHERE id IN ({ph})
+    """), params).all()
+    return {(r[0], r[1], r[2], r[3], r[4]) for r in rows}
+
+
 def _assert_balanced(before: dict[str, int], after: dict[str, int],
-                     moved: int) -> None:
-    """4.2 不变式：观测恰减 moved、隔离恰加 moved、修订表一行不动。
+                     moved: int, *, rev_before: RevisionCounts | None = None,
+                     rev_after: RevisionCounts | None = None) -> None:
+    """4.2 不变式：观测恰减 moved、隔离恰加 moved、**被淘汰坐标的修订行不动**。
 
     这个工具是唯一会减少观测行数的地方；少一行是丢数据，多一行是漏处理，
     两者都必须当场炸掉而不是打印一句"已搬 N 行"就算完。
+
+    修订层按**坐标集**求值，不按全表：并发爬取在同一窗口往别的坐标追加一行
+    是完全合法的写入，不该让本次淘汰回滚（实测它让这条链每天必红）。
+    但判据本身仍是真计数比较 —— 若哪天真把某坐标的修订行删了，这里照样炸，
+    并点名是哪条坐标。不要把它改写成"没调用删修订的路径"，那样断言恒真、
+    负例永远红不了。
     """
     d_obs = before["semantic_observations"] - after["semantic_observations"]
     if d_obs != moved:
@@ -147,12 +199,15 @@ def _assert_balanced(before: dict[str, int], after: dict[str, int],
             raise RuntimeError(
                 f"行数不变式失败：隔离表增加 {d_q:,} 但声明搬运 {moved:,} 行"
                 f"（差额 {d_q - moved:+,}）——事务已回滚")
-    d_rev = after["observation_revisions"] - before["observation_revisions"]
-    if d_rev != 0:
-        raise RuntimeError(
-            f"行数不变式失败：observation_revisions 变化 {d_rev:+,} 行——"
-            "搬运不应产生或删除修订记录，事务已回滚")
-    print(f"  行数对账通过：观测 −{moved:,} / 隔离 +{moved:,} / 修订 ±0")
+    if rev_before is not None and rev_after is not None:
+        for coord, n_before in rev_before.items():
+            n_after = rev_after.get(coord, 0)
+            if n_after != n_before:
+                raise RuntimeError(
+                    f"行数不变式失败：坐标 {coord} 的 observation_revisions "
+                    f"由 {n_before:,} 变为 {n_after:,} 行——"
+                    "搬运不应删除被淘汰观测的修订记录，事务已回滚")
+    print(f"  行数对账通过：观测 −{moved:,} / 隔离 +{moved:,} / 修订按坐标 ±0")
 
 
 def main(argv=None) -> int:
@@ -255,6 +310,9 @@ def main(argv=None) -> int:
             # 动手前后必须能对上账——观测减多少、隔离就该加多少，修订表一行不动。
             # 对不上就抛，事务整体回滚（宁可这次白跑，也不留半搬的库）。
             before = _row_counts(c)
+            # 修订层按坐标求值：每次要删一批时，先在删之前给这批坐标拍一次修订行数
+            # （删完坐标就查不到了，所以快照只能发生在 DELETE 之前）。
+            rev_before: RevisionCounts = {}
 
             for src, fam, cls, cnt, total_rows, cutoff in plan:
                 batch_id = f"retention-{cls}-{src}-{fam}"
@@ -284,6 +342,11 @@ def main(argv=None) -> int:
                     ids = [r[0] for r in rows]
                     if not ids:
                         break      # 全冲突或已搬完
+                    # 坐标必须在 DELETE 之前取：删完就查不到它们了。
+                    new_coords = _victim_coords(c, ids)
+                    fresh = new_coords - rev_before.keys()
+                    if fresh:
+                        rev_before.update(_revision_counts(c, sorted(fresh)))
                     params_del = {f"id{i}": v for i, v in enumerate(ids)}
                     placeholders = ",".join(f":id{i}" for i in range(len(ids)))
                     c.execute(text(
@@ -295,7 +358,11 @@ def main(argv=None) -> int:
                 print(f"  已搬 {src}/{fam}: {moved:,} 行（batch_id={batch_id}）")
 
             after = _row_counts(c)
-            _assert_balanced(before, after, moved_total)   # 对不上就抛，事务回滚
+            # 修订层：先取 before（坐标来自本事务删掉的 id），再取 after。
+            # 两者都只覆盖本次作用域，并发写别的坐标不会进这张表。
+            rev_after = _revision_counts(c, sorted(rev_before))
+            _assert_balanced(before, after, moved_total,
+                             rev_before=rev_before, rev_after=rev_after)
 
         print(f"\n已搬 {moved_total:,} 行 ≈ {moved_total * AVG_ROW_BYTES / 1024 / 1024:.1f}MB")
         print("回滚（按 batch_id 反向搬回，逐条执行）：")
