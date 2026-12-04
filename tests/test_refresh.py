@@ -74,3 +74,19 @@ def test_run_schedule(session, monkeypatch):
     refresh_concept(session, cid, "stock", 1, "2024-07-26")  # cache an obs
     r = run_schedule(session, sched.id)
     assert r["schedule_id"] == sched.id
+
+
+def test_refresh_discarded_value_is_not_success(session, monkeypatch):
+    """A fetched value the retention contract dropped must not log success."""
+    cid, _ = _setup_price_close(session)
+
+    monkeypatch.setattr(
+        "fd_open_data_mcp.refresh.runner.dispatch_one",
+        lambda *a, **kw: {"date": "2021-01-04", "value": 1.0,
+                          "source_used": "akshare", "stored": False},
+    )
+    r = refresh_concept(session, cid, "stock", 1, "2021-01-04")
+    assert r["status"] == "skipped"
+    assert "not stored" in r["detail"]
+    assert session.query(Execution).filter_by(concept_id=cid, status="success").first() is None
+    assert session.query(Execution).filter_by(concept_id=cid, status="skipped").first() is not None

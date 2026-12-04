@@ -24,8 +24,16 @@ def refresh_concept(
     try:
         r = dispatch_one(session, concept_id, entity_type, entity_id, date, requested_date=date)
         if r is not None and r.get("value") is not None:
-            status = "success"
-            detail = f"via {r.get('source_used')}"
+            if r.get("stored") is False:
+                # Fetched a value but the retention contract dropped it (W-class
+                # out-of-window). Nothing entered the DB; "success" would make
+                # an execution log all-green while every refresh writes nothing.
+                status = "skipped"
+                detail = (f"via {r.get('source_used')} but not stored "
+                          "(retention/window)")
+            else:
+                status = "success"
+                detail = f"via {r.get('source_used')}"
         else:
             status = "failed"
             detail = "no source succeeded"
