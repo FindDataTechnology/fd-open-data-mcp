@@ -212,6 +212,7 @@ TOOL_ANNOTATIONS: dict[str, dict[str, Any]] = {
 
     # ── coverage (coverage_tools.py) ───────────────────────────────────────
     "coverage_report": dict(READ_ONLY),
+    "coverage_providers": dict(READ_ONLY),
 
     # ── identity pool (auth_tools.py) ──────────────────────────────────────
     # auth_status applies the station deadline backstop: expired stations are

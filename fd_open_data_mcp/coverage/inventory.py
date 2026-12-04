@@ -22,12 +22,14 @@ import json
 import logging
 
 from sqlalchemy import case, func
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from fd_open_data_mcp.models import (
     Concept, ConceptBinding, CrawlPolicy, FetchLog, Function, FunctionColumn,
-    SemanticObservation,
+    SemanticObservation, Source, SourceRanking,
 )
+from fd_open_data_mcp.ranking.scorer import composite_score, freshness_fit_for
 from fd_open_data_mcp.semantic.bindings import DEFAULT_THRESHOLD as DISPATCH_THRESHOLD
 
 logger = logging.getLogger(__name__)
@@ -312,3 +314,131 @@ def gap_set(session: Session) -> list[dict]:
     """
     return [r for r in coverage_inventory(session)
             if not r["deprecated"] and (not r["ever_crawled"] or r["stale"])]
+
+
+class CoverageNotMeasurable(RuntimeError):
+    """A table the source-view matrix reads was unreadable.
+
+    Raised instead of returning zeros: an empty result would render as
+    "no source serves any concept", which is a verdict, not an absence of
+    evidence (spec: 判不出不得报 0).
+    """
+
+    def __init__(self, message: str, missing: list[str]):
+        super().__init__(message)
+        self.missing = missing
+
+
+def provider_coverage(
+    session: Session,
+    entity_type: str | None = None,
+    detail: bool = False,
+) -> dict:
+    """Source-view mirror of the concept inventory: per source, its coverage.
+
+    For every source it reports how many concepts it serves via
+    ``concept_bindings``, how many of those are covered / ever crawled / stale,
+    how often it is top-ranked in ``source_rankings``, and how many concepts it
+    is the sole serving source for.
+
+    The concept set, covered/ever_crawled/stale and the watermark are taken
+    from :func:`coverage_inventory` unchanged — this is the same caliber as the
+    concept view, not a second definition. A binding's effective source is
+    ``column.datasource or function.source.name`` (mirrors dispatch).
+
+    Read-only. If any of the tables cannot be read, raises
+    :class:`CoverageNotMeasurable` rather than reporting zeros.
+
+    ``detail=True`` adds each source's ``concept_rows`` (inventory rows).
+    """
+    try:
+        rows = coverage_inventory(session, entity_type=entity_type)
+        row_by_cid = {r["concept_id"]: r for r in rows}
+
+        # (concept, effective source) pairs from bindings, plus the per-source
+        # cadence the ranking score needs (same rule rank_sources_for_concept
+        # uses: the source's function frequency, falling back to the concept's).
+        source_concepts: dict[str, set[int]] = {}
+        concept_sources: dict[int, set[str]] = {}
+        src_freq: dict[tuple[int, str], str] = {}
+        for cid, datasource, src_name, fn_freq in (
+            session.query(ConceptBinding.concept_id, FunctionColumn.datasource,
+                          Source.name, Function.frequency)
+            .select_from(ConceptBinding)
+            .join(FunctionColumn, ConceptBinding.column_id == FunctionColumn.id)
+            .join(Function, FunctionColumn.function_id == Function.id)
+            .join(Source, Function.source_id == Source.id)
+            .all()
+        ):
+            if cid not in row_by_cid:
+                continue
+            src = datasource or src_name
+            source_concepts.setdefault(src, set()).add(cid)
+            concept_sources.setdefault(cid, set()).add(src)
+            if fn_freq:
+                src_freq.setdefault((cid, src), fn_freq)
+
+        # Sources are the declared rows plus anything a binding/ranking names —
+        # a source serving nothing is a real row with zeros, never invented.
+        all_sources = {name for (name,) in session.query(Source.name).all()}
+        all_sources.update(source_concepts)
+
+        # Top-ranked: highest composite score per concept, from the SAME score
+        # helpers the read path uses (imported, not reimplemented).
+        ranked_by_concept: dict[int, list[tuple[float, str]]] = {}
+        for sr in session.query(SourceRanking).all():
+            if sr.concept_id not in row_by_cid:
+                continue
+            all_sources.add(sr.source)
+            freq = src_freq.get((sr.concept_id, sr.source)) or \
+                row_by_cid[sr.concept_id]["frequency"]
+            score = composite_score(sr, freshness_fit_for(freq))
+            ranked_by_concept.setdefault(sr.concept_id, []).append((score, sr.source))
+    except SQLAlchemyError as exc:
+        raise CoverageNotMeasurable(
+            f"coverage_providers could not read the coverage tables: {exc}",
+            ["concept_bindings/source_rankings/sources/semantic_observations"],
+        ) from exc
+
+    rank_count: dict[str, int] = {}
+    for scored in ranked_by_concept.values():
+        top = max(score for score, _ in scored)
+        for score, src in scored:
+            if score == top:  # ties count for every tied source
+                rank_count[src] = rank_count.get(src, 0) + 1
+
+    sole_count: dict[str, int] = {}
+    for srcs in concept_sources.values():
+        if len(srcs) == 1:
+            (only,) = srcs
+            sole_count[only] = sole_count.get(only, 0) + 1
+
+    providers = []
+    for src in sorted(all_sources):
+        cids = source_concepts.get(src, set())
+        covered = sum(1 for cid in cids if row_by_cid[cid]["ever_crawled"])
+        stale = sum(1 for cid in cids if row_by_cid[cid]["stale"])
+        entry = {
+            "source": src,
+            "concepts": len(cids),
+            "covered": covered,
+            "ever_crawled": covered,  # same caliber as the concept inventory
+            "stale": stale,
+            "rank": rank_count.get(src, 0),
+            "sole_source": sole_count.get(src, 0),
+        }
+        if detail:
+            entry["concept_rows"] = [row_by_cid[cid]
+                                     for cid in sorted(cids)]
+        providers.append(entry)
+
+    return {
+        # A source-view number without its caliber is unusable.
+        "granularity": "source",
+        "class_dimension": "entity_type",
+        "state": "measured",
+        "reason": None,
+        "missing": [],
+        "total_sources": len(all_sources),
+        "providers": providers,
+    }
