@@ -58,7 +58,8 @@ def collect_evidence(session_factory, client=None) -> dict:
             provider = src.name
             ev["provider"] = provider
             key = pairing.redeem_pairing_token(
-                s, pairing.issue_pairing_token(s, label=PROBE_MARKER)["token"],
+                s, pairing.issue_pairing_token(
+                    s, provider, label=PROBE_MARKER)["token"],
                 label=PROBE_MARKER)["key"]
             cleanup["key_id"] = pairing.verify_connector_key(s, key).id
             concept_id = concept.id

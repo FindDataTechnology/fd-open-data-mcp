@@ -281,6 +281,8 @@ run by a customer-side runner and only deliver observations to
 `POST /edge/observations` over the same `write_cache` path (the hub never calls
 them upstream and holds no source credential). Pairing:
 `POST /edge/pair` with a one-time token; the returned long key is shown once.
+A token (and the key it mints) is bound to exactly one provider: delivering for
+any other provider is rejected with 403.
 `credential=user` providers resolve the caller's key at `run_upstream` and
 return `needs_key_binding` when unbound — never a shared fallback.
 

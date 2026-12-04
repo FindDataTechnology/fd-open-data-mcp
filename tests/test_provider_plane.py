@@ -13,7 +13,8 @@ from sqlalchemy import text
 
 from fd_open_data_mcp.fetch.cache import read_cache, write_cache
 from fd_open_data_mcp.models import (
-    Concept, EdgeProviderState, Function, ProviderCredential, Source,
+    Concept, EdgeConnectorKey, EdgeProviderState, Function, ProviderCredential,
+    Source,
 )
 from fd_open_data_mcp.provider_credentials import (
     NeedsKeyBinding, bind_provider_key, get_provider_key, list_provider_keys,
@@ -245,7 +246,7 @@ def edge_rest_write(session, concept, provider, date, value):
     from fd_open_data_mcp.edge.rest import app
 
     client = TestClient(app)
-    token = pairing.issue_pairing_token(session)["token"]
+    token = pairing.issue_pairing_token(session, provider)["token"]
     key = client.post("/edge/pair", json={"token": token}).json()["key"]
     resp = client.post("/edge/observations", headers={"X-FD-Edge-Key": key}, json={
         "provider": provider, "status": "ok",
@@ -259,7 +260,7 @@ def edge_rest_write(session, concept, provider, date, value):
 
 
 def test_pairing_token_is_one_time(session):
-    token = pairing.issue_pairing_token(session)["token"]
+    token = pairing.issue_pairing_token(session, "edge-api")["token"]
     first = pairing.redeem_pairing_token(session, token)
     assert first["key"].startswith("fwk_")
     with pytest.raises(pairing.EdgeAuthError, match="already used"):
@@ -270,7 +271,7 @@ def test_pairing_token_is_one_time(session):
 
 def test_revocation_is_immediate(session):
     key = pairing.redeem_pairing_token(
-        session, pairing.issue_pairing_token(session)["token"])["key"]
+        session, pairing.issue_pairing_token(session, "edge-api")["token"])["key"]
     row = pairing.verify_connector_key(session, key)
     pairing.revoke_connector_key(session, row.id)
     with pytest.raises(pairing.EdgeAuthError):
@@ -286,7 +287,7 @@ def test_revoked_key_cannot_post_observations(session):
     session.commit()
     client = TestClient(app)
     key = client.post("/edge/pair",
-                      json={"token": pairing.issue_pairing_token(session)["token"]}
+                      json={"token": pairing.issue_pairing_token(session, "edge-api")["token"]}
                       ).json()["key"]
     row = pairing.verify_connector_key(session, key)
     pairing.revoke_connector_key(session, row.id)
@@ -307,7 +308,7 @@ def test_failure_report_does_not_write_observations(session):
     session.commit()
     client = TestClient(app)
     key = client.post("/edge/pair",
-                      json={"token": pairing.issue_pairing_token(session)["token"]}
+                      json={"token": pairing.issue_pairing_token(session, "edge-api")["token"]}
                       ).json()["key"]
     resp = client.post("/edge/observations", headers={"X-FD-Edge-Key": key}, json={
         "provider": "edge-api", "status": "edge_unreachable",
@@ -451,3 +452,104 @@ def test_edgar_hub_path_still_works(session, monkeypatch):
     assert runner.run_upstream("edgar", "probe", {}, credential="hub",
                                caller_key="caller-a", session=session) == "ok"
     assert calls == ["hub@example.com"]
+
+
+# --- edge key bound to one provider / honest dropped accounting ---------------
+
+
+def _pair(client, session, provider):
+    token = pairing.issue_pairing_token(session, provider)["token"]
+    return client.post("/edge/pair", json={"token": token}).json()["key"]
+
+
+def _obs(client, key, provider, concept_id, date="2024-01-01"):
+    return client.post("/edge/observations", headers={"X-FD-Edge-Key": key}, json={
+        "provider": provider, "status": "ok",
+        "observations": [{"concept_id": concept_id, "entity_type": "country",
+                          "entity_id": 3, "date": date, "value": "1"}],
+    })
+
+
+def test_key_can_only_write_its_paired_provider(session):
+    from fd_open_data_mcp.edge.rest import app
+
+    c = _concept(session)
+    session.add_all([Source(name="edge-a", label="A", placement="edge"),
+                     Source(name="edge-b", label="B", placement="edge")])
+    session.commit()
+    client = TestClient(app)
+    key = _pair(client, session, "edge-a")
+
+    resp = _obs(client, key, "edge-b", c.id)
+    assert resp.status_code == 403
+    assert resp.json()["error"] == "provider_mismatch"
+    assert read_cache(session, c.id, "country", 3, "2024-01-01",
+                      source="edge-b") is None
+    assert _obs(client, key, "edge-a", c.id).status_code == 200
+
+
+def test_legacy_unbound_key_fails_closed(session):
+    from fd_open_data_mcp.edge.rest import app
+
+    c = _concept(session)
+    session.add(Source(name="edge-a", label="A", placement="edge"))
+    session.commit()
+    raw = pairing._plain(pairing.KEY_PREFIX)
+    session.add(EdgeConnectorKey(key_hash=pairing._hash(raw)))
+    session.commit()
+
+    resp = _obs(TestClient(app), raw, "edge-a", c.id)
+    assert resp.status_code == 403
+    assert resp.json()["error"] == "key_not_bound"
+
+
+@pytest.mark.parametrize("stores,written,error", [
+    ((None,), 0, "write_rejected"),
+    ((object(), None), 1, "partial_write"),
+])
+def test_dropped_observations_are_not_accepted(session, monkeypatch,
+                                               stores, written, error):
+    from fd_open_data_mcp.edge import rest as edge_rest
+
+    c = _concept(session)
+    session.add(Source(name="edge-a", label="A", placement="edge"))
+    session.commit()
+    results = iter(stores)
+    monkeypatch.setattr(edge_rest, "write_cache", lambda *a, **k: next(results))
+    client = TestClient(edge_rest.app)
+    key = _pair(client, session, "edge-a")
+
+    n = len(stores)
+    resp = client.post("/edge/observations", headers={"X-FD-Edge-Key": key}, json={
+        "provider": "edge-a", "status": "ok",
+        "observations": [{"concept_id": c.id, "entity_type": "country",
+                          "entity_id": 3, "date": f"2024-01-0{i + 1}",
+                          "value": "1"} for i in range(n)],
+    })
+    body = resp.json()
+    assert resp.status_code == 207
+    assert body["accepted"] is False
+    assert (body["written"], body["dropped"], body["error"]) == (written, n - written, error)
+    state = session.query(EdgeProviderState).filter_by(provider_name="edge-a").one()
+    assert state.last_outcome == "write_failed"
+
+
+def test_pairing_redeem_is_atomic_across_stale_readers(session):
+    from fd_open_data_mcp import db as dbmod
+    from fd_open_data_mcp.models import EdgePairingToken
+
+    token = pairing.issue_pairing_token(session, "edge-a")["token"]
+    stale = dbmod.get_database().get_session()
+    try:
+        # Preload the still-unused row into the second session's identity map
+        # and KEEP the reference (the map is weak; GC would refresh it). Both
+        # redeemers then pass the "unused" check — only one may claim it.
+        held = stale.query(EdgePairingToken).filter_by(
+            token_hash=pairing._hash(token)).one()
+        assert held.used_at is None
+        pairing.redeem_pairing_token(session, token)
+        with pytest.raises(pairing.EdgeAuthError, match="already used"):
+            pairing.redeem_pairing_token(stale, token)
+        assert session.query(EdgeConnectorKey).count() == 1
+    finally:
+        stale.close()

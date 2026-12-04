@@ -126,6 +126,9 @@ class EdgePairingToken(Base):
     id = Column(Bigint, primary_key=True, autoincrement=True)
     token_hash = Column(String(64), unique=True, nullable=False, index=True)
     label = Column(String(128), nullable=True)
+    # Provider this token may be exchanged for. Binding is carried into the key
+    # and enforced on the write path; NULL only exists on pre-binding rows.
+    provider_name = Column(String(128), nullable=True, index=True)
     expires_at = Column(DateTime, nullable=True)
     used_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, nullable=False, default=_now)
@@ -139,6 +142,8 @@ class EdgeConnectorKey(Base):
     id = Column(Bigint, primary_key=True, autoincrement=True)
     key_hash = Column(String(64), unique=True, nullable=False, index=True)
     label = Column(String(128), nullable=True)
+    # The only provider this key may deliver for. NULL (legacy) writes fail closed.
+    provider_name = Column(String(128), nullable=True, index=True)
     revoked_at = Column(DateTime, nullable=True)
     last_seen_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, nullable=False, default=_now)
@@ -156,7 +161,7 @@ class EdgeProviderState(Base):
 
     id = Column(Bigint, primary_key=True, autoincrement=True)
     provider_name = Column(String(128), unique=True, nullable=False, index=True)
-    last_outcome = Column(String(32), nullable=True)  # ok | no_data | edge_unreachable
+    last_outcome = Column(String(32), nullable=True)  # ok | no_data | edge_unreachable | write_failed
     last_error = Column(Text, nullable=True)
     last_seen_at = Column(DateTime, nullable=True)
 

@@ -214,16 +214,21 @@ def test_unpublish_flips_back(seeded, token_env):
     assert _verified(seeded, "yb.pending_indicator") == 0
 
 
-def test_publish_without_registry_table_is_honest(session, token_env):
-    """dev sqlite 未建 registry_entries：updated=0 + 全 unknown，如实不炸
-    （scoping.set_indicators_verified 捕获 OperationalError/ProgrammingError）。"""
-    resp = client.post("/indicators/publish",
+def test_unpublish_db_error_is_5xx_and_never_claims_withdrawn(session, token_env):
+    """registry_entries 不存在（DB 错误）：撤回 MUST 报 5xx，绝不返回
+    200 {"updated": 0, "unknown": [...]}——那会被读成「code 不存在」，而
+    实际是「仍未撤回、指标仍公开」。"""
+    resp = client.post("/indicators/unpublish",
                        json={"indicator_codes": ["yb.total_population"]},
                        headers=_auth())
-    assert resp.status_code == 200
-    assert resp.json() == {"updated": 0, "unknown": ["yb.total_population"]}
-    assert scoping.set_indicators_verified(session, ["a", "b"], True) == {
-        "updated": 0, "unknown": ["a", "b"]}
+    assert resp.status_code == 503
+    assert resp.json()["error"] == "storage_unavailable"
+    assert "updated" not in resp.json() and "unknown" not in resp.json()
+
+
+def test_set_indicators_verified_raises_on_storage_error(session):
+    with pytest.raises(scoping.ScopeStorageError):
+        scoping.set_indicators_verified(session, ["a", "b"], False)
 
 
 # ─── composite 挂载（server._http_asgi 分派）────────────────────────────────
