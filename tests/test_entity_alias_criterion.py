@@ -6,7 +6,7 @@ baseline must be red (never auto-written).
 from __future__ import annotations
 
 import importlib.util
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from fd_open_data_mcp.models import Concept, Entity, SemanticObservation
@@ -99,3 +99,21 @@ def test_shard_alias_rows_turn_probe_red(session, tmp_path):
     assert red["ok"] is False
     assert red["shard_ok"] is False
     assert red["shard_alias_rows"]["ft_sem_obs_test"] == 1
+
+
+def test_new_vintage_is_not_red(session, tmp_path):
+    """Legitimate ingestion after the baseline must not look like data loss."""
+    mod = _load()
+    concept_id, _alias_id = _seed(session)
+    baseline = tmp_path / "baseline.json"
+    assert mod.check(session, baseline, update=True)["ok"] is True
+    bare = session.query(Entity).filter_by(code="300502").one()
+    session.add(SemanticObservation(
+        concept_id=concept_id, entity_type="stock", entity_id=bare.id,
+        date="2026-01-01", granularity="year", value="14", unit="CNY",
+        source_used="akshare",
+        fetched_at=datetime.now(timezone.utc) + timedelta(days=1)))
+    session.commit()
+    green = mod.check(session, baseline, update=False)
+    assert green["ok"] is True
+    assert green["criterion_a"]["integrity_ok"] is True
