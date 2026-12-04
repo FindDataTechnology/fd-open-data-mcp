@@ -51,3 +51,47 @@ def register_coverage_tools(mcp: FastMCP) -> None:
             return out
         finally:
             s.close()
+
+    @mcp.tool(annotations=annotations_for("coverage_providers"))
+    def coverage_providers(
+        entity_type: str | None = None,
+        detail: bool = False,
+    ) -> dict:
+        """Source-view coverage matrix (read-only): per source, what it serves.
+
+        The mirror of ``coverage_report``: instead of concept → routable/stale,
+        this is source → concepts it serves (via ``concept_bindings``), how many
+        of those are covered/ever_crawled/stale (same watermark/stale caliber
+        as the concept inventory), how often it is top-ranked, and how many
+        concepts it is the sole source for.
+
+        Args:
+            entity_type: Filter to one entity type (fund/stock/country/...).
+            detail: Attach each source's ``concept_rows`` (default: counts only).
+
+        Returns:
+            ``{granularity: "source", class_dimension, state, reason, missing,
+            total_sources, providers: [{source, concepts, covered, ever_crawled,
+            stale, rank, sole_source, concept_rows?}]}``. When the coverage
+            tables cannot be read, ``state`` is ``not_measurable`` with a
+            ``reason`` and ``missing`` — never zeros.
+        """
+        from fd_open_data_mcp.coverage.inventory import (
+            CoverageNotMeasurable, provider_coverage,
+        )
+
+        s = get_database().get_session()
+        try:
+            return provider_coverage(s, entity_type=entity_type, detail=detail)
+        except CoverageNotMeasurable as exc:
+            return {
+                "granularity": "source",
+                "class_dimension": "entity_type",
+                "state": "not_measurable",
+                "reason": str(exc),
+                "missing": exc.missing,
+                "total_sources": 0,
+                "providers": [],
+            }
+        finally:
+            s.close()

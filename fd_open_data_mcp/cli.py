@@ -772,20 +772,34 @@ def crawl_status_cmd():
               help="List per-concept rows (default: aggregated summary only).")
 @click.option("--gap-only", is_flag=True, default=False,
               help="With --detail: list only never-crawled/stale concepts.")
-def coverage_cmd(entity_type, detail, gap_only):
+@click.option("--by-provider", is_flag=True, default=False,
+              help="Source-view mirror: per source, concepts served / covered / "
+                   "stale / rank / sole_source (same caliber as the concept view).")
+def coverage_cmd(entity_type, detail, gap_only, by_provider):
     """Coverage gap inventory: covered vs routable concepts (read-only).
 
     Same query as the ``coverage_report`` MCP tool and the digest's coverage
     section: per (concept x entity_type) routability, ever-crawled, watermark,
     and staleness vs the concept's frequency.
+
+    ``--by-provider`` flips to the source view (``coverage_providers``): the
+    same inventory aggregated per source, with the same watermark/stale caliber.
     """
     from fd_open_data_mcp.coverage.inventory import (
-        coverage_inventory, coverage_summary,
+        CoverageNotMeasurable, coverage_inventory, coverage_summary,
+        provider_coverage,
     )
     from fd_open_data_mcp.db import get_database
 
     s = get_database().get_session()
     try:
+        if by_provider:
+            try:
+                _echo(provider_coverage(s, entity_type=entity_type, detail=detail))
+            except CoverageNotMeasurable as exc:
+                # 判不出 must exit non-zero, never print all-zero counts.
+                raise click.ClickException(str(exc)) from exc
+            return
         summary = coverage_summary(s)
         if not detail:
             _echo(summary)
