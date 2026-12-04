@@ -57,8 +57,28 @@ def _groups(session: Session) -> tuple[dict[str, list[int]], set[int]]:
     return {b: ids for b, ids in by_base.items() if b}, alias_ids
 
 
-def _scan(session: Session, groups: dict[str, list[int]]) -> tuple[dict[int, int], str]:
+def _naive_dt(value) -> datetime | None:
+    """Normalize a DB value (datetime or ISO string, tz-aware or not) to naive UTC."""
+    if value is None:
+        return None
+    if isinstance(value, str):
+        try:
+            value = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    if getattr(value, "tzinfo", None) is not None:
+        value = value.astimezone(timezone.utc).replace(tzinfo=None)
+    return value
+
+
+def _scan(session: Session, groups: dict[str, list[int]],
+          before: datetime | None = None) -> tuple[dict[int, int], str]:
     """One scan: per-entity counts + SHA-256 over distinct group content.
+
+    ``counts`` covers all current rows (criterion B debt). ``content``/digest is
+    limited to rows fetched at or before ``before`` — the baseline vintage — so
+    legitimate new ingestion does not turn the loss criterion red; deleting or
+    changing one baseline-vintage observation still does.
 
     A single chunked query instead of one query per twin group — the daily
     reader must finish in seconds, and 3406 group queries over a tunnel do not.
@@ -73,12 +93,16 @@ def _scan(session: Session, groups: dict[str, list[int]]) -> tuple[dict[int, int
     for start in range(0, len(all_ids), 2000):
         chunk = all_ids[start:start + 2000]
         sql = "(" + ",".join(str(i) for i in chunk) + ")"
-        for eid, ci, date, gran, src, value, unit in session.execute(text(
-                f"SELECT entity_id, concept_id, date, granularity, source_used, value, unit "
+        for eid, ci, date, gran, src, value, unit, fetched in session.execute(text(
+                f"SELECT entity_id, concept_id, date, granularity, source_used, "
+                f"value, unit, fetched_at "
                 f"FROM semantic_observations WHERE entity_id IN {sql}")).all():
             eid = int(eid)
             counts[eid] = counts.get(eid, 0) + 1
-            content.add((id_to_base[eid], int(ci), date, gran, src, str(value), unit))
+            fetched = _naive_dt(fetched)
+            if before is None or fetched is None or fetched <= before:
+                content.add((id_to_base[eid], int(ci), date, gran, src,
+                             str(value), unit))
     blob = json.dumps(sorted(content), ensure_ascii=False, default=str)
     return counts, hashlib.sha256(blob.encode()).hexdigest()
 
@@ -142,14 +166,34 @@ def _shard_alias_rows(session: Session, alias_ids: set[int]) -> dict:
     return out
 
 
+def _baseline_vintage(updated_at: str | None) -> datetime | None:
+    if not updated_at:
+        return None
+    dt = datetime.fromisoformat(updated_at)
+    if dt.tzinfo is not None:
+        dt = dt.astimezone(timezone.utc).replace(tzinfo=None)
+    return dt
+
+
 def check(session: Session, baseline_path: Path, update: bool) -> dict:
     groups, all_alias_ids = _groups(session)
-    counts, digest = _scan(session, groups)
+    base = json.loads(baseline_path.read_text()) if baseline_path.exists() else None
+    if update:
+        # Pin the vintage BEFORE scanning so the digest and the stored cutoff
+        # describe the same row set.
+        cutoff = datetime.now(timezone.utc).replace(tzinfo=None)
+        counts, digest = _scan(session, groups, cutoff)
+    else:
+        if base is None:
+            return {"ok": False,
+                    "criterion_a": {"error": f"baseline missing: {baseline_path}"}}
+        counts, digest = _scan(session, groups,
+                               _baseline_vintage(base.get("updated_at")))
 
     alias_only = []
     data_twins = 0
     functional_failures = []
-    for base, ids in groups.items():
+    for base_code_key, ids in groups.items():
         if len(ids) <= 1:
             continue
         alias_ids = all_alias_ids.intersection(ids)
@@ -161,9 +205,9 @@ def check(session: Session, baseline_path: Path, update: bool) -> dict:
         # shared resolver; a resolver regression is a functional failure.
         resolved = sibling_entity_ids(session, "stock", ids[0])
         missing = alias_ids - set(resolved)
-        alias_only.append(base)
+        alias_only.append(base_code_key)
         if missing:
-            functional_failures.append({"base": base, "missing": sorted(missing)})
+            functional_failures.append({"base": base_code_key, "missing": sorted(missing)})
     shard_rows = _shard_alias_rows(session, all_alias_ids)
     shard_ok = all(isinstance(v, int) and v == 0 for v in shard_rows.values())
     result: dict = {
@@ -175,20 +219,11 @@ def check(session: Session, baseline_path: Path, update: bool) -> dict:
         "shard_ok": shard_ok,
     }
 
-    if not baseline_path.exists():
-        if not update:
-            result["criterion_a"]["error"] = f"baseline missing: {baseline_path}"
-            result["ok"] = False
-            return result
-        base = None
-    else:
-        base = json.loads(baseline_path.read_text())
-
     if update:
         baseline_path.parent.mkdir(parents=True, exist_ok=True)
         baseline_path.write_text(json.dumps({
             "content_digest": digest, "data_twins": data_twins,
-            "updated_at": datetime.now(timezone.utc).isoformat()}))
+            "updated_at": cutoff.replace(tzinfo=timezone.utc).isoformat()}))
         result["criterion_a"]["baseline"] = "updated"
         result["criterion_b"]["baseline"] = "updated"
         grown = False
