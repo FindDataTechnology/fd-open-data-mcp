@@ -94,6 +94,7 @@
         "auth_status",
         "confirm_binding",
         "consume_concepts",
+        "coverage_providers",
         "crawl_status",
         "enumerate_wbgapi_indicators",
         "fetch",
@@ -200,6 +201,7 @@
       "auth_status",
       "confirm_binding",
       "consume_concepts",
+      "coverage_providers",
       "crawl_status",
       "enumerate_wbgapi_indicators",
       "fetch",
@@ -418,6 +420,12 @@
       "openWorldHint": false
     },
     "coverage_report": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "coverage_providers": {
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
