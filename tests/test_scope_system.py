@@ -159,8 +159,8 @@ def test_unknown_scope_referenced_is_explicit_error(scoped_session):
     assert out["error"] == "unknown_scope"
     assert out["scope"] == "no_such_scope"
 
-    rows = server.read(1, "country", 1, ["2015"], scope="no_such_scope")
-    assert rows[0]["error"] == "unknown_scope"
+    out = server.read(1, "country", 1, ["2015"], scope="no_such_scope")
+    assert out["points"][0]["error"] == "unknown_scope"
 
     stats = server.scope_stats(scope_name="no_such_scope")
     assert stats["error"] == "unknown_scope"
@@ -266,9 +266,9 @@ def test_explicit_scope_on_read_out_of_scope(scoped_session):
     scoped_session.add(c)
     scoped_session.commit()
 
-    rows = server.read(c.id, "country", 1, ["2015"], scope="yearbook_only")
-    assert rows[0]["error"] == "out_of_scope"
-    assert rows[0]["scope"]["name"] == "yearbook_only"
+    out = server.read(c.id, "country", 1, ["2015"], scope="yearbook_only")
+    assert out["points"][0]["error"] == "out_of_scope"
+    assert out["points"][0]["scope"]["name"] == "yearbook_only"
 
     out = server.read_series(c.id, "country", 1, "2015", "2016", scope="yearbook_only")
     assert out["error"] == "out_of_scope"
@@ -283,10 +283,10 @@ def test_in_scope_read_proceeds(scoped_session):
     scoped_session.commit()
     server.scope_create(name="gdp_only", rules={"semantic_codes": ["gdp.total"]})
 
-    rows = server.read(c.id, "country", 1, ["2015"], scope="gdp_only")
+    out = server.read(c.id, "country", 1, ["2015"], scope="gdp_only")
     # dispatch finds no source (no bindings seeded) — but the response is a
     # dispatch outcome, NOT a scope rejection
-    assert rows[0].get("error") != "out_of_scope"
+    assert out["points"][0].get("error") != "out_of_scope"
 
 
 # ─── 3.5 调用方默认绑定 ──────────────────────────────────────────────────────

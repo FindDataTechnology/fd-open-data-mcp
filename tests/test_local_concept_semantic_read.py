@@ -72,9 +72,9 @@ def test_verified_mirror_entry_readable_by_semantic_code(registry_session):
     """Task 1.1 — the core defect. Verified entry + real local data, yet the
     semantic-code read fails."""
     _seed_local_and_mirror(registry_session)
-    rows = server.read("express.volume", "country", 1, ["2026-08-01"])
-    assert rows[0].get("error") is None, rows[0]
-    assert float(rows[0]["value"]) == 155.5
+    out = server.read("express.volume", "country", 1, ["2026-08-01"])
+    assert out["points"][0].get("error") is None, out["points"][0]
+    assert float(out["points"][0]["value"]) == 155.5
 
 
 def test_verified_mirror_entry_series_by_semantic_code(registry_session):
@@ -90,9 +90,9 @@ def test_numeric_local_read_still_works(registry_session):
     """Regression guard: the numeric-id path already worked and must keep
     working after the fallback lands."""
     concept = _seed_local_and_mirror(registry_session)
-    rows = server.read(concept.id, "country", 1, ["2026-08-01"])
-    assert float(rows[0]["value"]) == 155.5
-    assert rows[0]["from_cache"] is True
+    out = server.read(concept.id, "country", 1, ["2026-08-01"])
+    assert float(out["points"][0]["value"]) == 155.5
+    assert out["points"][0]["from_cache"] is True
 
 
 def test_local_concept_does_not_hijack_a_source_that_owns_a_channel(
@@ -115,7 +115,7 @@ def test_local_concept_does_not_hijack_a_source_that_owns_a_channel(
 
     monkeypatch.setattr(federation, "_call_domain_tool", fake_call)
 
-    rows = server.read("yb.total_population", "country", 1, ["2015-12-31"])
+    server.read("yb.total_population", "country", 1, ["2015-12-31"])
     assert calls[0] == "yearbook_regions", "region discovery precedes the read"
     assert calls[-1] == "yearbook_read", "must still use the federated channel"
 
@@ -130,5 +130,5 @@ def test_unresolvable_entry_keeps_no_read_channel(registry_session):
         " 'p.new_indicator', '某指标', 'Some indicator', '', 'monthly',"
         " '产业', 1)"))
     registry_session.commit()
-    rows = server.read("p.new_indicator", "country", 1, ["2026-08-01"])
-    assert rows[0]["error"] == "no_read_channel"
+    out = server.read("p.new_indicator", "country", 1, ["2026-08-01"])
+    assert out["points"][0]["error"] == "no_read_channel"

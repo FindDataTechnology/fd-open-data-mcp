@@ -316,6 +316,7 @@ def read_range_as_of(
             "value": res.value,
             "unit": row.unit,
             "source_used": row.source_used,
+            "granularity": gran,
             "vintage_status": res.status,
         })
 
