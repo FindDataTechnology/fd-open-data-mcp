@@ -51,8 +51,14 @@ def _configured_owners() -> set[tuple[str, str]]:
 def resolve_intake_owner(owner_kind: str, owner_id: str) -> tuple[str, str]:
     """Bind a caller-supplied owner to the configured allow-list.
 
-    Returns ``(owner_kind, owner_id)`` when it is allowed; raises
-    :class:`OwnerIdentityError` on mismatch or when nothing is configured.
+    ``FD_INTAKE_OWNER_IDS`` is a comma-separated ``kind:id`` allow-list (each
+    item matched exactly; ``kind`` is a single value per item). It exists so
+    one process can serve several operators of the same line — notably the
+    internal crawl probes ``internal/{acceptance,livecrawl,calltest}`` that
+    already own rows in the live DB. An empty/unset list falls back to the
+    single ``FD_INTAKE_OWNER_KIND``/``FD_INTAKE_OWNER_ID`` pair; if neither is
+    configured the call fails closed. Returns ``(owner_kind, owner_id)`` when
+    allowed, raises :class:`OwnerIdentityError` otherwise.
     """
     allowed = _configured_owners()
     if not allowed:

@@ -60,6 +60,14 @@ def test_malformed_allow_list_fails_closed(monkeypatch):
         resolve_intake_owner("internal", "acceptance")
 
 
+def test_empty_allow_list_fails_closed(monkeypatch):
+    monkeypatch.delenv("FD_INTAKE_OWNER_KIND", raising=False)
+    monkeypatch.delenv("FD_INTAKE_OWNER_ID", raising=False)
+    monkeypatch.setenv("FD_INTAKE_OWNER_IDS", "  ")
+    with pytest.raises(OwnerIdentityError):
+        resolve_intake_owner("internal", "acceptance")
+
+
 def test_crawl_tasks_limit_is_capped(session):
     for i in range(3):
         submit_crawl_task(session, owner_kind="internal", owner_id="team-a",

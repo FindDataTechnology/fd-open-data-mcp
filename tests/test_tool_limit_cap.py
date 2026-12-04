@@ -70,5 +70,42 @@ def test_scoped_backfill_fetches_past_out_of_scope_head():
         seen.append(n)
         return pages[n]
 
-    assert server._scoped_backfill(fetch, resolved, 1) == [{"source_db": "in-scope"}]
+    assert server._scoped_backfill(fetch, resolved, 1) == (
+        [{"source_db": "in-scope"}], False)
     assert seen == [1, 2]
+
+
+def test_scoped_backfill_cap_is_reported_not_silent():
+    """When the whole 2000-row window is out of scope, say capped — not empty."""
+    resolved = {"rules": {"source_dbs": ["in-scope"], "domains": [],
+                          "semantic_codes": [], "native_codes": []}}
+
+    def fetch(n):
+        return [{"source_db": "other"}] * n
+
+    rows, capped = server._scoped_backfill(fetch, resolved, 1)
+    assert rows == []
+    assert capped is True
+
+
+def test_cnreport_rules_limit_is_capped(tmp_path):
+    import sqlite3
+
+    from fd_open_data_mcp.catalog.cnreport_rules import read_cnreport_rules
+
+    db = tmp_path / "rules.db"
+    conn = sqlite3.connect(db)
+    conn.execute("CREATE TABLE script_rules (indicator TEXT)")
+    conn.executemany("INSERT INTO script_rules VALUES (?)",
+                     [("x",)] * 1200)
+    conn.commit()
+    conn.close()
+
+    rules, errors = read_cnreport_rules(
+        str(db), kind="script", limit=10_000_000)
+    assert errors == []
+    assert len(rules) == 1000
+
+    # LIMIT -1 would mean "no limit" in SQLite; it must clamp too.
+    rules, _ = read_cnreport_rules(str(db), kind="script", limit=-1)
+    assert len(rules) == 1

@@ -75,3 +75,48 @@ def test_plain_failure_has_no_status(db, monkeypatch):
     row = _dispatch_raising(db, monkeypatch, FetchError("connection reset"))
     assert row["error"] == "no source succeeded"
     assert "status_code" not in row
+
+
+def test_error_then_no_value_reports_no_data(db, monkeypatch):
+    """A later source answering with no value clears an earlier 403."""
+    from fd_open_data_mcp.fetch import dispatch as d
+
+    concept = Concept(code="Y", name_en="Y", entity_type="stock", frequency="daily")
+    db.add(concept)
+    db.commit()
+
+    def _fn():
+        fn = MagicMock()
+        fn.command = "cmd"
+        fn.parameters = []
+        fn.real_sources = None
+        fn.id = 1
+        fn.source.name = "akshare"
+        fn.source.credential = None
+        return fn
+
+    calls = {"n": 0}
+
+    def first_raises_then_ok(*a, **k):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise FetchError("blocked", status_code=403)
+        return MagicMock()
+
+    monkeypatch.setattr(
+        d, "rank_sources_for_concept",
+        lambda session, cid, requested_date=None: [{"source": "akshare"}])
+    monkeypatch.setattr(
+        d, "resolve_identifier", lambda session, et, eid, src: "Y")
+    binding = MagicMock()
+    binding.column.name = "v"
+
+    monkeypatch.setattr(
+        d, "_bindings_for_source",
+        lambda session, cid, src: [(binding, _fn()), (binding, _fn())])
+    monkeypatch.setattr(d, "_get_real_sources", lambda f: [])
+    monkeypatch.setattr(d, "record_fetch_outcome", lambda *a, **k: None)
+    monkeypatch.setattr(d, "instrumented_fetch", first_raises_then_ok)
+    monkeypatch.setattr(d, "_extract_value", lambda *a, **k: None)
+
+    assert d.dispatch_one(db, concept.id, "stock", 1, "2024-01-01") is None

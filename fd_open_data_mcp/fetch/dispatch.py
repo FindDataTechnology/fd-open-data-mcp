@@ -351,6 +351,10 @@ def dispatch_one(
                 value = _extract_value(result, binding.column.name, date, cand_source, fn.command,
                                        identifier=identifier)
                 if value is None:
+                    # A source that answered but held no value is "no data", not
+                    # a failure: clear any earlier error so a prior 403/429 does
+                    # not colour the final row.
+                    last_error = None
                     record_fetch_outcome(session, cand_source, concept_id, "error", latency)
                     continue
                 record_fetch_outcome(session, cand_source, concept_id, "ok", latency)

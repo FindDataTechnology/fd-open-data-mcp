@@ -1018,26 +1018,33 @@ def _finish_scoped_search(resolved: dict | None, out: dict,
 MAX_SCOPED_SEARCH_FETCH = 2000
 
 
-def _scoped_backfill(fetch, resolved: dict | None, limit: int) -> list[dict]:
-    """Return up to ``limit`` in-scope rows, fetching past an out-of-scope head.
+def _scoped_backfill(fetch, resolved: dict | None,
+                     limit: int) -> tuple[list[dict], bool]:
+    """Return ``(rows, capped)`` for up to ``limit`` in-scope rows.
 
     Scope filtering is in memory (the vector backend has no scope predicate),
     so a fixed top-K can be entirely outside the scope and a scoped client
     would otherwise see an empty first page and stop. Fetch with a growing
     window until ``limit`` in-scope rows are found or the corpus is exhausted.
-    Shortcut: exhaustion is inferred from a short fetch (the merge caps at
-    ``n``); upgrade to an SQL scope pushdown if one is ever added.
+    ``capped`` is True when the window hit ``MAX_SCOPED_SEARCH_FETCH`` before
+    finding ``limit`` in-scope rows — the caller must surface that, not return
+    a silent empty page. Shortcut: exhaustion is inferred from a short fetch
+    (the merge caps at ``n``); upgrade to SQL pushdown if the backend gains one.
     """
     if resolved is None:
-        return fetch(max(1, limit))
+        return fetch(max(1, limit)), False
     from fd_open_data_mcp import scoping
 
     n = max(1, limit)
     while True:
         rows = fetch(n)
         kept = scoping.filter_result_rows(rows, resolved["rules"])
-        if len(kept) >= limit or len(rows) < n or n >= MAX_SCOPED_SEARCH_FETCH:
-            return kept[:limit]
+        if len(kept) >= limit:
+            return kept[:limit], False
+        if len(rows) < n:
+            return kept[:limit], False
+        if n >= MAX_SCOPED_SEARCH_FETCH:
+            return kept[:limit], True
         n = min(n * 2, MAX_SCOPED_SEARCH_FETCH)
 
 @mcp.tool(annotations=annotations_for("semantic_search"))
@@ -1081,9 +1088,12 @@ def semantic_search(
             registry_hits = search_registry(query, n)
             return merge_registry_hits(results, registry_hits, limit=n, key=_rank)
 
-        rows = _scoped_backfill(fetch, resolved, limit)
+        rows, capped = _scoped_backfill(fetch, resolved, limit)
         degraded = take_degraded_reason()
         out = {"count": len(rows), "results": rows}
+        if capped:
+            out["scope_backfill_capped"] = True
+            out["truncated"] = True
         if degraded:
             # 本地结果仍然有效，故不整单失败；但"registry 没贡献"与"registry
             # 取不到"必须可区分——前者是完整答案，后者是部分答案。
@@ -1173,8 +1183,12 @@ def semantic_search_unified(
                 key=lambda r: r.get("similarity", 0.0),
             )
 
-        rows = _scoped_backfill(fetch, resolved, limit)
-        return {"count": len(rows), "results": rows}
+        rows, capped = _scoped_backfill(fetch, resolved, limit)
+        out = {"count": len(rows), "results": rows}
+        if capped:
+            out["scope_backfill_capped"] = True
+            out["truncated"] = True
+        return out
 
     out = cached_search(
         "semantic_search_unified",
@@ -1250,9 +1264,12 @@ def ai_search(
             )
             return result["concepts"]
 
-        concepts = _scoped_backfill(fetch, resolved, limit)
+        concepts, capped = _scoped_backfill(fetch, resolved, limit)
         result = holder["result"]
         result["concepts"] = concepts
+        if capped:
+            result["scope_backfill_capped"] = True
+            result["truncated"] = True
         return result
 
     out = cached_search(

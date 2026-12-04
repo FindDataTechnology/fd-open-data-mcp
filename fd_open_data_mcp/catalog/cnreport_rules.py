@@ -80,6 +80,13 @@ def read_cnreport_rules(
     limit: int = 100,
 ) -> tuple[list[dict], list[str]]:
     """Read llm_rules and/or script_rules. Returns (rules, errors)."""
+    try:
+        limit = int(limit)
+    except (TypeError, ValueError):
+        limit = 100
+    # Hard cap: ``LIMIT -1`` means "no limit" in SQLite, and a huge value would
+    # pull the whole rules table into one MCP response.
+    limit = max(1, min(limit, 1000))
     path = db_path or default_cnreport_db()
     if not Path(path).exists():
         return [], [f"rules DB not found: {path}"]
