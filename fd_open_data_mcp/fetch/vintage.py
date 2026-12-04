@@ -114,6 +114,8 @@ def replay_point(
     fetched_at: Optional[datetime],
     revisions: Iterable[Revision],
     as_of_vintage,
+    *,
+    first_seen_at: Optional[datetime] = None,
 ) -> ReplayResult:
     """把单个观测点回放到 ``as_of_vintage`` 时点的值。
 
@@ -150,12 +152,24 @@ def replay_point(
             return ReplayResult(None, ABSENT, detail="该时点的值为空（来源未给值）")
         return ReplayResult(latest.new_value, EXACT, reparsed_from=len(applied))
 
-    # 没有任何 ≤ as_of 的修订：说明该时点早于所有已知修订。
+    # 没有任何 ≤ as_of 的修订：说明该时点早于所有已知修订。第一次修订替换掉的
+    # old_value 只有在**该点于 as_of 前已存在**时才等于当时的取值——这一点必须由
+    # 首次写入时点证明。`fetched_at` 会被幂等重取 bump、被修订覆盖，不能作证。
     if overwrites:
         earliest = overwrites[0]
         if earliest.old_value is not None:
-            # 第一次修订发生在 as_of 之后 → 当时的值就是那次被替换掉的旧值。
-            return ReplayResult(earliest.old_value, EXACT, reparsed_from=1)
+            if first_seen_at is None:
+                return ReplayResult(
+                    None, VINTAGE_UNAVAILABLE,
+                    detail="该点早于首条可追溯修订，且无首次写入时点可证明当时已存在",
+                )
+            if _naive_utc(first_seen_at) <= as_of:
+                return ReplayResult(earliest.old_value, EXACT, reparsed_from=1)
+            return ReplayResult(
+                None, VINTAGE_UNAVAILABLE,
+                detail=(f"该点首次写入晚于请求时点（first_seen_at="
+                        f"{_naive_utc(first_seen_at)}），首条修订的旧值属于之后才写入的数据"),
+            )
         return ReplayResult(
             None, VINTAGE_UNAVAILABLE,
             detail="该点早于首条可追溯修订，且旧值未留存",
@@ -305,6 +319,7 @@ def read_range_as_of(
                 continue
         res = replay_point(
             row.date, gran, row.value, row.fetched_at, revs, as_of,
+            first_seen_at=getattr(row, "first_seen_at", None),
         )
         results.append(res)
         if res.value is None:

@@ -48,13 +48,38 @@ def test_overwrite_chain_replays_intermediate_value():
 
 
 def test_before_any_revision_replays_original_value():
-    """早于首条修订 → 当时的值就是被替换掉的 old_value。"""
+    """早于首条修订、且首写早于 as_of → 当时的值就是被替换掉的 old_value。"""
+    revs = [Revision(revised_at=t(2024, 6, 1), old_value="orig", new_value="v2", revision_id=1)]
+
+    out = replay_point("2023-12-31", "year", "v2", None, revs, "2024-01-01",
+                       first_seen_at=t(2023, 1, 1))
+
+    assert out.value == "orig"
+    assert out.status == EXACT
+
+
+def test_before_any_revision_but_first_seen_after_as_of_is_unavailable():
+    """首写晚于 as_of、之后才被修订：old_value 是未来数据，不得当历史标 EXACT。
+
+    旧实现只看「无 ≤ as_of 修订」就返回 earliest.old_value + EXACT ⇒ 本例旧码红。
+    """
+    revs = [Revision(revised_at=t(2025, 7, 1), old_value="10", new_value="12", revision_id=1)]
+
+    out = replay_point("2025-06-30", "year", "12", None, revs, "2024-12-31",
+                       first_seen_at=t(2025, 6, 1))
+
+    assert out.status == VINTAGE_UNAVAILABLE
+    assert out.value is None
+
+
+def test_before_any_revision_without_first_seen_is_unavailable():
+    """没有首次写入证据时不许断言旧值存在于 as_of。"""
     revs = [Revision(revised_at=t(2024, 6, 1), old_value="orig", new_value="v2", revision_id=1)]
 
     out = replay_point("2023-12-31", "year", "v2", None, revs, "2024-01-01")
 
-    assert out.value == "orig"
-    assert out.status == EXACT
+    assert out.status == VINTAGE_UNAVAILABLE
+    assert out.value is None
 
 
 def test_unrevised_point_is_exact_when_written_before_as_of():

@@ -22,11 +22,13 @@ def priced(session):
     return concept
 
 
-def seed(session, concept, date, value, *, fetched_at=None, granularity="year"):
+def seed(session, concept, date, value, *, fetched_at=None, granularity="year",
+         first_seen_at=None):
     row = SemanticObservation(
         concept_id=concept.id, entity_type="country", entity_id=1, date=date,
         granularity=granularity, value=value, unit="%", source_used="probe",
         fetched_at=fetched_at or datetime(2024, 1, 1),
+        **({"first_seen_at": first_seen_at} if first_seen_at is not None else {}),
     )
     session.add(row)
     session.commit()
@@ -138,3 +140,31 @@ def test_granularity_mismatch_is_unavailable_not_absent(session, priced):
     assert out["vintage"]["vintage_unavailable"] == 1
     assert out["vintage"]["absent"] == 0, "不得把粒度错配报成 absent"
     assert "粒度" in out["details"][0]["detail"]
+
+
+def test_earliest_old_value_is_unavailable_when_point_written_after_as_of(session, priced):
+    """首写晚于 as_of、之后才修订 ⇒ 旧值是未来数据，必须 unavailable。
+
+    旧实现只凭「无 ≤as_of 修订」就返回 earliest.old_value + EXACT ⇒ 本例旧码红。
+    """
+    seed(session, priced, "2023-12-31", "12", first_seen_at=datetime(2025, 6, 1))
+    add_revision(session, priced, "2023-12-31", "10", "12", datetime(2025, 7, 1))
+
+    out = read_range_as_of(session, priced.id, "country", 1,
+                           "2023-01-01", "2023-12-31", "2024-12-31")
+
+    assert out["count"] == 0
+    assert out["vintage"]["vintage_unavailable"] == 1
+    assert out["vintage"]["fully_exact"] is False
+
+
+def test_earliest_old_value_is_exact_when_point_existed_before_as_of(session, priced):
+    seed(session, priced, "2023-12-31", "12", first_seen_at=datetime(2023, 1, 1))
+    add_revision(session, priced, "2023-12-31", "10", "12", datetime(2025, 7, 1))
+
+    out = read_range_as_of(session, priced.id, "country", 1,
+                           "2023-01-01", "2023-12-31", "2024-12-31")
+
+    assert out["count"] == 1
+    assert out["values"][0]["value"] == "10"
+    assert out["values"][0]["vintage_status"] == "exact"

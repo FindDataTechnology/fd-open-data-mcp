@@ -193,7 +193,7 @@ def is_stale(obs, frequency: Optional[str]) -> bool:
 # for _ReadRow. A static literal (no user input) so interpolating it is safe.
 _READ_COLS = (
     "id, concept_id, entity_type, entity_id, date, granularity, "
-    "value, unit, source_used, fetched_at"
+    "value, unit, source_used, fetched_at, first_seen_at"
 )
 
 # A cached read may return a mapped SemanticObservation or a _ReadRow (union
@@ -212,19 +212,20 @@ class _ReadRow:
 
     __slots__ = (
         "id", "concept_id", "entity_type", "entity_id", "date", "granularity",
-        "value", "unit", "source_used", "fetched_at",
+        "value", "unit", "source_used", "fetched_at", "first_seen_at",
     )
 
     def __init__(self, row) -> None:
         m = dict(row._mapping)
         for k in self.__slots__:
             setattr(self, k, m.get(k))
-        if isinstance(self.fetched_at, str):  # SQLite returns text for TIMESTAMP
-            try:
-                self.fetched_at = datetime.fromisoformat(
-                    self.fetched_at.replace("Z", "+00:00"))
-            except ValueError:
-                pass
+        for k in ("fetched_at", "first_seen_at"):
+            v = getattr(self, k)
+            if isinstance(v, str):  # SQLite returns text for TIMESTAMP
+                try:
+                    setattr(self, k, datetime.fromisoformat(v.replace("Z", "+00:00")))
+                except ValueError:
+                    pass
 
 
 #: Foreign tables mirroring an observation shard. The writable ``_w`` twins

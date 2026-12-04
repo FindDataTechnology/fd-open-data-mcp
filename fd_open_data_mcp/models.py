@@ -503,6 +503,11 @@ class SemanticObservation(Base):
     # by fetched_at. It was never declared here, so `alembic check` reported a
     # standing remove_index drift and the Build Check schema job stayed red.
     fetched_at = Column(DateTime, nullable=False, default=_now, index=True)
+    # 首次写入时点：DB 在 INSERT 时填 now()，upsert 的 ON CONFLICT DO UPDATE
+    # 不碰它，所以它不随重取/修订 bump。vintage 回放用它证明「该点当时是否已存在」
+    # （fetched_at 会被幂等重取推后，不能当首次写入用）。历史行迁移时不回填 → NULL，
+    # 读路径据此诚实报 vintage_unavailable，不拿猜测冒充证据。
+    first_seen_at = Column(DateTime, nullable=True, server_default=func.now())
     # Derived partition bucket 'YYYY-MM' (add-data-stream-engine task 2.2):
     # computed from date by fd_open_data_mcp.semantic.dates.obs_month_of —
     # NEVER hand-maintained. NULL = unmappable (sentinels) → the default
