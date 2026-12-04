@@ -40,7 +40,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from fd_open_data_mcp.entities.resolver import check_entity_identity
-from fd_open_data_mcp.errors import FinalizedObservationError
+from fd_open_data_mcp.errors import FinalizedObservationError, ObservationUnitMismatch
 from fd_open_data_mcp.fetch.finalization import is_finalized, resolve_window
 
 from fd_open_data_mcp.models import Concept as _Concept
@@ -613,6 +613,33 @@ def _enforce_finalized_write_guard(
     )
 
 
+def _resolve_write_unit(
+    session: Session, concept_id: int, unit: Optional[str], source_used: str,
+) -> Optional[str]:
+    """写入前的单位闸：把传入单位收敛到概念声明（声明非空时）。
+
+    概念声明了单位，观测行就不该自成一套：
+      * 传入为空（``None``/空串/空白）→ 用声明值补齐，绝不落 NULL；
+      * 传入与声明不同 → 拒写（fail-closed），不静默照写异单位；
+      * 概念未声明 → 原样返回，不臆造。
+    """
+    concept = session.get(_Concept, concept_id) if session is not None else None
+    declared = (concept.unit or "").strip() if concept is not None else ""
+    if not declared:
+        return unit
+    incoming = (unit or "").strip()
+    if not incoming:
+        return declared
+    if incoming != declared:
+        raise ObservationUnitMismatch(
+            f"拒绝写入异单位观测：source {source_used} / concept {concept_id} "
+            f"传入单位 {incoming!r} ≠ 声明 {declared!r}",
+            source=source_used, concept_id=concept_id,
+            unit=incoming, declared=declared,
+        )
+    return incoming
+
+
 def write_cache(
     session: Session, concept_id: int, entity_type: str, entity_id: int,
     date: str, value: Optional[str], unit: Optional[str], source_used: str,
@@ -640,6 +667,7 @@ def write_cache(
     from fd_open_data_mcp.fetch.retention import check_write_allowed
 
     check_write_allowed(session, concept_id=concept_id, source=source_used)
+    unit = _resolve_write_unit(session, concept_id, unit, source_used)
     if not _drop_out_of_window(session, concept_id, entity_type, entity_id,
                                source_used, {date: value}):
         return None
@@ -720,6 +748,7 @@ def write_cache_range_new_only(
     from fd_open_data_mcp.fetch.retention import check_write_allowed
 
     check_write_allowed(session, concept_id=concept_id, source=source_used)
+    unit = _resolve_write_unit(session, concept_id, unit, source_used)
     rows = _drop_out_of_window(session, concept_id, entity_type, entity_id,
                                source_used, rows)
     if not rows:
@@ -954,6 +983,7 @@ def write_cache_range(
     from fd_open_data_mcp.fetch.retention import check_write_allowed
 
     check_write_allowed(session, concept_id=concept_id, source=source_used)
+    unit = _resolve_write_unit(session, concept_id, unit, source_used)
     # W 类（滚动窗口）在入口裁掉窗口外的点：重抓历史不能把刚清掉的老行写回来
     # （实测 2026-11-11：清完 aum 超窗行，一次全量重抓又写回 234 条 2021 年的点）。
     rows = _drop_out_of_window(session, concept_id, entity_type, entity_id,
