@@ -39,6 +39,7 @@ from sqlalchemy import inspect, or_, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from fd_open_data_mcp.entities.aliases import canonical_entity_id, sibling_entity_ids
 from fd_open_data_mcp.entities.resolver import check_entity_identity
 from fd_open_data_mcp.errors import FinalizedObservationError, ObservationUnitMismatch
 from fd_open_data_mcp.fetch.finalization import is_finalized, resolve_window
@@ -267,15 +268,22 @@ def _read_union(
     session: Session, concept_id: int, entity_type: str, entity_id: int,
     *, date: Optional[str] = None, prefixes: Optional[list[str]] = None,
     lo: Optional[str] = None, hi: Optional[str] = None,
-    source: Optional[str] = None,
+    source: Optional[str] = None, entity_ids: Optional[list[int]] = None,
 ) -> list["_ReadRow"]:
     """Raw rows for one point or window from the base table ∪ every shard FT.
 
     Per-source rows are preserved (no dedup here) so ``source=`` and
     ``all_sources`` see rows that live only on a shard; callers dedupe through
     ``_source_order``. All three read modes share this one union.
+
+    ``entity_ids`` widens the read to a stock's alias twins
+    (``code`` and ``code#<id>`` — see ``entities.aliases``).
     """
-    clauses = ["concept_id=:c", "entity_type=:t", "entity_id=:e"]
+    if entity_ids:
+        id_clause = "entity_id IN (" + ",".join(str(int(i)) for i in entity_ids) + ")"
+    else:
+        id_clause = "entity_id=:e"
+    clauses = ["concept_id=:c", "entity_type=:t", id_clause]
     params: dict = {"c": concept_id, "t": entity_type, "e": entity_id}
     if prefixes:
         ors = []
@@ -357,10 +365,11 @@ def read_cache(
     ``source``, the highest-ranked source's row wins (``source_rankings``).
     """
     check_entity_identity(session, entity_type, entity_id)
+    ids = sibling_entity_ids(session, entity_type, entity_id)
     prefixes = period_prefixes(date, frequency)
     rows = _read_union(session, concept_id, entity_type, entity_id,
                        date=None if prefixes else date, prefixes=prefixes,
-                       source=source)
+                       source=source, entity_ids=ids)
     if not rows:
         return None
     chosen = _pick_period_date(rows, date)
@@ -382,7 +391,9 @@ def read_cache_all(
     fetch.
     """
     check_entity_identity(session, entity_type, entity_id)
-    rows = _read_union(session, concept_id, entity_type, entity_id, date=date)
+    ids = sibling_entity_ids(session, entity_type, entity_id)
+    rows = _read_union(session, concept_id, entity_type, entity_id, date=date,
+                       entity_ids=ids)
     if len(rows) > 1:
         order = _source_order(session, concept_id)
         rows = sorted(rows, key=lambda o: (order.get(o.source_used or "", len(order)),
@@ -424,13 +435,14 @@ def read_cache_range(
     ``source`` narrows to one source's rows (also across shards).
     """
     check_entity_identity(session, entity_type, entity_id)
+    ids = sibling_entity_ids(session, entity_type, entity_id)
     lo, hi = sql_bounds(start, end)
     rows = _read_union(session, concept_id, entity_type, entity_id,
-                       lo=lo, hi=hi, source=source)
+                       lo=lo, hi=hi, source=source, entity_ids=ids)
     rows = _dedupe_range(rows, concept_id, session)
     if excluded is not None:
         excluded.extend(_unmappable_dates(session, concept_id, entity_type, entity_id,
-                                          source=source))
+                                          source=source, entity_ids=ids))
     return _window_only(rows, start, end, excluded)
 
 
@@ -463,7 +475,7 @@ def _window_only(
 
 def _unmappable_dates(
     session: Session, concept_id: int, entity_type: str, entity_id: int,
-    source: Optional[str] = None,
+    source: Optional[str] = None, entity_ids: Optional[list[int]] = None,
 ) -> list[tuple[str, str]]:
     """Stored dates for one point that fit none of ``semantic/dates.py``'s shapes.
 
@@ -474,10 +486,12 @@ def _unmappable_dates(
     so write-path lookups never pay for it.
     """
     mappable = or_(*[SemanticObservation.date.like(p) for p in SHAPE_LIKE_PATTERNS])
+    id_filter = (SemanticObservation.entity_id.in_(entity_ids) if entity_ids
+                 else SemanticObservation.entity_id == entity_id)
     q = session.query(SemanticObservation.date).filter(
         SemanticObservation.concept_id == concept_id,
         SemanticObservation.entity_type == entity_type,
-        SemanticObservation.entity_id == entity_id,
+        id_filter,
         ~mappable,
     )
     if source is not None:
@@ -666,6 +680,8 @@ def write_cache(
     # 三个入口三份守卫各不相同，是"同一条规则在第四个入口失效"的典型形状。
     from fd_open_data_mcp.fetch.retention import check_write_allowed
 
+    # Alias writes land on the bare-code entity so the twin stops growing.
+    entity_id = canonical_entity_id(session, entity_type, entity_id)
     check_write_allowed(session, concept_id=concept_id, source=source_used)
     unit = _resolve_write_unit(session, concept_id, unit, source_used)
     if not _drop_out_of_window(session, concept_id, entity_type, entity_id,
@@ -747,6 +763,8 @@ def write_cache_range_new_only(
     # 重新触发 T_class_accruing_history），涨的正是从这条 new-only 补数路径进来的。
     from fd_open_data_mcp.fetch.retention import check_write_allowed
 
+    # Alias writes land on the bare-code entity so the twin stops growing.
+    entity_id = canonical_entity_id(session, entity_type, entity_id)
     check_write_allowed(session, concept_id=concept_id, source=source_used)
     unit = _resolve_write_unit(session, concept_id, unit, source_used)
     rows = _drop_out_of_window(session, concept_id, entity_type, entity_id,
@@ -982,6 +1000,8 @@ def write_cache_range(
     # 契约回答的是"这个源该不该有数据"，比"这一行能不能改"更前置。
     from fd_open_data_mcp.fetch.retention import check_write_allowed
 
+    # Alias writes land on the bare-code entity so the twin stops growing.
+    entity_id = canonical_entity_id(session, entity_type, entity_id)
     check_write_allowed(session, concept_id=concept_id, source=source_used)
     unit = _resolve_write_unit(session, concept_id, unit, source_used)
     # W 类（滚动窗口）在入口裁掉窗口外的点：重抓历史不能把刚清掉的老行写回来

@@ -72,6 +72,11 @@ class _FakeSession:
             if self.fail_segments:
                 raise RuntimeError("segment lane down")
             return _Result(self.segments)
+        # alias resolver lookups: fixtures have no twins -> single id
+        if "SELECT code FROM entities WHERE id = :i" in sql:
+            return _Result([])
+        if "SELECT id FROM entities WHERE entity_type" in sql:
+            return _Result([])
         if "GROUP BY o.entity_id, c.code" in sql:
             return _Result(self.counts)
         if "FROM entities" in sql and "metadata_json->>'list'" in sql and "semantic_observations" not in sql:

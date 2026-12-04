@@ -259,8 +259,10 @@ def register_hotel_tools(mcp: FastMCP) -> None:
                 where.append("o.source_used = :src")
                 params["src"] = source_used
             if entity_id is not None:
-                where.append("o.entity_id = :eid")
-                params["eid"] = entity_id
+                from fd_open_data_mcp.entities.aliases import sibling_entity_ids
+
+                where.append("o.entity_id = ANY(:eids)")
+                params["eids"] = sibling_entity_ids(s, "stock", entity_id)
             # 窗口参数与体积上限同批（3.1）：只给「最近 N 点」时调用方无法取更早
             # 期次，窗口就是取全量的正路。
             if start:
@@ -387,6 +389,8 @@ def register_hotel_tools(mcp: FastMCP) -> None:
                     "name_zh": entity["name_zh"],
                     "unavailable": [_unavailable(R_OTA_NO_KPI, "segment=OTA-platform")],
                 }
+            from fd_open_data_mcp.entities.aliases import sibling_entity_ids
+
             rows = s.execute(
                 text(
                     """
@@ -395,7 +399,7 @@ def register_hotel_tools(mcp: FastMCP) -> None:
                            o.entity_type
                     FROM semantic_observations o
                     JOIN concepts c ON c.id = o.concept_id
-                    WHERE o.entity_id = :eid AND o.entity_type = 'stock'
+                    WHERE o.entity_id = ANY(:eids) AND o.entity_type = 'stock'
                       AND EXISTS (SELECT 1 FROM entities e WHERE e.id = o.entity_id
                                   AND e.entity_type = 'stock')
                       AND (c.code LIKE '%revpar%' OR c.code LIKE '%adr%'
@@ -403,7 +407,7 @@ def register_hotel_tools(mcp: FastMCP) -> None:
                     ORDER BY c.code, o.date
                     """
                 ),
-                {"eid": entity["id"]},
+                {"eids": sibling_entity_ids(s, "stock", entity["id"])},
             ).mappings().all()
             if metric:
                 rows = [r for r in rows if metric.lower() in str(r["concept"]).lower()]

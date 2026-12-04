@@ -76,6 +76,11 @@ class _FakeSession:
 
     def execute(self, statement, params=None):
         sql = str(statement)
+        # alias resolver lookups: no twins in these fixtures -> single id
+        if "SELECT code FROM entities WHERE id = :i" in sql:
+            return _FakeResult([])
+        if "SELECT id FROM entities WHERE entity_type" in sql:
+            return _FakeResult([])
         # observations first: their guard embeds a correlated "FROM entities"
         # subquery, so a prefix match on entities would swallow the read.
         if "FROM semantic_observations" in sql:
@@ -254,6 +259,9 @@ def test_series_read_requires_the_row_to_belong_to_its_entity():
                                         "category": None}
                         return _M()
                 return _R()
+            if ("SELECT code FROM entities WHERE id = :i" in text
+                    or "SELECT id FROM entities WHERE entity_type" in text):
+                return super().execute(stmt, params)
             captured["sql"] = text
             captured["params"] = params or {}
             return super().execute(stmt, params) if not captured else _Empty()
@@ -264,6 +272,9 @@ def test_series_read_requires_the_row_to_belong_to_its_entity():
                 def all(self):
                     return []
             return _M()
+
+        def first(self):
+            return None
 
     tools = _tools(_S())
     out = tools["hotel_series"](code="hotel.cn.star_rated.occupancy.all.quarterly",
@@ -307,6 +318,9 @@ def test_series_read_requires_the_entity_to_be_of_the_concept_class():
                         def all(self):
                             return []
                     return _M()
+
+                def first(self):
+                    return None
             return _Empty()
 
     tools = _tools(_S())

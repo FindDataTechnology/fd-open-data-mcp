@@ -258,6 +258,9 @@ def _points(session, entity_id: int, codes: tuple[str, ...] | list[str],
     The window function keeps the budget per concept, which is what the payload
     contract promises.
     """
+    from fd_open_data_mcp.entities.aliases import sibling_entity_ids
+
+    eids = sibling_entity_ids(session, "stock", entity_id)
     rows = session.execute(
         text(
             """
@@ -269,14 +272,14 @@ def _points(session, entity_id: int, codes: tuple[str, ...] | list[str],
                        row_number() OVER (PARTITION BY c.code ORDER BY o.date DESC) AS rn
                 FROM semantic_observations o
                 JOIN concepts c ON c.id = o.concept_id
-                WHERE o.entity_id = :eid
+                WHERE o.entity_id = ANY(:eids)
                   AND c.code = ANY(:codes)
             ) t
             WHERE rn <= :lim
             ORDER BY concept_code, date DESC
             """
         ),
-        {"eid": entity_id, "codes": list(codes), "lim": int(limit)},
+        {"eids": eids, "codes": list(codes), "lim": int(limit)},
     ).mappings().all()
     return [_fmt_point(r) for r in rows]
 

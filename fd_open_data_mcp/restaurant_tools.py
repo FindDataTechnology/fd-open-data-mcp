@@ -138,22 +138,6 @@ def _resolve_entity(session, entity_id: int | None, ticker: str | None) -> dict 
     return None
 
 
-def _name_key(name: str) -> str:
-    """公司名归一：剥掉 A股风险警示前缀（``ST`` / ``*ST``）与空白。
-
-    同一 6 位基础代码只对应一家上市公司，但公司被风险警示/改名后爬虫会以新
-    名字另建一个 ``code#id`` 实体（例：宇宙登记 ``绝味食品`` / 观测实体
-    ``ST绝味``）。故按归一名字比对，仍要求**基础代码相同 + 归一名字相同**。
-    与 ``dashboards/build_restaurant_company_spec.py::_name_key`` 同一规则。
-    """
-    key = (name or "").strip()
-    for prefix in ("*ST", "*st", "ST", "st"):
-        if key.startswith(prefix):
-            key = key[len(prefix):].strip()
-            break
-    return key
-
-
 def _sibling_entities(session, row: dict) -> list[dict]:
     """同基础代码的兄弟实体（``603043#8227`` 一类）。
 
@@ -166,35 +150,15 @@ def _sibling_entities(session, row: dict) -> list[dict]:
     此时归一名字**也对不上**——若坚持名字相等，改过名的公司永远读不到。
     故名字只作披露信号（``name_matches``），不作准入闸；不同基础代码的实体
     一律不认（绝不跨公司借数）。
+
+    别名拆分与兄弟查询的唯一实现在 ``entities.aliases``（change
+    ``merge-stock-entity-alias-twins`` 1.1），本函数只做适配。
     """
-    base = str(row.get("code") or "").split("#", 1)[0].strip()
-    if not base:
-        return []
-    rows = session.execute(
-        text(
-            """
-            SELECT id, code, name_zh
-            FROM entities
-            WHERE entity_type = 'stock'
-              AND code LIKE :pat
-            ORDER BY id
-            """
-        ),
-        {"pat": f"{base}#%"},
-    ).all()
-    want = _name_key(row.get("name_zh") or "")
-    out: list[dict] = []
-    for r in rows:
-        if int(r[0]) == int(row["id"]):
-            continue
-        alias_name = r[2] or ""
-        out.append({
-            "entity_id": int(r[0]),
-            "code": str(r[1]),
-            "name_zh": alias_name,
-            "name_matches": _name_key(alias_name) == want,
-        })
-    return out
+    from fd_open_data_mcp.entities.aliases import sibling_entity_rows
+
+    return sibling_entity_rows(
+        session, row.get("entity_type") or "stock", row["id"], row.get("name_zh"),
+    )
 
 
 def _entity_brief(row: dict) -> dict:

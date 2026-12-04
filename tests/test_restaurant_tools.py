@@ -101,7 +101,15 @@ class _Session:
                     continue
                 out.extend({**r, "concept_code": code} for r in rows)
             return _Result(out)
-        if "AND code LIKE :pat" in sql:
+        if "SELECT id, code, name_zh FROM entities WHERE id IN" in sql:
+            return _Result([r for rows in self.siblings.values() for r in rows])
+        if "SELECT code FROM entities WHERE id = :i AND entity_type = :t" in sql:
+            eid = int(params.get("i"))
+            for r in self.universe:
+                if int(r["id"]) == eid:
+                    return _Result([(r["code"],)])
+            return _Result([])
+        if "code LIKE :pat" in sql:
             base = str(params.get("pat", "")).split("#")[0]
             return _Result(list(self.siblings.get(base, [])))
         if "AND code LIKE '%#%'" in sql:
