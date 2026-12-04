@@ -37,41 +37,49 @@ from sqlalchemy.orm import Session
 from fd_open_data_mcp.entities.aliases import base_code, sibling_entity_ids
 
 
-def _groups(session: Session) -> dict[str, list[int]]:
-    """base code -> resolver-returned sibling ids for every stock group."""
+def _groups(session: Session) -> tuple[dict[str, list[int]], set[int]]:
+    """(base code -> sibling ids, alias entity ids).
+
+    Groups by the resolver's documented base-code rule in ONE query. The
+    resolver itself is exercised on the alias-only groups below; calling it for
+    all 3,406 groups made the daily reader exceed its 15-minute deadline
+    (measured 2026-12-04).
+    """
     by_base: dict[str, list[int]] = {}
+    alias_ids: set[int] = set()
     for eid, code in session.execute(text(
             "SELECT id, code FROM entities WHERE entity_type='stock'")).all():
-        by_base.setdefault(base_code(code), []).append(int(eid))
-    groups: dict[str, list[int]] = {}
-    for base, ids in by_base.items():
-        if not base:
-            continue
-        groups[base] = (sibling_entity_ids(session, "stock", ids[0])
-                        if len(ids) > 1 else ids)
-    return groups
+        eid = int(eid)
+        if "#" in str(code):
+            alias_ids.add(eid)
+        by_base.setdefault(base_code(code), []).append(eid)
+    return {b: ids for b, ids in by_base.items() if b}, alias_ids
 
 
-def _obs_counts(session: Session, ids: list[int]) -> dict[int, int]:
-    if not ids:
-        return {}
-    sql = "(" + ",".join(str(int(i)) for i in ids) + ")"
-    return {int(r[0]): int(r[1]) for r in session.execute(text(
-        f"SELECT entity_id, count(*) FROM semantic_observations "
-        f"WHERE entity_id IN {sql} GROUP BY entity_id")).all()}
+def _scan(session: Session, groups: dict[str, list[int]]) -> tuple[dict[int, int], str]:
+    """One scan: per-entity counts + SHA-256 over distinct group content.
 
-
-def _digest(session: Session, groups: dict[str, list[int]]) -> str:
-    """SHA-256 over the distinct observation content of every twin group."""
-    content: set[tuple] = set()
+    A single chunked query instead of one query per twin group — the daily
+    reader must finish in seconds, and 3406 group queries over a tunnel do not.
+    """
+    id_to_base: dict[int, str] = {}
     for base, ids in groups.items():
-        sql = "(" + ",".join(str(int(i)) for i in ids) + ")"
-        for ci, date, gran, src, value, unit in session.execute(text(
-                f"SELECT concept_id, date, granularity, source_used, value, unit "
+        for i in ids:
+            id_to_base[int(i)] = base
+    all_ids = sorted(id_to_base)
+    counts: dict[int, int] = {}
+    content: set[tuple] = set()
+    for start in range(0, len(all_ids), 2000):
+        chunk = all_ids[start:start + 2000]
+        sql = "(" + ",".join(str(i) for i in chunk) + ")"
+        for eid, ci, date, gran, src, value, unit in session.execute(text(
+                f"SELECT entity_id, concept_id, date, granularity, source_used, value, unit "
                 f"FROM semantic_observations WHERE entity_id IN {sql}")).all():
-            content.add((base, int(ci), date, gran, src, str(value), unit))
+            eid = int(eid)
+            counts[eid] = counts.get(eid, 0) + 1
+            content.add((id_to_base[eid], int(ci), date, gran, src, str(value), unit))
     blob = json.dumps(sorted(content), ensure_ascii=False, default=str)
-    return hashlib.sha256(blob.encode()).hexdigest()
+    return counts, hashlib.sha256(blob.encode()).hexdigest()
 
 
 def _shard_gap(session: Session) -> list[str]:
@@ -87,10 +95,8 @@ def _shard_gap(session: Session) -> list[str]:
 
 
 def check(session: Session, baseline_path: Path, update: bool) -> dict:
-    groups = _groups(session)
-    counts: dict[int, int] = {}
-    for ids in groups.values():
-        counts.update(_obs_counts(session, ids))
+    groups, all_alias_ids = _groups(session)
+    counts, digest = _scan(session, groups)
 
     alias_only = []
     data_twins = 0
@@ -98,9 +104,7 @@ def check(session: Session, baseline_path: Path, update: bool) -> dict:
     for base, ids in groups.items():
         if len(ids) <= 1:
             continue
-        id_sql = ",".join(str(int(i)) for i in ids)
-        alias_ids = {int(r[0]) for r in session.execute(text(
-            f"SELECT id FROM entities WHERE id IN ({id_sql}) AND code LIKE '%#%'")).all()}
+        alias_ids = all_alias_ids.intersection(ids)
         data_twins += sum(1 for a in alias_ids if counts.get(a, 0) > 0)
         with_obs = {i for i in ids if counts.get(i, 0) > 0}
         if not with_obs or not with_obs.issubset(alias_ids):
@@ -112,8 +116,6 @@ def check(session: Session, baseline_path: Path, update: bool) -> dict:
         alias_only.append(base)
         if missing:
             functional_failures.append({"base": base, "missing": sorted(missing)})
-
-    digest = _digest(session, groups)
     result: dict = {
         "criterion_a": {"alias_only_pairs": len(alias_only),
                         "unreadable": len(functional_failures),
