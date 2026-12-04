@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import pytest
+from sqlalchemy import text
 
 from fd_open_data_mcp.fetch.dispatch import read_range_with_coverage, read_range
 from fd_open_data_mcp.models import Concept, SemanticObservation
@@ -23,11 +24,12 @@ def cid(session) -> int:
     return c.id
 
 
-def _seed(session, cid, dates_and_values, *, source="akshare", fetched_at=None):
+def _seed(session, cid, dates_and_values, *, source="akshare", fetched_at=None,
+          granularity="day"):
     for d, v in dates_and_values:
         session.add(SemanticObservation(
             concept_id=cid, entity_type="stock", entity_id=42, date=d,
-            granularity="day", value=str(v), unit="currency", source_used=source,
+            granularity=granularity, value=str(v), unit="currency", source_used=source,
             fetched_at=fetched_at or __import__("datetime").datetime.now(
                 __import__("datetime").timezone.utc),
         ))
@@ -170,3 +172,63 @@ def test_trail_gap_starting_inside_window_is_unchanged(session, cid):
     rep = coverage(["2026-01-01", "2026-01-03"], "2026-01-01", "2026-01-10")
 
     assert rep.gaps == (("2026-01-04", "2026-01-10"),)
+
+
+# ---- covered in the same period units as coverage() (annual span) ----------
+
+def test_annual_point_covers_its_whole_year(session):
+    """A bare-year point answers the whole year; `covered` must say so instead
+    of dropping it under a string `start <= d <= end` comparison."""
+    c = Concept(code="gdp.annual", entity_type="stock", frequency="yearly",
+                unit="CNY", verified=True)
+    session.add(c)
+    session.commit()
+    _seed(session, c.id, [("2019", 100)], granularity="year")
+
+    got = read_range_with_coverage(
+        session, [c.id], "stock", 42, "2019-01-01", "2019-12-31")[c.id]
+
+    assert got["coverage"]["complete"] is True
+    assert got["coverage"]["covered"] == [["2019-01-01", "2019-12-31"]]
+
+
+def test_monthly_point_covers_its_whole_month(session):
+    c = Concept(code="cpi.monthly", entity_type="stock", frequency="monthly",
+                unit="CNY", verified=True)
+    session.add(c)
+    session.commit()
+    _seed(session, c.id, [("2026-03", 100)], granularity="month")
+
+    got = read_range_with_coverage(
+        session, [c.id], "stock", 42, "2026-03-01", "2026-03-31")[c.id]
+
+    assert got["coverage"]["complete"] is True
+    assert got["coverage"]["covered"] == [["2026-03-01", "2026-03-31"]]
+
+
+# ---- shard-hosted dates count toward coverage ------------------------------
+
+SHARD = "ft_sem_obs_xinru3"
+
+
+def test_shard_dates_count_toward_coverage(session):
+    """The coverage date set must come from the same union the default read
+    uses; a shard-only point is not a missing window."""
+    c = Concept(code="price.shard", entity_type="stock", frequency="daily",
+                unit="CNY", verified=True)
+    session.add(c)
+    session.commit()
+    session.execute(text(
+        f"CREATE TABLE {SHARD} AS SELECT * FROM semantic_observations WHERE 0"))
+    session.execute(text(
+        f"INSERT INTO {SHARD} (concept_id, entity_type, entity_id, date, "
+        "granularity, value, unit, source_used, fetched_at) VALUES "
+        "(:c, 'stock', 42, '2006-07-17', 'day', '12.5', 'CNY', "
+        "'astock_daily', CURRENT_TIMESTAMP)"), {"c": c.id})
+    session.commit()
+
+    got = read_range_with_coverage(
+        session, [c.id], "stock", 42, "2006-07-17", "2006-07-17")[c.id]
+
+    assert got["coverage"]["complete"] is True
+    assert got["coverage"]["covered"] == [["2006-07-17", "2006-07-17"]]

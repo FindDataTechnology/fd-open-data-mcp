@@ -610,8 +610,9 @@ def read_range_with_coverage(
     ``covered`` 为空的含义要分清：窗口内确实没有数据（冷序列）与"有数据但都在窗口
     之外"都表现为空，前者 ``missing`` 覆盖整个窗口，后者由 ``coverage`` 的 span 说明。
     """
-    from fd_open_data_mcp.fetch.cache import _read_base_range
+    from fd_open_data_mcp.fetch.cache import read_cache_range
     from fd_open_data_mcp.fetch.coverage import _merge_intervals, coverage
+    from fd_open_data_mcp.semantic.dates import observation_period, window_span
 
     if not concept_ids or start > end:
         return {}
@@ -629,14 +630,31 @@ def read_range_with_coverage(
             revision_reason=revision_reason,
         )
 
+        # Same relation as the default read (base ∪ shards), so shard-hosted
+        # dates count toward coverage instead of looking like gaps.
         all_dates = sorted({
-            r.date for r in _read_base_range(
+            r.date for r in read_cache_range(
                 session, concept_id, entity_type, entity_id, "0000-01-01", "9999-12-31",
             )
         })
         report = coverage(all_dates, start, end, **kwargs)
-        in_window = [d for d in all_dates if start <= d <= end]
-        covered = [list(iv) for iv in _merge_intervals((d, d) for d in in_window)]
+        # `covered` in the same period units as `coverage()`: quote each present
+        # observation's own span (a bare "2019" covers all of 2019), clipped to
+        # the window. A string `start <= d <= end` drops every bare-year point.
+        win = window_span(start, end)
+        if win is None:
+            covered = [list(iv) for iv in _merge_intervals((d, d) for d in report.present)]
+        else:
+            win_lo, win_hi = win[0].isoformat(), win[1].isoformat()
+            spans = []
+            for d in report.present:
+                period = observation_period(d)
+                if period is None:
+                    continue
+                lo, hi = max(period[0].isoformat(), win_lo), min(period[1].isoformat(), win_hi)
+                if lo <= hi:
+                    spans.append((lo, hi))
+            covered = [list(iv) for iv in _merge_intervals(spans)]
 
         served = ex["served_from"]
         failed = ex["sources_failed"]
