@@ -524,3 +524,86 @@ def test_fetch_interval_threads_credential_and_caller_key(session, cid, monkeypa
     gapfill_mod._fetch_interval(session, concept, T, EID, "2026-10-01", "2026-10-07")
     assert seen.get("credential") == "user"
     assert seen.get("caller_key") == "caller-a"
+
+
+# ---------------------------------------------------------------------------
+# real_source failover (fix-gapfill-real-source-failover)
+# ---------------------------------------------------------------------------
+
+
+def _fake_dispatch(monkeypatch, *, real_sources, succeed_on):
+    """Stub ranked dispatch so only the real_source loop is under test.
+
+    ``succeed_on`` names the real_source whose call returns data; every other
+    call (including a call with no real_source, as the old code made) raises.
+    Pass a collection to accept several labels (the no-real_sources case may be
+    called with None or the library source name and behaves identically).
+    """
+    from fd_open_data_mcp.fetch import dispatch as dispatch_mod
+
+    ok = succeed_on if isinstance(succeed_on, (set, tuple, list)) else {succeed_on}
+    monkeypatch.setattr(
+        dispatch_mod, "rank_sources_for_concept",
+        lambda *a, **kw: [{"source": SRC}],
+    )
+    monkeypatch.setattr(dispatch_mod, "resolve_identifier", lambda *a, **kw: "IDENT")
+    binding, fn = MagicMock(name="binding"), MagicMock(name="fn")
+    fn.command = "cmd"
+    fn.parameters = []
+    fn.real_sources = real_sources
+    fn.source.credential = None
+    monkeypatch.setattr(
+        dispatch_mod, "_bindings_for_source", lambda *a, **kw: [(binding, fn)],
+    )
+    monkeypatch.setattr(dispatch_mod, "_caller_key", lambda: None)
+    calls: list = []
+
+    def fake(source, command, params, **kw):
+        calls.append(kw.get("real_source"))
+        if kw.get("real_source") not in ok:
+            raise RuntimeError(f"{kw.get('real_source')} refused")
+        return {"data": [1]}
+
+    monkeypatch.setattr(dispatch_mod, "instrumented_fetch", fake)
+    monkeypatch.setattr(
+        dispatch_mod, "_extract_series",
+        lambda *a, **kw: {"2026-01-05": 10.0},
+    )
+    return calls
+
+
+def test_gap_fill_fails_over_to_secondary_real_source(session, cid, monkeypatch) -> None:
+    calls = _fake_dispatch(
+        monkeypatch,
+        real_sources=[{"name": "eastmoney", "priority": 0},
+                      {"name": "tencent", "priority": 1}],
+        succeed_on="tencent",
+    )
+    out = fill_gaps(session, cid, T, EID, "2026-01-05", "2026-01-05")
+    assert calls == ["eastmoney", "tencent"], "primary then secondary, in order"
+    assert out["fill_failed"] is False
+    assert {p["date"]: p["value"] for p in out["points"]}["2026-01-05"] == 10.0
+
+
+def test_gap_fill_reports_failure_when_every_real_source_refuses(session, cid, monkeypatch) -> None:
+    _fake_dispatch(
+        monkeypatch,
+        real_sources=[{"name": "eastmoney", "priority": 0},
+                      {"name": "tencent", "priority": 1}],
+        succeed_on="never",
+    )
+    out = fill_gaps(session, cid, T, EID, "2026-01-05", "2026-01-05")
+    assert out["fill_failed"] is True
+    assert out["points"] == []
+
+
+def test_gap_fill_without_real_sources_is_unchanged(session, cid, monkeypatch) -> None:
+    calls = _fake_dispatch(monkeypatch, real_sources=None,
+                           succeed_on={None, SRC})
+    out = fill_gaps(session, cid, T, EID, "2026-01-05", "2026-01-05")
+    assert len(calls) == 1 and calls[0] in (None, SRC), (
+        "no declared real_source -> one fetch, no failover chain"
+    )
+    assert out["fill_failed"] is False
+
+

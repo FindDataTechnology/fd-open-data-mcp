@@ -322,32 +322,43 @@ def _fetch_interval(
             session, concept.id, cand_source
         ):
             params = _dispatch._build_range_params(fn, identifier, start, end, binding)
-            try:
-                result = _dispatch.instrumented_fetch(
-                    cand_source, fn.command, params,
-                    session=session, function_id=fn.id,
-                    concept_id=concept.id, entity_type=entity_type,
-                    entity_id=entity_id,
-                    credential=fn.source.credential, caller_key=_dispatch._caller_key(),
+            # Same failover chain as dispatch_one: a function declaring
+            # real_sources must be tried down its priority list before this
+            # library source is given up. Without this, a banned primary real
+            # source made the read path fall back while gap filling kept hitting
+            # the dead one and failed the whole interval.
+            real_sources = _dispatch._get_real_sources(fn)
+            sources_to_try = real_sources if real_sources else [
+                {"name": cand_source, "priority": 0}]
+            for spec in sources_to_try:
+                real_source = spec.get("name")
+                try:
+                    result = _dispatch.instrumented_fetch(
+                        cand_source, fn.command, params,
+                        real_source=real_source,
+                        session=session, function_id=fn.id,
+                        concept_id=concept.id, entity_type=entity_type,
+                        entity_id=entity_id,
+                        credential=fn.source.credential, caller_key=_dispatch._caller_key(),
+                    )
+                except NeedsKeyBinding:
+                    # A missing caller key is not a source failure: fail over to
+                    # another source would silently spend a shared key.
+                    raise
+                except Exception as exc:  # noqa: BLE001 - real_source failover
+                    logger.warning(
+                        "gap fill %s/%s failed for [%s..%s]: %s",
+                        cand_source, real_source, start, end, exc,
+                    )
+                    continue
+                # This real_source answered (it did not throw): from here on an
+                # empty series is evidence of absence, not of failure.
+                asked = cand_source
+                series = _dispatch._extract_series(
+                    result, binding.column.name, start, end, cand_source, fn.command,
                 )
-            except NeedsKeyBinding:
-                # A missing caller key is not a source failure: fail over to
-                # another source would silently spend a shared key.
-                raise
-            except Exception as exc:  # noqa: BLE001 - ranked failover: try the next
-                logger.warning(
-                    "gap fill source %s failed for [%s..%s]: %s",
-                    cand_source, start, end, exc,
-                )
-                continue
-            # The source answered (it did not throw): from here on an empty
-            # series is evidence of absence, not of failure.
-            asked = cand_source
-            series = _dispatch._extract_series(
-                result, binding.column.name, start, end, cand_source, fn.command,
-            )
-            if series:
-                return series, cand_source
+                if series:
+                    return series, cand_source
     return {}, (asked or "")
 
 
