@@ -62,6 +62,9 @@ def collect_evidence(session_factory, client=None) -> dict:
                 label=PROBE_MARKER)["key"]
             cleanup["key_id"] = pairing.verify_connector_key(s, key).id
             concept_id = concept.id
+            # The write gate rejects a unit that contradicts the concept's
+            # declared unit, so the probe must echo that declaration.
+            probe_unit = (concept.unit or "").strip() or "probe"
         finally:
             s.close()
 
@@ -75,7 +78,7 @@ def collect_evidence(session_factory, client=None) -> dict:
             "provider": provider, "status": "ok",
             "observations": [{"concept_id": concept_id, "entity_type": "country",
                               "entity_id": 0, "date": PROBE_DATE, "value": "1",
-                              "unit": "probe"}],
+                              "unit": probe_unit}],
         })
         if delivered.status_code != 200:
             ev["db"] = "unreachable"
