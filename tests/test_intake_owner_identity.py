@@ -31,8 +31,33 @@ def test_foreign_owner_is_rejected(monkeypatch):
 def test_unconfigured_identity_fails_closed(monkeypatch):
     monkeypatch.delenv("FD_INTAKE_OWNER_KIND", raising=False)
     monkeypatch.delenv("FD_INTAKE_OWNER_ID", raising=False)
+    monkeypatch.delenv("FD_INTAKE_OWNER_IDS", raising=False)
     with pytest.raises(OwnerIdentityError):
         resolve_intake_owner("wire", "customer-a")
+
+
+def test_allow_list_permits_several_internal_owners(monkeypatch):
+    monkeypatch.delenv("FD_INTAKE_OWNER_KIND", raising=False)
+    monkeypatch.delenv("FD_INTAKE_OWNER_ID", raising=False)
+    monkeypatch.setenv(
+        "FD_INTAKE_OWNER_IDS",
+        "internal:acceptance, internal:livecrawl ,internal:calltest")
+
+    for owner_id in ("acceptance", "livecrawl", "calltest"):
+        assert resolve_intake_owner("internal", owner_id) == ("internal", owner_id)
+
+    with pytest.raises(OwnerIdentityError):
+        resolve_intake_owner("internal", "someone-else")
+    with pytest.raises(OwnerIdentityError):
+        resolve_intake_owner("wire", "acceptance")
+
+
+def test_malformed_allow_list_fails_closed(monkeypatch):
+    monkeypatch.delenv("FD_INTAKE_OWNER_KIND", raising=False)
+    monkeypatch.delenv("FD_INTAKE_OWNER_ID", raising=False)
+    monkeypatch.setenv("FD_INTAKE_OWNER_IDS", "internal")
+    with pytest.raises(OwnerIdentityError):
+        resolve_intake_owner("internal", "acceptance")
 
 
 def test_crawl_tasks_limit_is_capped(session):

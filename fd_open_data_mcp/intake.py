@@ -13,31 +13,55 @@ import os
 
 from fd_open_data_mcp.custody import submit_task, resolve_custody
 
-#: The tenant this process serves. A shared bearer carries no caller identity,
-#: so the deployment MUST pin the owner here; the tools then reject any owner
-#: argument that disagrees (fail-closed when unset — never "any owner").
+#: The tenant(s) this process serves. A shared bearer carries no caller
+#: identity, so the deployment pins the allowed owners here; the tools reject
+#: any owner argument outside the set (fail-closed when unset — never "any
+#: owner"). ``FD_INTAKE_OWNER_IDS`` is a comma-separated ``kind:id`` list
+#: (one process can serve several operators of the same line); the single
+#: ``FD_INTAKE_OWNER_KIND``/``FD_INTAKE_OWNER_ID`` pair is also honoured.
+INTAKE_OWNER_IDS_ENV = "FD_INTAKE_OWNER_IDS"
 INTAKE_OWNER_KIND_ENV = "FD_INTAKE_OWNER_KIND"
 INTAKE_OWNER_ID_ENV = "FD_INTAKE_OWNER_ID"
 
 
 class OwnerIdentityError(PermissionError):
-    """The requested owner is not the identity this process is configured for."""
+    """The requested owner is not among the identities this process allows."""
+
+
+def _configured_owners() -> set[tuple[str, str]]:
+    allowed: set[tuple[str, str]] = set()
+    raw = os.environ.get(INTAKE_OWNER_IDS_ENV, "")
+    for item in raw.split(","):
+        item = item.strip()
+        if not item:
+            continue
+        kind, sep, owner_id = item.partition(":")
+        if not sep or not kind.strip() or not owner_id.strip():
+            raise OwnerIdentityError(
+                f"malformed {INTAKE_OWNER_IDS_ENV} entry {item!r} (want kind:id)"
+            )
+        allowed.add((kind.strip(), owner_id.strip()))
+    cfg_kind = os.environ.get(INTAKE_OWNER_KIND_ENV, "").strip()
+    cfg_id = os.environ.get(INTAKE_OWNER_ID_ENV, "").strip()
+    if cfg_kind and cfg_id:
+        allowed.add((cfg_kind, cfg_id))
+    return allowed
 
 
 def resolve_intake_owner(owner_kind: str, owner_id: str) -> tuple[str, str]:
-    """Bind a caller-supplied owner to the configured tenant identity.
+    """Bind a caller-supplied owner to the configured allow-list.
 
-    Returns ``(owner_kind, owner_id)`` when they match; raises
-    :class:`OwnerIdentityError` on mismatch or when no identity is configured.
+    Returns ``(owner_kind, owner_id)`` when it is allowed; raises
+    :class:`OwnerIdentityError` on mismatch or when nothing is configured.
     """
-    cfg_kind = os.environ.get(INTAKE_OWNER_KIND_ENV, "").strip()
-    cfg_id = os.environ.get(INTAKE_OWNER_ID_ENV, "").strip()
-    if not cfg_kind or not cfg_id:
+    allowed = _configured_owners()
+    if not allowed:
         raise OwnerIdentityError(
             "intake owner identity is not configured; set "
+            f"{INTAKE_OWNER_IDS_ENV} (kind:id,...) or "
             f"{INTAKE_OWNER_KIND_ENV}/{INTAKE_OWNER_ID_ENV} on this deployment"
         )
-    if owner_kind != cfg_kind or owner_id != cfg_id:
+    if (owner_kind, owner_id) not in allowed:
         raise OwnerIdentityError(
             "owner does not match the configured intake identity"
         )

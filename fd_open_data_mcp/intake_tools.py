@@ -12,8 +12,8 @@ store；被安全闸拒绝的目标落 blocked、零请求。**执行**（真正
 由平台侧的 internal 运行面（dispatcher/runner）消费 crawl_tasks 完成——控制面不
 在执行关键路径。
 
-身份：owner 由部署配置（FD_INTAKE_OWNER_KIND/FD_INTAKE_OWNER_ID）决定；工具参数
-必须与之一致，否则拒绝（共享 bearer 不承载客户身份，不能让调用方自报 owner）。
+身份：owner 由部署配置（FD_INTAKE_OWNER_IDS 允许集 / 或单个 FD_INTAKE_OWNER_KIND+ID）
+决定；工具参数必须在允许集内，否则拒绝（共享 bearer 不承载客户身份，不能让调用方自报 owner）。
 """
 from __future__ import annotations
 
