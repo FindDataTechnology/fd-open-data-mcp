@@ -30,3 +30,9 @@
 - [ ] 5.1 `pytest tests/test_dataflow*.py tests/test_channel_bindings.py` 绿。
 - [ ] 5.2 负例自证（见 proposal）：未绑→nothing_delivered；绑后→ok；全 skipped→nothing_delivered；有 sent→ok。
 - [ ] 5.3 真机/集成（若可达）：一个未绑通道的 active flow 跑 reconcile_once → `last_outcome != "ok"` 且读面显原因。
+
+## 6. 看板「委派了但没验证」（同家族第二半）
+
+- [ ] 6.1 `reconcile_once` 对壹座可接管的 flow 传 `dashboard_update=None` 时，不得让 round 因 `dashboard_ref` 存在却 `dash.status=skipped` 仍判 `ok`：读面须确认该看板最近真被刷新（时间戳/版本），否则记 `dashboard_unverified`。
+- [ ] 6.2 或：round 在 `flow.dashboard_ref` 存在且 `dashboard_update is None`（委派）时，返回 `dash={status:"delegated"}` 并在读面用「看板 last_refresh」判定新鲜；陈旧/无记录 → 非 ok。
+- [ ] 6.3 测试：`dashboard_ref` 设置 + 委派（upd=None）+ 无刷新证据 → 断言 outcome 非 `ok`（`dashboard_unverified`）；有真更新 → `updated`/`ok`；无 `dashboard_ref` → 仍 skipped（合理）。

@@ -34,6 +34,18 @@ else:
 3. **读面诚实**：`data_flow_list`/`toDict`/看板把这一个 outcome 明确呈现为「未送达（原因）」而非「运行正常」；owner 一眼看到「你的企微没绑，一条都没推出去」。
 4. **补救指引**：该 outcome 下给出「去绑通道」的下一步（复用 channel binding 入口）。
 
+## 同一静默家族的第二半：看板「委派了但没验证」
+
+`run_data_flow_round` 还有一处同性质的静默成功，本 change 一并收口：
+
+- `reconcile_once`（`dataflow_reconcile.py`）对「壹座可接管」的 flow（`has_yizuo_dashboard_capability` 真）把 `dashboard_update` 传 `None`，把看板刷新**委派给壹座 chart-refresh**——但 `has_yizuo_dashboard_capability` 只是**静态分类** `flow.source_kind ∈ YIZUO_DASHBOARD_SOURCE_KINDS`（「existing 源用 read_series 可绑」），**不验证**壹座真刷新了。
+- 于是 `run_data_flow_round` 里 `dashboard_update is None` → `dash = {"status":"skipped","reason":"no_dashboard_updater"}`，**即便 `flow.dashboard_ref` 已设也不判失败**：round 照记 `ok`，而看板可能从未渲染/已陈旧。
+- 全仓 `grep` 无任何**看板新鲜度探针**（`dashboard_ref` 只被存/展示，无 `last_refresh`/stale 检查）。
+
+→ 同一个「`last_outcome="ok"` 但闭环的另一半（送达 / 看板）其实没发生」。本 change 的修法顺带覆盖：**当 `flow.dashboard_ref` 存在**时，
+- 或有更新器（fallback）真更新 → 记 `dash.status=updated`；
+- 或委派给壹座 → 不能假 `ok`：读面须能确认该看板**最近一次真被刷新**（时间戳/版本），否则记 `dashboard_unverified`（或把看板新鲜度并入判据），不默认 `ok`。
+
 ## Impact
 
 - 能力：`data-flow-steward`（盯梢闭环）、`alert-delivery` 的成败记账、`data_flow` 读面。
