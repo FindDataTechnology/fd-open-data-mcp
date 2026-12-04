@@ -46,6 +46,27 @@ jobs:
       - name: Check distribution
         run: twine check dist/*
 
+  # Tool-surface conformance: repo-root `tool-surface.json` must agree both
+  # ways with the default server's runtime tools. The checker existed but no
+  # workflow ran it — an unrun gate is not a gate.
+  tool-surface:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install package
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e .
+
+      - name: Tool surface selfcheck (manifest ↔ runtime)
+        run: python scripts/selfcheck_surface.py
+
   # db-schema-lifecycle 4.5 + 6.5: catch model drift and vocabulary drift.
   # 2026-09-16 incident root cause, other half: models changed with no
   # revision ever noticing. `alembic check` compares the migrated empty
