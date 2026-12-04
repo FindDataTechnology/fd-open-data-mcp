@@ -54,3 +54,21 @@ def test_semantic_search_clamps_limit(monkeypatch):
     out = server.semantic_search("unique-limit-cap-query", limit=10_000_000)
     assert seen and seen[0] == server.MAX_SEARCH_RESULTS
     assert out["count"] == 0
+
+
+def test_scoped_backfill_fetches_past_out_of_scope_head():
+    """A scoped search must not stop at a top-K filled by out-of-scope hits."""
+    resolved = {"rules": {"source_dbs": ["in-scope"], "domains": [],
+                          "semantic_codes": [], "native_codes": []}}
+    pages = {
+        1: [{"source_db": "other"}],
+        2: [{"source_db": "other"}, {"source_db": "in-scope"}],
+    }
+    seen: list[int] = []
+
+    def fetch(n):
+        seen.append(n)
+        return pages[n]
+
+    assert server._scoped_backfill(fetch, resolved, 1) == [{"source_db": "in-scope"}]
+    assert seen == [1, 2]
