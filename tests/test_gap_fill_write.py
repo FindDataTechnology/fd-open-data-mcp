@@ -115,3 +115,56 @@ def test_fill_after_upsert_keeps_the_refreshed_value(session, cid) -> None:
 def test_numeric_edge_values_stored_as_strings(session, cid, value) -> None:
     write_cache_range_new_only(session, cid, T, EID, {"2026-02-02": value}, "currency", SRC)
     assert _stored(session, cid) == {"2026-02-02": str(value)}
+
+
+# ---------------------------------------------------------------------------
+# conflict isolation (fix-write-batch-conflict-isolation)
+# ---------------------------------------------------------------------------
+
+
+def test_one_conflict_does_not_discard_the_batch(session, cid, monkeypatch) -> None:
+    """A unique-key collision on one date must not roll back the other dates."""
+    import fd_open_data_mcp.fetch.cache as cache_mod
+    from fd_open_data_mcp.models import SemanticObservation
+
+    write_cache_range(session, cid, T, EID, {"2026-01-05": 10.0}, "currency", SRC)
+    # Hide the committed row from the pre-write existence check: this is the
+    # concurrent-writer shape, where the collision only surfaces at flush.
+    monkeypatch.setattr(cache_mod, "_read_base_range", lambda *a, **k: [])
+
+    written = write_cache_range_new_only(
+        session, cid, T, EID,
+        {"2026-01-05": 99.0, "2026-01-06": 11.0, "2026-01-07": 13.0},
+        "currency", SRC,
+    )
+    assert written == 2, "the two non-conflicting dates must land"
+    stored = {
+        r.date: r.value
+        for r in session.query(SemanticObservation).filter_by(
+            concept_id=cid, entity_type=T, entity_id=EID, source_used=SRC,
+        )
+    }
+    assert stored["2026-01-05"] == "10.0", "the existing value survives"
+    assert stored["2026-01-06"] == "11.0"
+    assert stored["2026-01-07"] == "13.0"
+
+
+def test_conflict_does_not_rollback_other_pending_writes(session, cid, monkeypatch) -> None:
+    """The failed row rolls back its own savepoint, not the caller's session."""
+    import fd_open_data_mcp.fetch.cache as cache_mod
+    from fd_open_data_mcp.models import SemanticObservation
+
+    write_cache_range(session, cid, T, EID, {"2026-01-05": 10.0}, "currency", SRC)
+    unrelated = SemanticObservation(
+        concept_id=cid, entity_type=T, entity_id=EID + 1, date="2026-02-02",
+        granularity="day", value="7.0", unit="currency", source_used=SRC,
+    )
+    session.add(unrelated)
+    monkeypatch.setattr(cache_mod, "_read_base_range", lambda *a, **k: [])
+
+    write_cache_range_new_only(
+        session, cid, T, EID, {"2026-01-05": 99.0}, "currency", SRC
+    )
+    assert session.query(SemanticObservation).filter_by(
+        concept_id=cid, entity_id=EID + 1, date="2026-02-02",
+    ).first() is not None, "an unrelated pending write must not be rolled back"

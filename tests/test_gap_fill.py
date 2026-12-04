@@ -607,3 +607,35 @@ def test_gap_fill_without_real_sources_is_unchanged(session, cid, monkeypatch) -
     assert out["fill_failed"] is False
 
 
+# ---------------------------------------------------------------------------
+# write-result consumption (fix-write-batch-conflict-isolation)
+# ---------------------------------------------------------------------------
+
+
+def test_gap_fill_marks_partial_write_failed(session, cid, monkeypatch) -> None:
+    """A series whose dates did not all land must not report success."""
+    from fd_open_data_mcp.fetch import cache as cache_mod
+
+    covered = _weekdays("2026-01-01", "2026-01-06")
+    write_cache_range(
+        session, cid, T, EID, {d: 10.0 for d in covered}, "currency", SRC
+    )
+    # Hide the committed rows from the pre-write existence check (the
+    # concurrent-writer shape), so the refetched covered date collides.
+    monkeypatch.setattr(cache_mod, "_read_base_range", lambda *a, **k: [])
+
+    class OverlappingFetcher:
+        """A range call that also returns the already-covered date."""
+
+        def __call__(self, start, end):
+            return ({"2026-01-06": 2.0, "2026-01-07": 1.0,
+                     "2026-01-08": 1.0, "2026-01-09": 1.0}, SRC)
+
+    out = fill_gaps(
+        session, cid, T, EID, "2026-01-01", "2026-01-12",
+        fetch_range=OverlappingFetcher(),
+    )
+    assert out["fill_failed"] is True
+    by_date = {p["date"]: p["value"] for p in out["points"]}
+    assert by_date["2026-01-06"] == 10.0, "the stored value must survive"
+    assert by_date["2026-01-07"] == 1.0, "the non-conflicting dates must still land"

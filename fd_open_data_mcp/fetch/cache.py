@@ -765,7 +765,9 @@ def write_cache_range_new_only(
     the precedent in ``auth_tools.ensure_identity``.
 
     Returns rows actually inserted — 0 when everything was already present,
-    which is what makes a second gap fill a no-op.
+    which is what makes a second gap fill a no-op. A conflicting date is
+    skipped on its own savepoint, so the rest of the batch still lands; the
+    shortfall is visible to the caller as ``inserted < len(rows)``.
     """
     if not rows:
         return 0
@@ -790,26 +792,31 @@ def write_cache_range_new_only(
         )
     }
     now = datetime.now(timezone.utc)
-    inserted, touched = [], []
+    inserted, touched, conflicts = [], [], []
     for d, value in sorted(rows.items()):
         if d in existing:
             continue
-        session.add(SemanticObservation(
-            concept_id=concept_id, entity_type=entity_type, entity_id=entity_id,
-            date=d, granularity=granularity, value=str(value), unit=unit,
-            source_used=source_used,
-            fetched_at=now, obs_month=obs_month_of(d),
-        ))
+        # One savepoint per date: a unique-key collision on a date a concurrent
+        # writer already took must not discard the rest of the batch (nor the
+        # caller's other uncommitted writes in this session).
+        try:
+            with session.begin_nested():
+                session.add(SemanticObservation(
+                    concept_id=concept_id, entity_type=entity_type, entity_id=entity_id,
+                    date=d, granularity=granularity, value=str(value), unit=unit,
+                    source_used=source_used,
+                    fetched_at=now, obs_month=obs_month_of(d),
+                ))
+        except IntegrityError:
+            conflicts.append(d)
+            continue
         inserted.append(d)
         touched.append(d)
-    try:
-        session.flush()
-    except IntegrityError:
-        # A concurrent writer, or the same date under a granularity row we
-        # did not see: adopt nothing, roll the batch back and report zero —
-        # the rollup hook never sees rows that did not land.
-        session.rollback()
-        return 0
+    if conflicts:
+        logger.warning(
+            "gap fill write skipped %d conflicting date(s) for concept %s/%s/%s: %s",
+            len(conflicts), concept_id, entity_type, entity_id, ", ".join(conflicts[:5]),
+        )
     bump_rollups(session, concept_id, entity_type, entity_id, source_used,
                  inserted, touched, now, granularity=granularity)
     # T 类（只留当期）在补数路径上也要执行：新补进来的历史点若比现有快照旧，

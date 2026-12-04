@@ -191,10 +191,17 @@ def fill_gaps(
                 errors.append(f"[{gap_start}..{gap_end}] every source refused")
             continue
         # Additive only: a stored value survives even if upstream now differs.
-        write_cache_range_new_only(
+        written = write_cache_range_new_only(
             session, concept_id, entity_type, entity_id, series,
             concept.unit, used_source,
         )
+        if written < len(series):
+            # A conflicting date, or one the retention window dropped. The rest
+            # did land, but reporting success here would hide the hole.
+            failed = True
+            errors.append(
+                f"[{gap_start}..{gap_end}] {written}/{len(series)} rows written"
+            )
 
     # Re-assess rather than assume: a fill that partially succeeded leaves real
     # gaps, and reporting the ones that remain is the whole point.
