@@ -36,6 +36,26 @@ class FetchError(Exception):
         return super().__str__()
 
 
+class ObservationUnitMismatch(Exception):
+    """Raised when a write's unit contradicts the concept's declared unit.
+
+    概念在注册表声明的单位（``concepts.unit``）是其身份的一部分
+    （``concept-variable-model`` 的五字段身份含 unit）。写入在这条闸之前把
+    ``unit`` 当自由文本照写，于是同一概念在库里出现 ``currency_usd`` 与
+    ``NULL`` 并存、跨源比较混单位。声明非空时：空单位由写入补齐，异单位
+    fail-closed 拒写而不是静默照写。
+    """
+
+    def __init__(self, message: str, *, source: Optional[str] = None,
+                 concept_id: Optional[int] = None, unit: Optional[str] = None,
+                 declared: Optional[str] = None):
+        super().__init__(message)
+        self.source = source
+        self.concept_id = concept_id
+        self.unit = unit
+        self.declared = declared
+
+
 class FinalizedObservationError(Exception):
     """Raised when a write would overwrite an observation past its revision window.
 
