@@ -7,7 +7,7 @@
     "shared-instance"
   ],
   "visibility": "public",
-  "description": "DaaS 开放数据核心 MCP（主面 87 工具（商业可引用 35））：概念/实体/关系与已核验指标的检索与取数（read/list/semantic/graph/四垂类读数），加上注册、策略、范围、爬取编排等控制写面。主面之外另有公开只读切面 `tool-surface.public.json`（FD_OPEN_DATA_FACE=public，14 工具），两者并存、互不替代。",
+  "description": "DaaS 开放数据核心 MCP（主面 99 工具（商业可引用 47））：概念/实体/关系与已核验指标的检索与取数（read/list/semantic/graph/四垂类读数），加上注册、策略、范围、爬取编排等控制写面。主面之外另有公开只读切面 `tool-surface.public.json`（FD_OPEN_DATA_FACE=public，14 工具），两者并存、互不替代。",
   "naming_convention": {
     "order": "verb_noun",
     "applies_to": "new_tools",
@@ -20,6 +20,7 @@
       "tools": [
         "ai_search",
         "coverage_report",
+        "coverage_providers",
         "crossborder_merchant_status",
         "data_stats",
         "flower_company_financials",
@@ -94,7 +95,6 @@
         "auth_status",
         "confirm_binding",
         "consume_concepts",
-        "coverage_providers",
         "crawl_status",
         "enumerate_wbgapi_indicators",
         "fetch",
@@ -156,6 +156,7 @@
       "notify",
       "ai_search",
       "coverage_report",
+      "coverage_providers",
       "crossborder_merchant_status",
       "data_stats",
       "flower_company_financials",
@@ -201,7 +202,6 @@
       "auth_status",
       "confirm_binding",
       "consume_concepts",
-      "coverage_providers",
       "crawl_status",
       "enumerate_wbgapi_indicators",
       "fetch",
@@ -894,5 +894,5 @@
       "openWorldHint": true
     }
   },
-  "max_consumer_tools": 46
+  "max_consumer_tools": 47
 }
