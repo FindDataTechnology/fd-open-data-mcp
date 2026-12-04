@@ -396,8 +396,11 @@ def _year_rows(
 ) -> list[dict]:
     """Project a domain payload's ``results`` to standard rows.
 
-    Yearbook rows keep their region (one row per (year, region)); the other
-    channels — and the yearbook legacy rollback path — keep the one-row-per-
+    Yearbook rows keep their region; multi-entity channels (city talk, firm
+    panel, country series) keep whatever entity identity their rows carry
+    (``city_code``/``city_name``, ``firm_id``/``firm``, ``country``/…), so rows
+    for different entities never collapse into the last one read. Only the
+    yearbook legacy rollback (``preserve_region=False``) keeps the one-row-per-
     year shape.
     """
     rows: list[dict] = []
@@ -410,16 +413,23 @@ def _year_rows(
             "value": _coerce_value(item.get(value_key)),
             "unit": item.get("unit") or unit,
         }
-        if source_db == "yearbook_catalog" and preserve_region:
-            row["region"] = item.get("region")
+        if source_db == "yearbook_catalog" and not preserve_region:
+            pass  # legacy rollback: collapse to one row per year below
+        else:
+            # Anything that is not the observation itself is entity identity.
+            for k, v in item.items():
+                if k not in (value_key, "year", "unit", "brand"):
+                    row[k] = v
         rows.append(row)
-    if source_db != "yearbook_catalog" or not preserve_region:
+    if source_db == "yearbook_catalog" and not preserve_region:
         by_year = {r["year"]: r for r in rows}
         return [by_year[k] for k in sorted(by_year)]
-    seen: set[tuple[str, Optional[str]]] = set()
+    entity_keys = [k for k in (rows[0] if rows else {})
+                   if k not in ("year", "value", "unit")]
+    seen: set[tuple] = set()
     out: list[dict] = []
-    for r in sorted(rows, key=lambda x: (x["year"], (x.get("region") or "").encode("utf-8"))):
-        key = (r["year"], r.get("region"))
+    for r in sorted(rows, key=lambda x: (x["year"], tuple(str(x.get(k)) for k in entity_keys))):
+        key = (r["year"], *(str(r.get(k)) for k in entity_keys))
         if key in seen:
             continue
         seen.add(key)
@@ -515,11 +525,13 @@ def federated_read(
         # Far-side explicit error (e.g. domain_unavailable) — pass it through.
         return [{"date": str(dates[0]), "value": None, **payload}]
 
-    by_year = {r["year"]: r for r in _year_rows(payload, source_db, entry.get("unit"))}
+    by_year: dict[str, list[dict]] = {}
+    for r in _year_rows(payload, source_db, entry.get("unit")):
+        by_year.setdefault(r["year"], []).append(r)
     out: list[dict] = []
     for d in dates:
-        row = by_year.get(str(d)[:4])
-        if row is None:
+        group = by_year.get(str(d)[:4])
+        if not group:
             # The upstream answered, but without this year. Saying `value: None`
             # and nothing else lets a caller read it as "the value is null" — and
             # an agent reports "China's 1990 value was null" instead of "not
@@ -537,12 +549,18 @@ def federated_read(
                            "this year is not covered, not a null value"),
             })
             continue
-        out.append({
-            "date": d,
-            "value": row.get("value"),
-            "unit": row.get("unit", entry.get("unit")),
-            "source_used": source_db,
-        })
+        for row in group:
+            item = {
+                "date": d,
+                "value": row.get("value"),
+                "unit": row.get("unit", entry.get("unit")),
+                "source_used": source_db,
+            }
+            if len(group) > 1:
+                # Several entities share this year: keep them distinguishable.
+                item.update({k: v for k, v in row.items()
+                             if k not in ("year", "value", "unit")})
+            out.append(item)
     return out
 
 
@@ -674,12 +692,20 @@ def federated_read_series(
         out.update(payload)
         return out
 
-    rows = _year_rows(payload, source_db, entry.get("unit"))
-    points = [
-        {"date": r["year"], "value": r["value"], "unit": r["unit"],
-         "source_used": source_db, "granularity": "year"}
-        for r in rows if start_year <= r["year"][:4] <= end_year
-    ]
+    rows = [r for r in _year_rows(payload, source_db, entry.get("unit"))
+            if start_year <= r["year"][:4] <= end_year]
+    per_year: dict[str, int] = {}
+    for r in rows:
+        per_year[r["year"]] = per_year.get(r["year"], 0) + 1
+    points = []
+    for r in rows:
+        point = {"date": r["year"], "value": r["value"], "unit": r["unit"],
+                 "source_used": source_db, "granularity": "year"}
+        if per_year[r["year"]] > 1:
+            # Several entities share this year: keep the points distinguishable.
+            point.update({k: v for k, v in r.items()
+                          if k not in ("year", "value", "unit")})
+        points.append(point)
     out.update({"count": len(points), "points": points})
     if not points:
         out["note"] = ("the domain channel holds no values in this window — a "

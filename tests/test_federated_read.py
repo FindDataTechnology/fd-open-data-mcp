@@ -481,3 +481,74 @@ def test_repeated_reads_are_identical(registry_session, monkeypatch):
     second = federation.federated_read(
         registry_session, "yb.total_population", ["2015", "2016"], entity="山西")
     assert first == second
+
+
+# ─── multi-entity non-yearbook channels (china_city_panel) ───────────────────
+
+CITY_ROWS = [
+    {"year": 2020, "city_code": 110000, "city_name": "北京市", "value": 1.0,
+     "brand": "finddata"},
+    {"year": 2020, "city_code": 310000, "city_name": "上海市", "value": 2.0,
+     "brand": "finddata"},
+    {"year": 2020, "city_code": 440100, "city_name": "广州市", "value": 3.0,
+     "brand": "finddata"},
+    {"year": 2020, "city_code": 440300, "city_name": "深圳市", "value": 4.0,
+     "brand": "finddata"},
+]
+
+
+def _fake_city(rows=None):
+    rows = CITY_ROWS if rows is None else rows
+
+    def fake(tool, args):
+        assert tool == "city_read"
+        out = rows
+        if args.get("city"):
+            out = [r for r in out
+                   if args["city"] in (r["city_name"], str(r["city_code"]))]
+        return {"results": list(out), "count": len(out), "truncated": False}
+
+    return fake
+
+
+def _seed_city(registry_session):
+    _seed_registry(registry_session, source_db="china_city_panel",
+                   source_table="variable_catalog", source_column="var_id",
+                   native_code="v001", semantic_code="city.sample",
+                   unit=None)
+
+
+def test_city_panel_read_keeps_every_entity(registry_session, monkeypatch):
+    """Untargeted read of a multi-city variable returns every city, not the
+    last row's value (old projection collapsed by year)."""
+    _seed_city(registry_session)
+    monkeypatch.setattr(federation, "_call_domain_tool", _fake_city())
+    monkeypatch.setenv(federation.FLAG_ENV, "1")
+
+    rows = federation.federated_read(registry_session, "city.sample", ["2020"])
+    assert [r["city_name"] for r in rows] == ["北京市", "上海市", "广州市", "深圳市"]
+    assert all(r["date"] == "2020" for r in rows)
+    assert {r["value"] for r in rows} == {1.0, 2.0, 3.0, 4.0}
+
+
+def test_city_panel_entity_read_is_correct(registry_session, monkeypatch):
+    _seed_city(registry_session)
+    monkeypatch.setattr(federation, "_call_domain_tool", _fake_city())
+    monkeypatch.setenv(federation.FLAG_ENV, "1")
+
+    rows = federation.federated_read(
+        registry_session, "city.sample", ["2020"], entity="上海市")
+    assert len(rows) == 1 and rows[0]["value"] == 2.0
+
+
+def test_city_panel_series_keeps_entity_identity(registry_session, monkeypatch):
+    """Series points for a multi-city variable must stay distinguishable."""
+    _seed_city(registry_session)
+    monkeypatch.setattr(federation, "_call_domain_tool", _fake_city())
+    monkeypatch.setenv(federation.FLAG_ENV, "1")
+
+    out = federation.federated_read_series(
+        registry_session, "city.sample", "2020", "2020")
+    assert out["count"] == 4
+    assert [p["city_name"] for p in out["points"]] == [
+        "北京市", "上海市", "广州市", "深圳市"]
