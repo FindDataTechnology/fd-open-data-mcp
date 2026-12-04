@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from fd_open_data_mcp.fetch.vintage import read_range_as_of
-from fd_open_data_mcp.models import Concept, ObservationRevision, SemanticObservation
+from fd_open_data_mcp.models import Concept, ObservationRevision, SemanticObservation, SourceRanking
 
 
 @pytest.fixture
@@ -23,16 +23,22 @@ def priced(session):
 
 
 def seed(session, concept, date, value, *, fetched_at=None, granularity="year",
-         first_seen_at=None):
+         first_seen_at=None, source="probe"):
     row = SemanticObservation(
         concept_id=concept.id, entity_type="country", entity_id=1, date=date,
-        granularity=granularity, value=value, unit="%", source_used="probe",
+        granularity=granularity, value=value, unit="%", source_used=source,
         fetched_at=fetched_at or datetime(2024, 1, 1),
         **({"first_seen_at": first_seen_at} if first_seen_at is not None else {}),
     )
     session.add(row)
     session.commit()
     return row
+
+
+def rank(session, concept, source, quality):
+    session.add(SourceRanking(concept_id=concept.id, source=source,
+                              quality=quality, accessibility=0.5))
+    session.commit()
 
 
 def add_revision(session, concept, date, old, new, revised_at, *, granularity="year"):
@@ -168,3 +174,71 @@ def test_earliest_old_value_is_exact_when_point_existed_before_as_of(session, pr
     assert out["count"] == 1
     assert out["values"][0]["value"] == "10"
     assert out["values"][0]["vintage_status"] == "exact"
+
+
+# ── 多源回放（fix-vintage-multi-source-replay）────────────────────────────────
+
+
+def test_low_rank_source_value_is_replayed_when_it_was_the_only_one(session, priced):
+    """as_of 时只有低排名源 B 有值，高排名源 A 之后才插入 ⇒ 返回 B 的 10。
+
+    旧实现先按当前偏好折叠成 A 单源再回放，A 当时不存在 ⇒ unavailable。旧码红。
+    """
+    rank(session, priced, "A", 0.9)
+    rank(session, priced, "B", 0.1)
+    seed(session, priced, "2025-12-31", "20", source="A",
+         fetched_at=datetime(2025, 7, 15), first_seen_at=datetime(2025, 7, 15))
+    seed(session, priced, "2025-12-31", "10", source="B",
+         fetched_at=datetime(2025, 6, 1), first_seen_at=datetime(2025, 6, 1))
+
+    out = read_range_as_of(session, priced.id, "country", 1,
+                           "2025-01-01", "2025-12-31", "2025-06-30")
+
+    assert out["count"] == 1
+    assert out["values"][0]["value"] == "10"
+    assert out["values"][0]["source_used"] == "B"
+
+
+def test_highest_ranked_source_with_a_value_wins(session, priced):
+    rank(session, priced, "A", 0.9)
+    rank(session, priced, "B", 0.1)
+    seed(session, priced, "2025-12-31", "20", source="A",
+         fetched_at=datetime(2025, 6, 1), first_seen_at=datetime(2025, 6, 1))
+    seed(session, priced, "2025-12-31", "10", source="B",
+         fetched_at=datetime(2025, 6, 1), first_seen_at=datetime(2025, 6, 1))
+
+    out = read_range_as_of(session, priced.id, "country", 1,
+                           "2025-01-01", "2025-12-31", "2025-06-30")
+
+    assert out["count"] == 1
+    assert out["values"][0]["value"] == "20"
+    assert out["values"][0]["source_used"] == "A"
+
+
+def test_only_high_rank_source_has_a_value(session, priced):
+    rank(session, priced, "A", 0.9)
+    rank(session, priced, "B", 0.1)
+    seed(session, priced, "2025-12-31", "20", source="A",
+         fetched_at=datetime(2025, 6, 1), first_seen_at=datetime(2025, 6, 1))
+    seed(session, priced, "2025-12-31", "10", source="B",
+         fetched_at=datetime(2025, 7, 15), first_seen_at=datetime(2025, 7, 15))
+
+    out = read_range_as_of(session, priced.id, "country", 1,
+                           "2025-01-01", "2025-12-31", "2025-06-30")
+
+    assert out["count"] == 1
+    assert out["values"][0]["source_used"] == "A"
+
+
+def test_all_sources_unavailable_is_unavailable(session, priced):
+    rank(session, priced, "A", 0.9)
+    rank(session, priced, "B", 0.1)
+    for src in ("A", "B"):
+        seed(session, priced, "2025-12-31", "20", source=src,
+             fetched_at=datetime(2025, 7, 15), first_seen_at=datetime(2025, 7, 15))
+
+    out = read_range_as_of(session, priced.id, "country", 1,
+                           "2025-01-01", "2025-12-31", "2025-06-30")
+
+    assert out["count"] == 0
+    assert out["vintage"]["vintage_unavailable"] == 1

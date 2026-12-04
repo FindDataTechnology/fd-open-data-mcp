@@ -417,6 +417,7 @@ def read_cache_range(
     session: Session, concept_id: int, entity_type: str, entity_id: int,
     start: str, end: str, source: Optional[str] = None,
     excluded: Optional[list[tuple[str, str]]] = None,
+    *, dedupe: bool = True,
 ) -> list:
     """Cached observations in ``[start, end]`` (inclusive), date-ordered.
 
@@ -444,14 +445,17 @@ def read_cache_range(
     Reads the base table ∪ the shard foreign tables. When several sources
     hold the same (date, granularity) point, the highest-ranked source's row is
     returned (``source_rankings``) — one row per point, as plain reads expect.
-    ``source`` narrows to one source's rows (also across shards).
+    ``source`` narrows to one source's rows (also across shards). Pass
+    ``dedupe=False`` to keep every source's row for one point (vintage replay
+    needs each source's own history before ranking).
     """
     check_entity_identity(session, entity_type, entity_id)
     ids = sibling_entity_ids(session, entity_type, entity_id)
     lo, hi = sql_bounds(start, end)
     rows = _read_union(session, concept_id, entity_type, entity_id,
                        lo=lo, hi=hi, source=source, entity_ids=ids)
-    rows = _dedupe_range(rows, concept_id, session)
+    if dedupe:
+        rows = _dedupe_range(rows, concept_id, session)
     if excluded is not None:
         excluded.extend(_unmappable_dates(session, concept_id, entity_type, entity_id,
                                           source=source, entity_ids=ids))

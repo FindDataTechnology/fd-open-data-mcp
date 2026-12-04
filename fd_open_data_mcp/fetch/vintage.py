@@ -280,10 +280,14 @@ def read_range_as_of(
     返回 ``values``（与普通读同形，额外带 ``vintage_status``）与 ``vintage`` 汇总。
     不可精确回放的点**不返回数值**（``value`` 为 None），避免下游把当前值当成当年值。
     """
-    from fd_open_data_mcp.fetch.cache import read_cache_range
+    from fd_open_data_mcp.fetch.cache import read_cache_range, _source_order
 
     as_of = normalize_as_of(as_of_vintage)
-    rows = read_cache_range(session, concept_id, entity_type, entity_id, start, end)
+    # 多源：取同点**各源**的当前行，逐源回放，再在「as_of 时有值」的源里按排名
+    # 择优。先按当前偏好折叠成单源再回放，会把"当时只有低排名源有值"误报成
+    # unavailable——那条历史值真实存在，只是后来被高排名源的插入盖住了。
+    rows = read_cache_range(session, concept_id, entity_type, entity_id, start, end,
+                            dedupe=False)
     by_point, by_gran_source = load_revisions(
         session, concept_id, entity_type, entity_id, start, end, as_of)
 
@@ -301,38 +305,55 @@ def read_range_as_of(
     for (d, g, s) in by_point:
         rev_granularities.setdefault((d, s), set()).add(g)
 
+    order = _source_order(session, concept_id)
+    unranked = len(order)
+    groups: dict[tuple[str, str], list] = {}
     for row in ordered:
         gran = getattr(row, "granularity", None) or "day"
-        key = (row.date, gran, row.source_used)
-        revs = list(by_point.get(key, [])) + list(by_gran_source.get((gran, row.source_used), []))
-        if not by_point.get(key):
-            other = rev_granularities.get((row.date, row.source_used), set())
-            if other and gran not in other:
-                res = ReplayResult(
-                    None, VINTAGE_UNAVAILABLE,
-                    detail=(f"修订记录的粒度（{sorted(other)}）与观测行（{gran}）不一致，"
-                            "无法判定该时点的值"),
-                )
-                results.append(res)
-                details.append({"date": row.date, "status": res.status,
-                                "detail": res.detail, "batch_id": None})
-                continue
-        res = replay_point(
-            row.date, gran, row.value, row.fetched_at, revs, as_of,
-            first_seen_at=getattr(row, "first_seen_at", None),
-        )
-        results.append(res)
-        if res.value is None:
-            details.append({"date": row.date, "status": res.status,
+        groups.setdefault((row.date, gran), []).append(row)
+
+    for (date, gran), group in sorted(groups.items()):
+        # 排名高的源先试；同一源的多行（base+别名/分片）按 id 稳定取第一行。
+        group.sort(key=lambda r: (order.get(r.source_used or "", unranked),
+                                  r.source_used or "", r.id or 0))
+        chosen = chosen_res = fallback = None
+        for row in group:
+            key = (row.date, gran, row.source_used)
+            revs = (list(by_point.get(key, []))
+                    + list(by_gran_source.get((gran, row.source_used), [])))
+            if not by_point.get(key):
+                other = rev_granularities.get((row.date, row.source_used), set())
+                if other and gran not in other:
+                    res = ReplayResult(
+                        None, VINTAGE_UNAVAILABLE,
+                        detail=(f"修订记录的粒度（{sorted(other)}）与观测行（{gran}）不一致，"
+                                "无法判定该时点的值"),
+                    )
+                    fallback = fallback or res
+                    continue
+            res = replay_point(
+                row.date, gran, row.value, row.fetched_at, revs, as_of,
+                first_seen_at=getattr(row, "first_seen_at", None),
+            )
+            if res.value is not None:
+                chosen, chosen_res = row, res
+                break
+            fallback = fallback or res
+        if chosen is None:
+            res = fallback or ReplayResult(
+                None, VINTAGE_UNAVAILABLE, detail="该时点所有源均无可回放的值")
+            results.append(res)
+            details.append({"date": date, "status": res.status,
                             "detail": res.detail, "batch_id": res.batch_id})
             continue
+        results.append(chosen_res)
         values.append({
-            "date": row.date,
-            "value": res.value,
-            "unit": row.unit,
-            "source_used": row.source_used,
+            "date": date,
+            "value": chosen_res.value,
+            "unit": chosen.unit,
+            "source_used": chosen.source_used,
             "granularity": gran,
-            "vintage_status": res.status,
+            "vintage_status": chosen_res.status,
         })
 
     # 被留存策略淘汰的点：它们不在 `rows` 里（已搬进隔离表），若不单独查，
