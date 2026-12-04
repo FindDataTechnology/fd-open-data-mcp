@@ -31,3 +31,24 @@ recorded as `write_failed` with the dropped count, never `ok`.
 
 - **WHEN** every observation is stored
 - **THEN** the response is 200 with `accepted: true`, `dropped: 0`
+
+### Requirement: Runner treats a refused batch as undelivered
+
+The edge runner SHALL NOT report a run as delivered when the hub answered the
+observation POST with `accepted: false` and an `error` (`partial_write` /
+`write_rejected`). HTTP 207 parses as success in `urllib`, so the runner SHALL
+inspect the body and raise `EdgeDeliveryRejected` carrying the payload. A
+`no_data` delivery (empty batch, `accepted: false` without `error`) is not a
+rejection and SHALL NOT raise.
+
+#### Scenario: 207 with write_rejected raises
+
+- **WHEN** the hub returns `{"accepted": false, "error": "write_rejected", ...}`
+- **THEN** `run_and_post` raises `EdgeDeliveryRejected` and does not report success
+
+#### Scenario: no_data is not a failure
+
+- **WHEN** the runner posts an empty batch and the hub returns `accepted: false`
+  with no `error`
+- **THEN** `run_and_post` returns normally
+

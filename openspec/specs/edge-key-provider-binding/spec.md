@@ -31,3 +31,17 @@ A key with no binding (a pre-binding legacy row) SHALL fail closed with HTTP
 
 - **WHEN** the same key posts `provider: "edge-a"`
 - **THEN** the delivery is accepted and written
+
+### Requirement: Operators can re-pair a legacy unbound key
+
+Because a legacy key cannot be bound in place, the CLI SHALL expose
+`re-pair-key --provider <name> [--email <label>]` which issues a one-time
+pairing token bound to that provider and prints it (plus expiry). The README
+SHALL document the redeploy/re-pair steps and a verification command. The
+issued token SHALL redeem into a key carrying the named provider.
+
+#### Scenario: CLI mints a bound token
+
+- **WHEN** an operator runs `fd-open-data-mcp re-pair-key --provider edge-a`
+- **THEN** the printed `fwp_` token redeems to a key whose `provider_name` is `edge-a`
+

@@ -320,6 +320,31 @@ def repair_stock_identifiers_cmd(apply):
         s.close()
 
 
+@cli.command("re-pair-key")
+@click.option("--provider", required=True,
+              help="Edge provider the new key may deliver for (e.g. edge-api).")
+@click.option("--email", default=None,
+              help="Customer/operator email, recorded as the token label.")
+def re_pair_key_cmd(provider, email):
+    """Issue a one-time pairing token to replace a legacy (unbound) edge key.
+
+    Pre-binding keys carry no provider and fail closed (403 key_not_bound).
+    They cannot be retroactively bound: mint a new token for the provider, then
+    on the edge host run the runner's ``pair`` with it (see README "Re-pair an
+    edge key").
+    """
+    from fd_open_data_mcp.db import get_database
+    from fd_open_data_mcp.edge import pairing
+
+    s = get_database().get_session()
+    try:
+        out = pairing.issue_pairing_token(s, provider, label=email)
+    finally:
+        s.close()
+    _echo({**out, "provider": provider,
+           "next": "on the edge host: fd_open_data_mcp.edge.runner.pair(hub_url, token)"})
+
+
 @cli.command("deprecation-map")
 def deprecation_map_cmd():
     """Print the deprecated -> canonical concept alias record.

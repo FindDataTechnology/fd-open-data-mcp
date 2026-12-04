@@ -344,6 +344,67 @@ def test_runner_reports_failure_and_never_posts_empty_success():
         r._post = original
 
 
+def test_runner_treats_rejected_batch_as_delivery_failure():
+    """A 207 body is not a delivered batch: urllib returns it like a success."""
+    import fd_open_data_mcp.edge.runner as r
+
+    def fake_post(url, payload, headers=None, timeout=0):
+        return {"accepted": False, "written": 0, "dropped": 2,
+                "error": "write_rejected"}
+
+    original = r._post
+    r._post = fake_post
+    try:
+        with pytest.raises(r.EdgeDeliveryRejected) as exc:
+            r.run_and_post("http://hub", "fwk_x", "edge-api",
+                           lambda c, p: 1, "f", {}, lambda x: [{"a": 1}, {"b": 2}])
+        assert exc.value.payload["error"] == "write_rejected"
+    finally:
+        r._post = original
+
+
+def test_runner_treats_partial_write_as_delivery_failure():
+    import fd_open_data_mcp.edge.runner as r
+
+    original = r._post
+    r._post = lambda *a, **k: {"accepted": False, "written": 1, "dropped": 1,
+                               "error": "partial_write"}
+    try:
+        with pytest.raises(r.EdgeDeliveryRejected):
+            r.run_and_post("http://hub", "fwk_x", "edge-api",
+                           lambda c, p: 1, "f", {}, lambda x: [{"a": 1}, {"b": 2}])
+    finally:
+        r._post = original
+
+
+def test_runner_accepts_no_data_without_raising():
+    """The hub answers no_data with accepted=False; that is not a rejection."""
+    import fd_open_data_mcp.edge.runner as r
+
+    original = r._post
+    r._post = lambda *a, **k: {"accepted": False, "written": 0}
+    try:
+        body = r.run_and_post("http://hub", "fwk_x", "edge-api",
+                              lambda c, p: 1, "f", {}, lambda x: [])
+        assert body["written"] == 0
+    finally:
+        r._post = original
+
+
+def test_cli_re_pair_key_issues_provider_bound_token(session):
+    from click.testing import CliRunner
+
+    from fd_open_data_mcp.cli import cli
+
+    result = CliRunner().invoke(cli, ["re-pair-key", "--provider", "edge-a",
+                                      "--email", "ops@example.com"])
+    assert result.exit_code == 0, result.output
+    token = json.loads(result.output)["token"]
+    assert token.startswith("fwp_")
+    key = pairing.redeem_pairing_token(session, token, label="ops@example.com")["key"]
+    assert pairing.verify_connector_key(session, key).provider_name == "edge-a"
+
+
 def test_pair_stores_the_key_0600(tmp_path, monkeypatch):
     import stat
     import fd_open_data_mcp.edge.runner as r
