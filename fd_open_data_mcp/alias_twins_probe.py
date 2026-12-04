@@ -27,6 +27,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -82,16 +83,53 @@ def _scan(session: Session, groups: dict[str, list[int]]) -> tuple[dict[int, int
     return counts, hashlib.sha256(blob.encode()).hexdigest()
 
 
-def _shard_gap(session: Session) -> list[str]:
-    """Shard foreign tables whose alias rows this migration does not merge."""
+_IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def _shard_tables(session: Session) -> list[str]:
+    dialect = session.get_bind().dialect.name
     try:
-        if session.get_bind().dialect.name != "postgresql":
+        if dialect == "postgresql":
+            names = [r[0] for r in session.execute(text(
+                "SELECT c.relname FROM pg_class c JOIN pg_foreign_table ft "
+                "ON ft.ftrelid=c.oid WHERE c.relname LIKE 'ft_sem_obs_%'")).all()]
+        elif dialect == "sqlite":
+            names = [r[0] for r in session.execute(text(
+                "SELECT name FROM sqlite_master WHERE type='table' "
+                "AND name LIKE 'ft_sem_obs_%'")).all()]
+        else:
             return []
-        return [r[0] for r in session.execute(text(
-            "SELECT c.relname FROM pg_class c JOIN pg_foreign_table ft "
-            "ON ft.ftrelid=c.oid WHERE c.relname LIKE 'ft_sem_obs_%'")).all()]
     except Exception:  # noqa: BLE001
-        return ["<catalog unavailable>"]
+        return []
+    return [n for n in names if _IDENT.match(str(n))]
+
+
+def _shard_alias_rows(session: Session, alias_ids: set[int]) -> dict:
+    """Alias-keyed rows held ONLY in shard foreign tables (migration gap).
+
+    A non-zero (or unverifiable) count means the probe MUST NOT be green: the
+    migration did not merge those rows and this script cannot see them. The
+    alias ids are inlined (integers) so Postgres can push the filter down to the
+    shard; a subquery against ``entities`` was not pushed and timed out.
+    """
+    if not alias_ids:
+        return {}
+    ids = "(" + ",".join(str(int(i)) for i in sorted(alias_ids)) + ")"
+    out: dict = {}
+    for name in _shard_tables(session):
+        try:
+            if session.get_bind().dialect.name == "postgresql":
+                session.execute(text("SET statement_timeout = '120000'"))
+            n = session.execute(text(
+                f"SELECT count(*) FROM {name} WHERE entity_id IN {ids}")).scalar()
+            out[name] = int(n or 0)
+        except Exception as exc:  # noqa: BLE001 - unknown is NOT green
+            try:
+                session.rollback()
+            except Exception:  # noqa: BLE001
+                pass
+            out[name] = f"unverifiable: {type(exc).__name__}"
+    return out
 
 
 def check(session: Session, baseline_path: Path, update: bool) -> dict:
@@ -116,12 +154,15 @@ def check(session: Session, baseline_path: Path, update: bool) -> dict:
         alias_only.append(base)
         if missing:
             functional_failures.append({"base": base, "missing": sorted(missing)})
+    shard_rows = _shard_alias_rows(session, all_alias_ids)
+    shard_ok = all(isinstance(v, int) and v == 0 for v in shard_rows.values())
     result: dict = {
         "criterion_a": {"alias_only_pairs": len(alias_only),
                         "unreadable": len(functional_failures),
                         "content_digest": digest},
         "criterion_b": {"data_twins": data_twins},
-        "shard_gap": _shard_gap(session),
+        "shard_alias_rows": shard_rows,
+        "shard_ok": shard_ok,
     }
 
     if not baseline_path.exists():
@@ -149,7 +190,7 @@ def check(session: Session, baseline_path: Path, update: bool) -> dict:
         grown = data_twins > int(base.get("data_twins") or 0)
         result["criterion_b"]["grown"] = grown
 
-    result["ok"] = (not functional_failures) and integrity_ok and not grown
+    result["ok"] = (not functional_failures) and integrity_ok and not grown and shard_ok
     return result
 
 

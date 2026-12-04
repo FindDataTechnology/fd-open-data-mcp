@@ -109,6 +109,16 @@ def test_read_all_sources_dedupes_same_point(session):
     assert len(rows) == 1
 
 
+def test_read_all_sources_keeps_differing_values(session):
+    """Differing values on the same point must BOTH be visible (D rejection)."""
+    bare, alias = _twin(session)
+    c = _concept(session)
+    _obs(session, c, alias.id, "2025-12-31", "14.6")
+    _obs(session, c, bare.id, "2025-12-31", "14.63")
+    rows = read_cache_all(session, c, "stock", bare.id, "2025-12-31")
+    assert sorted(r.value for r in rows) == ["14.6", "14.63"]
+
+
 def test_list_entities_hides_deprecated_alias(session):
     from fd_open_data_mcp.server import list_entities
 

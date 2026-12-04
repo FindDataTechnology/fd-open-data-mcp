@@ -77,3 +77,23 @@ def test_new_data_twin_grows_red(session, tmp_path):
     session.commit()
     red = mod.check(session, baseline, update=False)
     assert red["ok"] is False and red["criterion_b"]["grown"] is True
+
+
+def test_shard_alias_rows_turn_probe_red(session, tmp_path):
+    """E rejection: shard-only alias data must not leave the probe green."""
+    from sqlalchemy import text
+
+    mod = _load()
+    _concept_id, alias_id = _seed(session)
+    baseline = tmp_path / "baseline.json"
+    assert mod.check(session, baseline, update=True)["ok"] is True
+
+    session.execute(text("CREATE TABLE ft_sem_obs_test (entity_id INTEGER)"))
+    session.execute(text("INSERT INTO ft_sem_obs_test (entity_id) VALUES (:a)"),
+                    {"a": alias_id})
+    session.commit()
+
+    red = mod.check(session, baseline, update=False)
+    assert red["ok"] is False
+    assert red["shard_ok"] is False
+    assert red["shard_alias_rows"]["ft_sem_obs_test"] == 1

@@ -397,11 +397,13 @@ def read_cache_all(
     if len(rows) > 1:
         order = _source_order(session, concept_id)
         # Alias union: the same (date, granularity, source) may exist on both the
-        # bare entity and its alias. Keep one row per point/source (freshest wins)
-        # so all_sources does not report duplicates.
+        # bare entity and its alias. Keep one row per point/source **only when the
+        # value is identical**; differing values must coexist, otherwise the
+        # merge's kept `conflict` rows would be invisible to readers.
         best: dict[tuple, object] = {}
         for r in rows:
-            key = (r.date, getattr(r, "granularity", None) or "day", r.source_used)
+            key = (r.date, getattr(r, "granularity", None) or "day", r.source_used,
+                   str(r.value), r.unit)
             cur = best.get(key)
             if cur is None or _prefer([r, cur], concept_id, order) is r:
                 best[key] = r
