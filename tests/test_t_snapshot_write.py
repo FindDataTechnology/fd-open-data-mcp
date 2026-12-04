@@ -80,7 +80,7 @@ def test_non_t_classes_are_untouched(session):
         c = _concept(session, code=f"price_{cls.lower()}")
         _contract(session, "akshare", f"price_{cls.lower()}", cls, 730)
         for d in ("2026-11-01", "2026-11-02", "2026-11-03"):
-            write_cache_range(session, c.id, ENT[0], ENT[1], {d: 1.0}, "CNY",
+            write_cache_range(session, c.id, ENT[0], ENT[1], {d: 1.0}, "day",
                               "akshare", granularity="day")
         assert len(_rows(session, c.id)) == 3, f"{cls} 类不应被合并"
 
@@ -89,7 +89,7 @@ def test_no_contract_means_no_consolidation(session):
     """没有契约的族不按 T 处理：不知道不等于可以删。"""
     c = _concept(session, code="no_contract_family")
     for d in ("2026-11-01", "2026-11-02", "2026-11-03"):
-        write_cache_range(session, c.id, ENT[0], ENT[1], {d: 1.0}, "CNY",
+        write_cache_range(session, c.id, ENT[0], ENT[1], {d: 1.0}, "day",
                           "unknown-src", granularity="day")
     assert len(_rows(session, c.id)) == 3
 
