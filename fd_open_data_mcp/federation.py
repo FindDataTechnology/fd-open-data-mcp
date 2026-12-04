@@ -676,7 +676,8 @@ def federated_read_series(
 
     rows = _year_rows(payload, source_db, entry.get("unit"))
     points = [
-        {"date": r["year"], "value": r["value"], "unit": r["unit"], "source_used": source_db}
+        {"date": r["year"], "value": r["value"], "unit": r["unit"],
+         "source_used": source_db, "granularity": "year"}
         for r in rows if start_year <= r["year"][:4] <= end_year
     ]
     out.update({"count": len(points), "points": points})
@@ -724,7 +725,7 @@ def _federated_yearbook_series(
         for reg in sorted(regions, key=lambda x: (x or "").encode("utf-8")):
             pts = [
                 {"date": r["year"], "value": r["value"], "unit": r["unit"],
-                 "source_used": source_db}
+                 "source_used": source_db, "granularity": "year"}
                 for r in year_rows if r.get("region") == reg
             ]
             series.append({"region": reg, "points": pts})
@@ -733,7 +734,8 @@ def _federated_yearbook_series(
     else:
         points = [
             {"date": r["year"], "value": r["value"], "unit": r["unit"],
-             "source_used": source_db, "region": r.get("region")}
+             "source_used": source_db, "region": r.get("region"),
+             "granularity": "year"}
             for r in year_rows
         ]
         out.update({"count": len(points), "points": points})

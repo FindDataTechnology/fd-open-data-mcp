@@ -141,10 +141,12 @@ def test_read_tool_routes_semantic_code_via_server(registry_session, monkeypatch
     monkeypatch.setattr(federation, "_call_domain_tool", _fake_yearbook())
     monkeypatch.setenv(federation.FLAG_ENV, "1")
 
-    rows = server.read("yb.total_population", dates=["2015"])
+    out = server.read("yb.total_population", dates=["2015"])
+    rows = out["points"]
     assert rows[0]["value"] == 137462.0
     assert rows[0]["source_used"] == "yearbook_catalog"
     assert "error" not in rows[0]
+    assert out["provider"] == "yearbook_catalog"
 
 
 def test_read_series_registry_path(registry_session, monkeypatch):
@@ -274,7 +276,7 @@ def test_local_concept_read_unaffected_by_federation_outage(registry_session, mo
 
     monkeypatch.setattr(federation, "_call_domain_tool", boom)
 
-    rows = server.read(concept.id, "country", 1, ["2015"])
+    rows = server.read(concept.id, "country", 1, ["2015"])["points"]
     assert float(rows[0]["value"]) == 689052.1  # cache hits serve the stored value
     assert rows[0]["from_cache"] is True
 

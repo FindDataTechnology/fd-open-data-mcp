@@ -11,6 +11,7 @@ from __future__ import annotations
 import hmac
 import logging
 import os
+from datetime import datetime, timezone
 
 from fastmcp import FastMCP
 
@@ -1404,8 +1405,12 @@ def _real_entity_type(session, entity_id: int) -> str | None:
 def read(concept_id: int | str, entity_type: str | None = None,
          entity_id: int | None = None, dates: list[str] | None = None,
          source: str | None = None, all_sources: bool = False,
-         entity: str | None = None, scope: str | None = None) -> list[dict]:
+         entity: str | None = None, scope: str | None = None) -> dict:
     """Read a concept for an entity over dates (read-through cache + ranked dispatch).
+
+    Returns the unified read envelope: ``points`` (the per-date rows), plus
+    ``provider`` (the serving source, or ``"mixed"`` + ``providers``),
+    ``warnings`` (structured degradation events) and ``metadata``.
 
     Local concepts: concept_id is the numeric id; entity_type/entity_id/dates
     are required; ``source`` pins the read (and any dispatch) to one source;
@@ -1435,7 +1440,8 @@ def read(concept_id: int | str, entity_type: str | None = None,
         try:
             resolved = scoping.resolve_scope(s, scope)
         except scoping.ScopeNotFound as exc:
-            return [{"error": "unknown_scope", "scope": exc.name, "detail": str(exc)}]
+            return _read_envelope(s, None, [
+                {"error": "unknown_scope", "scope": exc.name, "detail": str(exc)}])
 
         cid = concept_id if isinstance(concept_id, int) else None
         if cid is None and isinstance(concept_id, str) and concept_id.strip().isdigit():
@@ -1455,13 +1461,13 @@ def read(concept_id: int | str, entity_type: str | None = None,
                 resolved, code=concept.code, category=concept.category,
             ) if resolved else None
             if violation:
-                return [violation]
+                return _read_envelope(s, cid, [violation], source=source)
             rows = _read(s, cid, entity_type, entity_id, dates,
                          source=source, all_sources=all_sources)
             if resolved:
                 scoping.record_hit(s, resolved["name"],
                                    sum(1 for r in rows if not r.get("error")))
-            return rows
+            return _read_envelope(s, cid, rows, source=source)
 
         entry = federation.resolve_registry_entry(s, concept_id)
         if entry is not None:
@@ -1480,7 +1486,7 @@ def read(concept_id: int | str, entity_type: str | None = None,
                 if resolved:
                     scoping.record_hit(s, resolved["name"],
                                        sum(1 for r in rows if not r.get("error")))
-                return rows
+                return _read_envelope(s, local.id, rows, source=source)
             # Registry-only indicator — route by source_db (design D1).
             violation = scoping.check_read_scope(
                 resolved, code=entry.get("semantic_code"),
@@ -1488,22 +1494,92 @@ def read(concept_id: int | str, entity_type: str | None = None,
                 native_code=entry.get("native_code"),
             ) if resolved else None
             if violation:
-                return [violation]
+                return _read_envelope(s, None, [violation], source=source)
             rows = federation.federated_read(s, concept_id, dates, entity=entity)
             if resolved:
                 scoping.record_hit(s, resolved["name"],
                                    sum(1 for r in rows if not r.get("error")))
-            return rows
+            return _read_envelope(s, None, rows, source=source)
 
         # Neither local nor registry: keep the local path's exact error
         # behavior (check_applicability raises "concept X not found").
-        return _read(s, concept_id, entity_type, entity_id, dates,
-                     source=source, all_sources=all_sources)
+        return _read_envelope(s, cid, _read(
+            s, concept_id, entity_type, entity_id, dates,
+            source=source, all_sources=all_sources), source=source)
     finally:
         s.close()
 
 
 MAX_SERIES_ROWS = 5000
+
+#: Warning codes a read envelope may carry (change: uniform-data-read-envelope).
+WARNING_CODES = frozenset({
+    "fell_back_from_ranked", "partial_coverage", "fill_failed",
+    "vintage_unavailable", "empty_window", "source_override_unknown",
+})
+
+
+def _envelope(session, concept_id, points, *, gaps=None, fill_failed=False,
+              vintage=None, source_pin=None) -> dict:
+    """Top-level read envelope (OpenBB OBBject shape): ``provider`` /
+    ``warnings`` / ``metadata``.
+
+    Every warning is derived from the actual read (aggregated sources, the
+    concept's real ``source_rankings``, the gaps this call found), never
+    hardcoded — a complete read from the top-ranked source carries none.
+    """
+    from fd_open_data_mcp.fetch.cache import _source_order
+
+    points = points or []
+    sources = sorted({p.get("source_used") for p in points if p.get("source_used")})
+    warnings: list[dict] = []
+    # A pinned read is an explicit caller choice, not a ranked fallback.
+    if isinstance(concept_id, int) and not source_pin:
+        order = _source_order(session, concept_id)
+        if order:
+            preferred = min(order, key=order.get)
+            deviated = [s for s in sources if order.get(s, -1) != 0]
+            if deviated:
+                warnings.append({"code": "fell_back_from_ranked",
+                                 "preferred": preferred, "used": deviated})
+    # An empty window is its own fact; don't also call it "partial".
+    if gaps and points:
+        warnings.append({"code": "partial_coverage", "gaps": list(gaps)})
+    if fill_failed:
+        warnings.append({"code": "fill_failed"})
+    if vintage is not None:
+        unavailable = ((vintage.get("batch_unreplayable") or 0)
+                       + (vintage.get("vintage_unavailable") or 0))
+        if unavailable:
+            warnings.append({"code": "vintage_unavailable", "count": unavailable})
+    if not points:
+        warnings.append({"code": "empty_window"})
+    if source_pin and source_pin not in sources:
+        warnings.append({"code": "source_override_unknown", "source": source_pin})
+
+    provider = sources[0] if len(sources) == 1 else ("mixed" if sources else None)
+    out = {
+        "provider": provider,
+        "warnings": warnings,
+        "metadata": {"as_of": datetime.now(timezone.utc).isoformat(),
+                     "coverage_gaps": list(gaps or [])},
+    }
+    if len(sources) > 1:
+        out["providers"] = sources
+    if vintage is not None:
+        out["metadata"]["vintage"] = vintage
+    return out
+
+
+def _read_envelope(session, concept_id, rows, *, source=None,
+                   gaps=None, fill_failed=False, vintage=None) -> dict:
+    """The ``read`` result object: existing rows under ``points`` plus the
+    envelope. Successful rows are counted; error rows are kept as points."""
+    out = {"count": sum(1 for r in rows if not r.get("error")), "points": rows}
+    out.update(_envelope(session, concept_id, rows, gaps=gaps,
+                         fill_failed=fill_failed, vintage=vintage,
+                         source_pin=source))
+    return out
 
 
 @mcp.tool(annotations=annotations_for("read_series"))
@@ -1600,6 +1676,8 @@ def read_series(concept_id: int | str, entity_type: str | None = None,
                     )
                     if resolved:
                         scoping.record_hit(s, resolved["name"], out.get("count", 0))
+                    if not out.get("error"):
+                        out.update(_envelope(s, None, out.get("points") or []))
                     return out
             if concept is None:
                 cid = concept_id  # neither local nor registry: local error behavior
@@ -1651,6 +1729,7 @@ def read_series(concept_id: int | str, entity_type: str | None = None,
                 )
             if resolved:
                 scoping.record_hit(s, resolved["name"], out["count"])
+            out.update(_envelope(s, cid, out["points"], vintage=asof["vintage"]))
             return out
         if fill_gaps:
             from fd_open_data_mcp.fetch.gapfill import fill_gaps as _fill
@@ -1682,6 +1761,8 @@ def read_series(concept_id: int | str, entity_type: str | None = None,
                                f"recent {MAX_SERIES_ROWS} — narrow the window for the rest")
             if resolved:
                 scoping.record_hit(s, resolved["name"], len(points))
+            out.update(_envelope(s, cid, kept_points, gaps=filled["gaps"],
+                                 fill_failed=filled["fill_failed"]))
             return out
 
         truncated = len(rows) > MAX_SERIES_ROWS
@@ -1806,6 +1887,13 @@ def read_series(concept_id: int | str, entity_type: str | None = None,
             out["note"] = " | ".join(notes)
         if resolved:
             scoping.record_hit(s, resolved["name"], len(points))
+        # partial_coverage uses the computed interval gaps when available;
+        # otherwise the excluded-date gaps already in `out`.
+        _cov = out.get("coverage") or {}
+        _gaps = _cov.get("missing")
+        if _gaps is None:
+            _gaps = out.get("gaps")
+        out.update(_envelope(s, cid, points, gaps=_gaps))
         return out
     finally:
         s.close()

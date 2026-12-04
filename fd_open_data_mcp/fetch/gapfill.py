@@ -358,7 +358,8 @@ def _read(
     rows = read_cache_range(session, concept_id, entity_type, entity_id, start, end)
     return [
         {"date": r.date, "value": _dispatch._coerce_value(r.value),
-         "unit": r.unit, "source_used": r.source_used}
+         "unit": r.unit, "source_used": r.source_used,
+         "granularity": r.granularity}
         for r in rows
     ]
 
