@@ -114,15 +114,25 @@ def _shard_alias_rows(session: Session, alias_ids: set[int]) -> dict:
     """
     if not alias_ids:
         return {}
-    ids = "(" + ",".join(str(int(i)) for i in sorted(alias_ids)) + ")"
+    # One IN list of all 3,406 ids makes the compressed shard planner expand an
+    # OR over every id for every chunk (~855k terms); xinru3's 2.3GiB container
+    # gets OOM-killed and the probe can never verify it. Chunking the id list
+    # keeps each plan bounded; the sum is the same count.
+    sorted_ids = sorted(int(i) for i in alias_ids)
     out: dict = {}
     for name in _shard_tables(session):
         try:
             if session.get_bind().dialect.name == "postgresql":
                 session.execute(text("SET statement_timeout = '120000'"))
-            n = session.execute(text(
-                f"SELECT count(*) FROM {name} WHERE entity_id IN {ids}")).scalar()
-            out[name] = int(n or 0)
+            total = 0
+            for start in range(0, len(sorted_ids), 100):
+                ids = "(" + ",".join(
+                    str(i) for i in sorted_ids[start:start + 100]) + ")"
+                total += int(session.execute(text(
+                    f"SELECT count(*) FROM {name} WHERE entity_type='stock' "
+                    f"AND entity_id IN {ids}"
+                )).scalar() or 0)
+            out[name] = total
         except Exception as exc:  # noqa: BLE001 - unknown is NOT green
             try:
                 session.rollback()

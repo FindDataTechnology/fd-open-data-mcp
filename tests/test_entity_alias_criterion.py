@@ -88,9 +88,11 @@ def test_shard_alias_rows_turn_probe_red(session, tmp_path):
     baseline = tmp_path / "baseline.json"
     assert mod.check(session, baseline, update=True)["ok"] is True
 
-    session.execute(text("CREATE TABLE ft_sem_obs_test (entity_id INTEGER)"))
-    session.execute(text("INSERT INTO ft_sem_obs_test (entity_id) VALUES (:a)"),
-                    {"a": alias_id})
+    session.execute(text(
+        "CREATE TABLE ft_sem_obs_test (entity_id INTEGER, entity_type TEXT)"))
+    session.execute(text(
+        "INSERT INTO ft_sem_obs_test (entity_id, entity_type) VALUES (:a, 'stock')"),
+        {"a": alias_id})
     session.commit()
 
     red = mod.check(session, baseline, update=False)
