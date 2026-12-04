@@ -317,12 +317,20 @@ def scan_once(session: Session, now: dt.datetime | None = None) -> dict:
     # 3. batch all new events into ONE message (ServerChan rate-limit aware)
     n_total = (len(new_failed) + len(new_refused) + len(new_zero_yield)
                + len(new_stale) + len(new_credential) + len(new_surface))
+    delivered = True
     if n_total > 0:
         title, body = _format_message(new_failed, new_refused, new_zero_yield,
                                       new_stale, new_credential, new_surface)
-        notifier.send(title, body, level="error")
-        summary["notified"] = True
-        # mark only AFTER a send attempt so a sink outage doesn't drop alerts
+        # Only a real delivery counts: a sink outage (missing token, 429, network)
+        # must not mark the events alerted, or the next 7 days stay silent.
+        delivered = bool(notifier.send(title, body, level="error"))
+        summary["notified"] = delivered
+        if not delivered:
+            summary["notify_failed"] = True
+            logger.warning(
+                "alert delivery failed — leaving %d event(s) unmarked for retry "
+                "and not advancing the watermark", n_total)
+    if delivered:
         for rec in new_failed + new_refused + new_zero_yield:
             state.mark_alerted(rec["run_id"], rec["event"])
         for rec in new_stale:
@@ -335,7 +343,7 @@ def scan_once(session: Session, now: dt.datetime | None = None) -> dict:
                                ttl_sec=_CREDENTIAL_REMIND_SEC)
 
     # 4. advance the watermark to the newest terminal run covered
-    if terminal:
+    if terminal and delivered:
         newest = max((r.finished_at or r.started_at) for r, _ in terminal)
         if newest.tzinfo is None:
             newest = newest.replace(tzinfo=dt.timezone.utc)

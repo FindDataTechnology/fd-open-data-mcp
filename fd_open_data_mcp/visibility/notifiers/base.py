@@ -14,10 +14,11 @@ class Notifier(Protocol):
     """A push-notification sink.
 
     ``send`` MUST NOT raise on a delivery failure — the watcher must stay
-    healthy and keep advancing its watermark even when a sink is down. A sink
-    that cannot deliver (missing token, network, bad config) logs and no-ops.
+    healthy. It MUST report whether the message was actually delivered: a sink
+    that cannot deliver (missing token, network, bad config) logs and returns
+    ``False`` so the caller does not mark the event alerted.
     """
 
-    def send(self, title: str, body: str, *, level: str = "info") -> None: ...
+    def send(self, title: str, body: str, *, level: str = "info") -> bool: ...
 
 

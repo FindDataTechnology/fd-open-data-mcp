@@ -66,7 +66,7 @@ def test_failed_run_alerted_once(session, no_redis, stub_probe, monkeypatch):
             detail="no eligible cluster")
     sent = []
     monkeypatch.setattr(scan, "get_notifier",
-                        lambda: MagicMock(send=lambda title, body, *, level="info": sent.append((title, body))))
+                        lambda: MagicMock(send=lambda title, body, *, level="info": (sent.append((title, body)), True)[1]))
     # patch state dedup to simulate the alerted-set
     alerted = set()
     monkeypatch.setattr(state, "already_alerted", lambda rid, ev: (rid, ev) in alerted)
@@ -86,7 +86,7 @@ def test_already_alerted_skipped(session, no_redis, stub_probe, monkeypatch):
     _mk_run(session, pol, "failed", finished=dt.datetime.now(dt.timezone.utc))
     sent = []
     monkeypatch.setattr(scan, "get_notifier",
-                        lambda: MagicMock(send=lambda title, body, *, level="info": sent.append((title, body))))
+                        lambda: MagicMock(send=lambda title, body, *, level="info": (sent.append((title, body)), True)[1]))
     # simulate this run already alerted as 'failed'
     monkeypatch.setattr(state, "already_alerted", lambda rid, ev: ev == "failed")
     monkeypatch.setattr(state, "mark_alerted", lambda rid, ev: None)
@@ -106,7 +106,7 @@ def test_multiple_failures_batched_into_one_message(session, no_redis, stub_prob
                 detail=f"err {i}")
     sent = []
     monkeypatch.setattr(scan, "get_notifier",
-                        lambda: MagicMock(send=lambda title, body, *, level="info": sent.append((title, body))))
+                        lambda: MagicMock(send=lambda title, body, *, level="info": (sent.append((title, body)), True)[1]))
     monkeypatch.setattr(state, "already_alerted", lambda rid, ev: False)
     monkeypatch.setattr(state, "mark_alerted", lambda rid, ev: None)
 
@@ -122,7 +122,7 @@ def test_refused_classified_separately(session, no_redis, stub_probe, monkeypatc
             detail="refused: estimated 999999 fetches exceeds POLICY_MAX_FETCHES=50000")
     sent = []
     monkeypatch.setattr(scan, "get_notifier",
-                        lambda: MagicMock(send=lambda title, body, *, level="info": sent.append((title, body))))
+                        lambda: MagicMock(send=lambda title, body, *, level="info": (sent.append((title, body)), True)[1]))
     monkeypatch.setattr(state, "already_alerted", lambda rid, ev: False)
     monkeypatch.setattr(state, "mark_alerted", lambda rid, ev: None)
 
@@ -138,7 +138,7 @@ def test_stale_run_flagged_not_closed(session, no_redis, stub_probe, monkeypatch
     run = _mk_run(session, pol, "running", started=old)
     sent = []
     monkeypatch.setattr(scan, "get_notifier",
-                        lambda: MagicMock(send=lambda title, body, *, level="info": sent.append((title, body))))
+                        lambda: MagicMock(send=lambda title, body, *, level="info": (sent.append((title, body)), True)[1]))
     monkeypatch.setattr(state, "already_alerted", lambda rid, ev: False)
     monkeypatch.setattr(state, "mark_alerted", lambda rid, ev: None)
 
@@ -154,7 +154,7 @@ def test_watermark_advances(session, no_redis, stub_probe, monkeypatch):
     """After a scan covering terminal runs, the watermark is advanced."""
     pol = _mk_policy(session)
     _mk_run(session, pol, "failed", finished=dt.datetime.now(dt.timezone.utc))
-    monkeypatch.setattr(scan, "get_notifier", lambda: MagicMock(send=lambda *a, **k: None))
+    monkeypatch.setattr(scan, "get_notifier", lambda: MagicMock(send=lambda *a, **k: True))
     monkeypatch.setattr(state, "already_alerted", lambda rid, ev: False)
     monkeypatch.setattr(state, "mark_alerted", lambda rid, ev: None)
     advanced = {}
@@ -180,7 +180,7 @@ def test_stalled_run_is_alerted(session, no_redis, stub_probe, monkeypatch):
             detail="stalled: row open 18768s vs the executor ceiling 10800s")
     sent = []
     monkeypatch.setattr(scan, "get_notifier",
-                        lambda: MagicMock(send=lambda title, body, *, level="info": sent.append((title, body))))
+                        lambda: MagicMock(send=lambda title, body, *, level="info": (sent.append((title, body)), True)[1]))
     alerted = set()
     monkeypatch.setattr(state, "already_alerted", lambda rid, ev: (rid, ev) in alerted)
     monkeypatch.setattr(state, "mark_alerted", lambda rid, ev: alerted.add((rid, ev)))
@@ -206,7 +206,7 @@ def test_skipped_run_is_not_alerted(session, no_redis, stub_probe, monkeypatch):
             detail="skipped: open run 2383 (single-flight)")
     sent = []
     monkeypatch.setattr(scan, "get_notifier",
-                        lambda: MagicMock(send=lambda *a, **k: sent.append(a)))
+                        lambda: MagicMock(send=lambda *a, **k: (sent.append(a), True)[1]))
     monkeypatch.setattr(state, "already_alerted", lambda rid, ev: False)
     monkeypatch.setattr(state, "mark_alerted", lambda rid, ev: None)
 
@@ -227,3 +227,46 @@ def test_alert_and_no_signal_vocabularies_cover_the_run_states():
     assert "skipped" in scan.NO_SIGNAL_STATUSES
     # 两档不许重叠：否则同一行既算失败又算无信号
     assert not set(scan.ALERT_STATUSES) & set(scan.NO_SIGNAL_STATUSES)
+
+
+# ── 发送失败不得标记/推进（fix-alert-mark-after-failed-send）──────────────────
+
+
+def test_send_failure_does_not_mark_or_advance(session, no_redis, stub_probe, monkeypatch):
+    """交付失败 ⇒ 事件不标、watermark 不动，下一轮仍会重试。
+
+    旧实现无条件 mark + 推进 ⇒ 这条在旧码上红（marked 非空 / watermark 已动）。
+    """
+    pol = _mk_policy(session, name="fail-send")
+    _mk_run(session, pol, "failed", finished=dt.datetime.now(dt.timezone.utc))
+    marked: list = []
+    advanced: dict = {}
+    monkeypatch.setattr(scan, "get_notifier", lambda: MagicMock(send=lambda *a, **k: False))
+    monkeypatch.setattr(state, "already_alerted", lambda rid, ev: False)
+    monkeypatch.setattr(state, "mark_alerted", lambda *a, **k: marked.append((a, k)))
+    monkeypatch.setattr(state, "set_scan_watermark", lambda ts: advanced.setdefault("ts", ts))
+
+    summary = scan.scan_once(session)
+
+    assert summary["notified"] is False
+    assert summary.get("notify_failed") is True
+    assert marked == [], "交付失败不得 mark_alerted"
+    assert "ts" not in advanced, "交付失败不得推进 watermark"
+
+
+def test_send_success_marks_and_advances(session, no_redis, stub_probe, monkeypatch):
+    """正例：交付成功才 mark + 推进。"""
+    pol = _mk_policy(session, name="ok-send")
+    _mk_run(session, pol, "failed", finished=dt.datetime.now(dt.timezone.utc))
+    marked: list = []
+    advanced: dict = {}
+    monkeypatch.setattr(scan, "get_notifier", lambda: MagicMock(send=lambda *a, **k: True))
+    monkeypatch.setattr(state, "already_alerted", lambda rid, ev: False)
+    monkeypatch.setattr(state, "mark_alerted", lambda *a, **k: marked.append((a, k)))
+    monkeypatch.setattr(state, "set_scan_watermark", lambda ts: advanced.setdefault("ts", ts))
+
+    summary = scan.scan_once(session)
+
+    assert summary["notified"] is True
+    assert marked, "交付成功必须 mark_alerted"
+    assert "ts" in advanced, "交付成功必须推进 watermark"

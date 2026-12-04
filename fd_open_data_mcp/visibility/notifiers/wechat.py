@@ -33,14 +33,15 @@ class ServerChanNotifier:
         self.token = (token or os.environ.get("SCRAW_WATCHER_SCT_TOKEN") or "").strip()
         self.timeout = timeout
 
-    def send(self, title: str, body: str, *, level: str = "info") -> None:
+    def send(self, title: str, body: str, *, level: str = "info") -> bool:
         if not self.token:
             logger.warning(
                 "ServerChan: SCRAW_WATCHER_SCT_TOKEN unset — notification not sent "
-                "(title=%r). Watcher continues; set the token to enable WeChat delivery.",
+                "(title=%r). Degraded: the watcher will retry instead of marking it alerted. "
+                "Set the token to enable WeChat delivery.",
                 title,
             )
-            return
+            return False
         t = (title or "")[:_TITLE_MAX]
         b = (body or "")[:_DES_MAX]
         url = _ENDPOINT.format(token=self.token)
@@ -52,18 +53,23 @@ class ServerChanNotifier:
             # ServerChan returns {"code": 0} on success; non-zero is a delivery fault.
             if payload.get("code") not in (0, None):
                 logger.warning("ServerChan delivery returned non-zero: %s", payload)
-            else:
-                logger.info("ServerChan sent: %s", t)
+                return False
+            logger.info("ServerChan sent: %s", t)
+            return True
         except Exception as e:  # noqa: BLE001 - a sink must never crash the watcher
             logger.warning("ServerChan send failed (title=%r): %s", t, e)
+            return False
 
 
 class NullNotifier:
     """No-op sink (used when ``SCRAW_NOTIFIER`` is unset/unknown).
 
-    Logs the notification so the watcher's stdout still shows what *would* have
-    been pushed — useful for dry-runs and tests.
+    It never delivers, so it reports a degraded failure rather than success:
+    "not configured" must not look like "alerted" (that silently suppresses the
+    event). It logs the message so the watcher's stdout still shows what *would*
+    have been pushed — useful for dry-runs and tests.
     """
 
-    def send(self, title: str, body: str, *, level: str = "info") -> None:
-        logger.info("[null-notifier] %s\n%s", title, body)
+    def send(self, title: str, body: str, *, level: str = "info") -> bool:
+        logger.warning("[null-notifier] DEGRADED (no sink configured): %s\n%s", title, body)
+        return False

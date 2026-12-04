@@ -16,6 +16,10 @@ def test_send_posts_to_sctapi(monkeypatch):
     class _Resp:
         def read(self):
             return json.dumps({"code": 0}).encode()
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            return False
 
     def fake_urlopen(req, timeout=None):
         captured["url"] = req.full_url
@@ -25,7 +29,7 @@ def test_send_posts_to_sctapi(monkeypatch):
 
     monkeypatch.setattr(wechat.urllib.request, "urlopen", fake_urlopen)
     n = wechat.ServerChanNotifier(token="TESTTOKEN")
-    n.send("🚨 CRAWL FAILURE", "body line 1\nbody line 2")
+    assert n.send("🚨 CRAWL FAILURE", "body line 1\nbody line 2") is True
 
     assert captured["url"] == "https://sctapi.ftqq.com/TESTTOKEN.send"
     assert captured["method"] == "POST"
@@ -40,6 +44,10 @@ def test_send_truncates_title_and_body(monkeypatch):
     class _Resp:
         def read(self):
             return json.dumps({"code": 0}).encode()
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            return False
 
     def fake_urlopen(req, timeout=None):
         captured["data"] = req.data.decode()
@@ -49,7 +57,7 @@ def test_send_truncates_title_and_body(monkeypatch):
     n = wechat.ServerChanNotifier(token="T")
     long_title = "X" * 200
     long_body = "Y" * 50_000
-    n.send(long_title, long_body)
+    assert n.send(long_title, long_body) is True
 
     # urllib.parse.urlencode puts title=...&des=...
     parts = dict(p.split("=", 1) for p in captured["data"].split("&"))
@@ -57,11 +65,10 @@ def test_send_truncates_title_and_body(monkeypatch):
     assert len(parts["des"]) <= 32_000
 
 
-def test_missing_token_does_not_crash(caplog):
-    """No token → log + no-op, never raise (the watcher must stay healthy)."""
+def test_missing_token_reports_failure(caplog):
+    """No token → log + return False (never raise; not delivered ⇒ not alerted)."""
     n = wechat.ServerChanNotifier(token="")
-    # should not raise
-    n.send("title", "body")
+    assert n.send("title", "body") is False
 
 
 def test_transport_error_does_not_crash(monkeypatch):
@@ -71,11 +78,29 @@ def test_transport_error_does_not_crash(monkeypatch):
 
     monkeypatch.setattr(wechat.urllib.request, "urlopen", boom)
     n = wechat.ServerChanNotifier(token="T")
-    # should not raise
-    n.send("title", "body")
+    assert n.send("title", "body") is False
 
 
-def test_null_notifier_logs():
-    """NullNotifier.send logs the message (dry-run / unknown-sink fallback)."""
+def test_null_notifier_reports_degraded(caplog):
+    """NullNotifier never delivers ⇒ returns False and logs DEGRADED."""
+    import logging
     n = wechat.NullNotifier()
-    n.send("title", "body")  # should not raise
+    with caplog.at_level(logging.WARNING):
+        assert n.send("title", "body") is False
+    assert "DEGRADED" in caplog.text
+
+
+def test_nonzero_code_reports_failure(monkeypatch):
+    """ServerChan accepts the POST but reports a delivery fault (code!=0) → False."""
+    class _Resp:
+        def read(self):
+            return json.dumps({"code": 40001, "message": "bad token"}).encode()
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            return False
+
+    monkeypatch.setattr(wechat.urllib.request, "urlopen",
+                        lambda req, timeout=None: _Resp())
+    n = wechat.ServerChanNotifier(token="T")
+    assert n.send("title", "body") is False
