@@ -27,7 +27,7 @@ pytestmark = pytest.mark.skipif(
 
 def test_full_pipeline(session, monkeypatch):
     df = pd.DataFrame({"日期": ["2024-07-26"], "收盘": [1850.0]})
-    monkeypatch.setattr(instr_mod, "run_upstream", lambda s, c, p: df)
+    monkeypatch.setattr(instr_mod, "run_upstream", lambda s, c, p, **kw: df)
 
     # 1. import akshare catalog
     import_provider("akshare", session)

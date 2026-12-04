@@ -45,7 +45,7 @@ def test_generate_schedules(session):
 def test_refresh_concept_success(session, monkeypatch):
     cid, _ = _setup_price_close(session)
     df = pd.DataFrame({"日期": ["2024-07-26"], "收盘": [1850.0]})
-    monkeypatch.setattr(instr_mod, "run_upstream", lambda s, c, p: df)
+    monkeypatch.setattr(instr_mod, "run_upstream", lambda s, c, p, **kw: df)
     r = refresh_concept(session, cid, "stock", 1, "2024-07-26")
     assert r["status"] == "success"
     assert session.query(Execution).filter_by(concept_id=cid, status="success").first() is not None
@@ -56,7 +56,7 @@ def test_refresh_concept_success(session, monkeypatch):
 def test_refresh_concept_failure(session, monkeypatch):
     cid, _ = _setup_price_close(session)
 
-    def _fail(s, c, p):
+    def _fail(s, c, p, **kw):
         raise dispatch_mod.FetchError("boom")
 
     monkeypatch.setattr(instr_mod, "run_upstream", _fail)
@@ -70,7 +70,7 @@ def test_run_schedule(session, monkeypatch):
     generate_schedules(session)
     sched = session.query(Schedule).filter_by(concept_id=cid).first()
     df = pd.DataFrame({"日期": ["2024-07-26"], "收盘": [1850.0]})
-    monkeypatch.setattr(instr_mod, "run_upstream", lambda s, c, p: df)
+    monkeypatch.setattr(instr_mod, "run_upstream", lambda s, c, p, **kw: df)
     refresh_concept(session, cid, "stock", 1, "2024-07-26")  # cache an obs
     r = run_schedule(session, sched.id)
     assert r["schedule_id"] == sched.id

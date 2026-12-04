@@ -123,7 +123,7 @@ def test_403_opens_circuit_then_rotates_to_next_proxy(
     fw = _FakeForwarder([1, 2])
     monkeypatch.setattr("fd_open_data_mcp.proxy.injection.proxy_client", fw)
 
-    def fake_run(source, command, params):
+    def fake_run(source, command, params, **kwargs):
         raise FetchError("403 forbidden", status_code=403,
                          response_text="forbidden")
 
@@ -163,7 +163,7 @@ def test_transient_timeouts_open_circuit_without_touching_fail_streak(
     fw = _FakeForwarder([1])
     monkeypatch.setattr("fd_open_data_mcp.proxy.injection.proxy_client", fw)
 
-    def fake_run(source, command, params):
+    def fake_run(source, command, params, **kwargs):
         raise FetchError("RemoteDisconnected('Remote end closed connection')")
 
     monkeypatch.setattr(instr_mod, "run_upstream", fake_run)
@@ -205,7 +205,7 @@ def test_probe_classifies_403_as_ban_not_transient(
     session.commit()
     proxy = session.query(Proxy).first()
 
-    def fake_run(source, command, params):
+    def fake_run(source, command, params, **kwargs):
         raise FetchError("403 forbidden", status_code=403,
                          response_text="forbidden")
 
@@ -230,7 +230,7 @@ def test_yahoo_finance_429_classified_ban_via_yfinance_fallback(
     fw = _FakeForwarder([1])
     monkeypatch.setattr("fd_open_data_mcp.proxy.injection.proxy_client", fw)
 
-    def fake_run(source, command, params):
+    def fake_run(source, command, params, **kwargs):
         raise FetchError("429 too many requests", status_code=429,
                          response_text="too many requests")
 
@@ -272,7 +272,7 @@ def test_permanent_failure_issues_one_call_and_touches_no_circuit(
 
     calls: list[tuple] = []
 
-    def fake_run(source, command, params):
+    def fake_run(source, command, params, **kwargs):
         calls.append((source, command))
         raise FetchError("akshare has no callable option_czce_hist")
 
@@ -306,7 +306,7 @@ def test_permanent_failure_records_exactly_one_fetch_log_row(
     monkeypatch.setattr("fd_open_data_mcp.proxy.injection.proxy_client", fw)
     monkeypatch.setattr(
         instr_mod, "run_upstream",
-        lambda source, command, params: (_ for _ in ()).throw(
+        lambda source, command, params, **kw: (_ for _ in ()).throw(
             FetchError("akshare has no callable option_czce_hist")))
 
     with pytest.raises(FetchError):
@@ -330,7 +330,7 @@ def test_transient_failure_still_retries_and_touches_the_circuit(
 
     calls: list[int] = []
 
-    def fake_run(source, command, params):
+    def fake_run(source, command, params, **kwargs):
         calls.append(1)
         raise FetchError("RemoteDisconnected('Remote end closed connection')")
 

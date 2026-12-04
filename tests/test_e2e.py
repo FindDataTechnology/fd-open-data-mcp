@@ -41,7 +41,7 @@ def test_read_dispatches_then_caches(session, monkeypatch):
     df = pd.DataFrame({"日期": ["2024-07-26"], "收盘": [1850.0]})
     calls = []
 
-    def fake_run(source, command, params):
+    def fake_run(source, command, params, **kwargs):
         calls.append((source, command, params))
         return df
 
@@ -75,7 +75,7 @@ def test_read_failover_on_primary_failure(session, monkeypatch):
 
     df = pd.DataFrame({"日期": ["2024-07-26"], "Close": [1850.0]})
 
-    def fake_run(source, command, params):
+    def fake_run(source, command, params, **kwargs):
         if source == "akshare":
             raise dispatch_mod.FetchError("429")
         return df
