@@ -99,6 +99,27 @@ def test_read_all_sources_union(session):
     assert [r.value for r in rows] == ["13"]
 
 
+def test_read_all_sources_dedupes_same_point(session):
+    """bare+alias holding the same (date, source) must not double-report."""
+    bare, alias = _twin(session)
+    c = _concept(session)
+    _obs(session, c, alias.id, "2025-12-31", "13")
+    _obs(session, c, bare.id, "2025-12-31", "13")
+    rows = read_cache_all(session, c, "stock", bare.id, "2025-12-31")
+    assert len(rows) == 1
+
+
+def test_list_entities_hides_deprecated_alias(session):
+    from fd_open_data_mcp.server import list_entities
+
+    bare, alias = _twin(session)
+    alias.metadata_json = {"deprecated": True}
+    session.commit()
+    rows = list_entities("stock")["rows"]
+    ids = {r["id"] for r in rows}
+    assert bare.id in ids and alias.id not in ids
+
+
 def test_range_read_union(session):
     bare, alias = _twin(session)
     c = _concept(session)

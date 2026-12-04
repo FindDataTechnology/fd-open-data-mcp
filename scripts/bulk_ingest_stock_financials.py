@@ -192,12 +192,14 @@ def load_stock_identifiers(engine) -> list[tuple[str, int]]:
             "FROM entity_source_identifiers esi "
             "JOIN entities e ON e.id = esi.entity_id "
             "WHERE esi.entity_type=:et AND esi.source=:src AND e.entity_type=:et "
-            "ORDER BY esi.entity_id"
+            "ORDER BY (e.code LIKE '%#%'), esi.entity_id"
         ), {"et": ENTITY_TYPE, "src": SOURCE}).all()
     out = []
+    seen: set[str] = set()
     for r in rows:
         code = str(r[0]).strip()
-        if _em_symbol(code) is not None:
+        if _em_symbol(code) is not None and code not in seen:
+            seen.add(code)  # bare-code entity first; never double-process a twin
             out.append((code, r[1]))
     return out
 

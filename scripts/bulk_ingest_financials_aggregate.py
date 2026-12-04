@@ -178,7 +178,8 @@ def load_code_map(engine) -> dict[str, int]:
         rows = c.execute(text(
             "SELECT i.identifier, i.entity_id FROM entity_source_identifiers i "
             "JOIN entities e ON e.id = i.entity_id "
-            "WHERE i.entity_type=:et AND i.source=:src AND e.entity_type=:et"
+            "WHERE i.entity_type=:et AND i.source=:src AND e.entity_type=:et "
+            "ORDER BY (e.code LIKE '%#%'), i.entity_id"
         ), {"et": ENTITY_TYPE, "src": SOURCE}).all()
     out: dict[str, int] = {}
     conflicts = 0

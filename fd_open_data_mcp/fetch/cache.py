@@ -396,8 +396,17 @@ def read_cache_all(
                        entity_ids=ids)
     if len(rows) > 1:
         order = _source_order(session, concept_id)
-        rows = sorted(rows, key=lambda o: (order.get(o.source_used or "", len(order)),
-                                           o.source_used or "", o.date, o.id or 0))
+        # Alias union: the same (date, granularity, source) may exist on both the
+        # bare entity and its alias. Keep one row per point/source (freshest wins)
+        # so all_sources does not report duplicates.
+        best: dict[tuple, object] = {}
+        for r in rows:
+            key = (r.date, getattr(r, "granularity", None) or "day", r.source_used)
+            cur = best.get(key)
+            if cur is None or _prefer([r, cur], concept_id, order) is r:
+                best[key] = r
+        rows = sorted(best.values(), key=lambda o: (order.get(o.source_used or "", len(order)),
+                                                    o.source_used or "", o.date, o.id or 0))
     return rows
 
 

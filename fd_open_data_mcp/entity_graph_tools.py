@@ -14,6 +14,17 @@ from fd_open_data_mcp import db as dbmod
 from fd_open_data_mcp.entities.resolver import anchors_by_entity, entity_anchors
 
 
+def _not_deprecated_sql(session) -> str:
+    """Dialect-aware predicate hiding entities marked ``metadata.deprecated``.
+
+    SQLite's ``->>`` returns an integer for JSON true while Postgres returns
+    text ``'true'``, so one literal cannot serve both.
+    """
+    if session.get_bind().dialect.name == "sqlite":
+        return "COALESCE(json_extract(metadata_json,'$.deprecated'),0) = 0"
+    return "COALESCE(metadata_json->>'deprecated','false') <> 'true'"
+
+
 def list_entities(
     entity_type: str,
     limit: int = 100,
@@ -34,10 +45,11 @@ def list_entities(
 
     try:
         result = session.execute(
-            text("""
+            text(f"""
                 SELECT id, entity_type, code, name_en, name_zh, metadata_json
                 FROM entities
                 WHERE entity_type = :entity_type
+                  AND {_not_deprecated_sql(session)}
                 ORDER BY code
                 LIMIT :limit OFFSET :offset
             """),
@@ -82,7 +94,8 @@ def count_entities(entity_type: str) -> int:
     session = db.get_session()
     try:
         return int(session.execute(
-            text("SELECT COUNT(*) FROM entities WHERE entity_type = :entity_type"),
+            text(f"SELECT COUNT(*) FROM entities WHERE entity_type = :entity_type "
+                 f"AND {_not_deprecated_sql(session)}"),
             {"entity_type": entity_type},
         ).scalar() or 0)
     finally:

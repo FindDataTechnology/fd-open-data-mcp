@@ -1,21 +1,26 @@
 """Reversible merge of stock entity alias twins (``code#<id>`` -> bare ``code``).
 
 An obsolete crawler registered some listed companies twice: a bare code and an
-alias ``code#<id>``. Reads already union both sides
-(``fd_open_data_mcp.entities.aliases``); this script moves the stored rows onto
-the bare-code entity in reversible batches.
+alias ``code#<id>``. Reads union both sides (``fd_open_data_mcp.entities.aliases``);
+this script moves the stored rows onto the bare-code entity in reversible batches.
+
+Data-loss guard (rejection 2026-12-04): a row that collides with the bare entity
+is only dropped when its value is **identical** (observation value+unit,
+identifier string, or embedding). Any collision with a different value is kept
+on the alias entity and recorded as ``conflict`` — never deleted. Only aliases
+with no remaining observations and no conflicts are marked deprecated.
 
 Every batch:
-  1. writes a full JSON snapshot of every affected row BEFORE changing anything
-     (the backup a rollback restores from);
-  2. records each moved/dropped row in ``entity_alias_merge_ledger`` with its
-     original entity id;
-  3. never deletes an ``entities`` row — the alias is only marked deprecated in
-     ``metadata_json`` (``deprecated``/``merged_into``/``merge_batch_id``).
+  1. writes a full JSON snapshot of every affected alias row BEFORE changing
+     anything (the backup a rollback restores from);
+  2. classifies every alias row into ``moved`` / ``dropped`` (identical dup) /
+     ``conflict`` (kept) in ``entity_alias_merge_moves`` and mirrors it into
+     ``entity_alias_merge_ledger`` with the original entity id;
+  3. never deletes an ``entities`` row.
 
-Conflict policy is insert-only: when the bare entity already holds the same
-(point, source), the target row wins and the alias duplicate is dropped (the
-snapshot keeps it for rollback).
+Re-running ``--apply`` skips already-deprecated aliases, so batches do not
+double-process. Shard foreign tables are NOT migrated (known gap): the result
+reports ``shard_alias_rows`` and the read union already resolves them.
 
 Usage:
     python scripts/merge_stock_entity_aliases.py --dry-run
@@ -38,12 +43,15 @@ from uuid import uuid4
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine
 
-# (table, id column, entity column, conflict-key columns)
+# (table, id column, entity column, conflict-key columns, identical-value predicate)
 TABLES = (
     ("semantic_observations", "id", "entity_id",
-     ["concept_id", "entity_type", "date", "granularity", "source_used"]),
-    ("entity_source_identifiers", "id", "entity_id", ["entity_type", "source"]),
-    ("entity_embeddings", "id", "entity_id", ["model"]),
+     ["concept_id", "entity_type", "date", "granularity", "source_used"],
+     "COALESCE(t.value,'')=COALESCE(o.value,'') AND COALESCE(t.unit,'')=COALESCE(o.unit,'')"),
+    ("entity_source_identifiers", "id", "entity_id", ["entity_type", "source"],
+     "t.identifier=o.identifier"),
+    ("entity_embeddings", "id", "entity_id", ["model"],
+     "t.embedding=o.embedding"),
 )
 
 DDL = (
@@ -57,6 +65,15 @@ DDL = (
         alias_id BIGINT NOT NULL,
         target_id BIGINT NOT NULL,
         PRIMARY KEY (batch_id, alias_id))""",
+    """CREATE TABLE IF NOT EXISTS entity_alias_merge_moves (
+        batch_id VARCHAR(64) NOT NULL,
+        table_name VARCHAR(64) NOT NULL,
+        row_id BIGINT NOT NULL,
+        column_name VARCHAR(32) NOT NULL,
+        alias_id BIGINT NOT NULL,
+        target_id BIGINT NOT NULL,
+        action VARCHAR(16) NOT NULL,
+        PRIMARY KEY (batch_id, table_name, row_id, column_name))""",
     """CREATE TABLE IF NOT EXISTS entity_alias_merge_ledger (
         batch_id VARCHAR(64) NOT NULL,
         table_name VARCHAR(64) NOT NULL,
@@ -80,20 +97,32 @@ def _now() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
-def _pairs(conn) -> list[dict]:
-    """Alias entity id -> bare-code entity id, for stock twins only.
+def _deprecated(meta) -> bool:
+    if isinstance(meta, str):
+        try:
+            meta = json.loads(meta) if meta else None
+        except ValueError:
+            return False
+    return bool(meta and meta.get("deprecated"))
 
-    Computed in Python so the script runs on SQLite as well as Postgres
-    (``split_part`` is Postgres-only).
+
+def _pairs(conn) -> list[dict]:
+    """Alias -> bare-code target for stock twins not yet merged.
+
+    Deprecated aliases are skipped, so a second ``--apply`` only processes the
+    remaining debt. Grouping is the same base-code rule as the resolver.
     """
     alias = conn.execute(text(
-        "SELECT id, code FROM entities WHERE entity_type = 'stock' AND code LIKE '%#%'"
+        "SELECT id, code, metadata_json FROM entities "
+        "WHERE entity_type='stock' AND code LIKE '%#%'"
     )).all()
     bare = {r[1]: int(r[0]) for r in conn.execute(text(
-        "SELECT id, code FROM entities WHERE entity_type = 'stock' AND code NOT LIKE '%#%'"
+        "SELECT id, code FROM entities WHERE entity_type='stock' AND code NOT LIKE '%#%'"
     )).all()}
     out = []
-    for eid, code in alias:
+    for eid, code, meta in alias:
+        if _deprecated(meta):
+            continue
         base = str(code).split("#", 1)[0]
         if base in bare:
             out.append({"alias_id": int(eid), "target_id": bare[base]})
@@ -110,16 +139,13 @@ def _dump(conn, sql: str) -> list[dict]:
 
 
 def _snapshot(conn, pairs: list[dict], path: Path) -> None:
-    """Full copy of every row this batch will touch, written before any write."""
-    alias_ids = [p["alias_id"] for p in pairs]
+    """Full copy of every alias row this batch may touch, written before any write."""
     data: dict = {"pairs": pairs, "rows": {}}
-    if not alias_ids:
-        data["rows"] = {}
-    else:
-        ids = "(" + ",".join(str(int(i)) for i in alias_ids) + ")"
+    if pairs:
+        ids = "(" + ",".join(str(p["alias_id"]) for p in pairs) + ")"
         data["rows"]["entities"] = _dump(
             conn, f"SELECT id, metadata_json FROM entities WHERE id IN {ids}")
-        for table, _id_col, _ecol, _conf in TABLES:
+        for table, _id_col, _ecol, _conf, _ident in TABLES:
             data["rows"][table] = _dump(
                 conn, f"SELECT * FROM {table} WHERE entity_id IN {ids}")
         data["rows"]["entity_relationships"] = _dump(
@@ -129,16 +155,52 @@ def _snapshot(conn, pairs: list[dict], path: Path) -> None:
     path.write_text(json.dumps(data, default=str, ensure_ascii=False))
 
 
-def _conflict(alias: str, conflict_cols: list[str]) -> str:
-    """SQL predicate: the bare entity already holds the same point/source."""
-    return ("EXISTS (SELECT 1 FROM {tbl} t WHERE t.entity_id=m.target_id"
-            + "".join(f" AND t.{c}={alias}.{c}" for c in conflict_cols) + ")")
+def _classify_moves(conn, batch_id: str, table: str, id_col: str, ecol: str,
+                    conflict: list[str], identical: str) -> None:
+    """Classify every alias row of one table into moved / dropped / conflict.
+
+    ``moved``    target lacks the key               -> move
+    ``dropped``  target has the key with equal value -> safe duplicate, delete
+    ``conflict`` target has the key with different value -> KEEP (record only)
+
+    ``row_number`` keeps at most one ``moved`` row per (target,key); any further
+    alias row with the same target key is kept as a conflict, so a multi-alias
+    target can never violate ``uq_sem_obs``.
+    """
+    keys = " AND ".join(f"t.{c}=o.{c}" for c in conflict)
+    tkey = ", ".join(f"o.{c}" for c in conflict)
+    sql = f"""
+        WITH cand AS (
+            SELECT o.{id_col} AS row_id, o.{ecol} AS alias_id, m.target_id,
+                   CASE
+                     WHEN NOT EXISTS (SELECT 1 FROM {table} t
+                                      WHERE t.entity_id=m.target_id AND {keys})
+                       THEN 'moved'
+                     WHEN EXISTS (SELECT 1 FROM {table} t
+                                  WHERE t.entity_id=m.target_id AND {keys} AND {identical})
+                       THEN 'dropped'
+                     ELSE 'conflict'
+                   END AS action,
+                   row_number() OVER (
+                     PARTITION BY m.target_id, {tkey} ORDER BY o.{id_col}) AS rn
+            FROM {table} o
+            JOIN entity_alias_merge_map m
+              ON m.alias_id=o.{ecol} AND m.batch_id=:b
+        )
+        INSERT INTO entity_alias_merge_moves
+            (batch_id, table_name, row_id, column_name, alias_id, target_id, action)
+        SELECT :b, '{table}', row_id, '{ecol}', alias_id, target_id,
+               CASE WHEN action='moved' AND rn>1 THEN 'conflict' ELSE action END
+        FROM cand
+    """
+    conn.execute(text(sql), {"b": batch_id})
 
 
 def apply(engine: Engine, snapshot_dir: Path) -> dict:
     batch_id = f"alias-merge-{datetime.now(timezone.utc):%Y%m%d%H%M%S}-{uuid4().hex[:8]}"
     snap_path = snapshot_dir / f"{batch_id}.json"
-    stats = {"batch_id": batch_id, "pairs": 0, "moved": 0, "dropped": 0}
+    stats = {"batch_id": batch_id, "pairs": 0, "moved": 0, "dropped": 0,
+             "conflict": 0, "shard_gap": None}
     with engine.begin() as conn:
         _ensure(conn)
         pairs = _pairs(conn)
@@ -154,65 +216,83 @@ def apply(engine: Engine, snapshot_dir: Path) -> dict:
             "INSERT INTO entity_alias_merge_map (batch_id, alias_id, target_id) "
             f"VALUES {values}"))
 
-        def ledger(table, id_col, ecol, conflict, action, exists: bool):
-            cond = _conflict("o", conflict).format(tbl=table)
-            if not exists:
-                cond = "NOT " + cond
-            sql = (f"INSERT INTO entity_alias_merge_ledger "
-                   f"(batch_id, table_name, row_id, column_name, from_entity_id, "
-                   f"to_entity_id, action) "
-                   f"SELECT :b, '{table}', o.{id_col}, '{ecol}', o.{ecol}, m.target_id, '{action}' "
-                   f"FROM {table} o JOIN entity_alias_merge_map m "
-                   f"ON m.alias_id=o.{ecol} AND m.batch_id=:b WHERE {cond}")
-            conn.execute(text(sql), {"b": batch_id})
-
-        for table, id_col, ecol, conflict in TABLES:
-            cond = _conflict("o", conflict).format(tbl=table)
-            cond_u = _conflict(table, conflict).format(tbl=table)
-            # 1. record + move the points the bare entity does not already hold
-            ledger(table, id_col, ecol, conflict, "moved", exists=False)
+        for table, id_col, ecol, conflict, identical in TABLES:
+            _classify_moves(conn, batch_id, table, id_col, ecol, conflict, identical)
             conn.execute(text(
-                f"UPDATE {table} SET {ecol}=m.target_id "
-                f"FROM entity_alias_merge_map m "
-                f"WHERE m.batch_id=:b AND {table}.{ecol}=m.alias_id AND NOT {cond_u}"),
-                {"b": batch_id})
-            # 2. record + drop the duplicates the bare entity already holds
-            ledger(table, id_col, ecol, conflict, "dropped", exists=True)
+                "INSERT INTO entity_alias_merge_ledger "
+                "(batch_id, table_name, row_id, column_name, from_entity_id, "
+                " to_entity_id, action) "
+                "SELECT batch_id, table_name, row_id, column_name, alias_id, "
+                "       target_id, action FROM entity_alias_merge_moves "
+                "WHERE batch_id=:b AND table_name=:t"), {"b": batch_id, "t": table})
+            conn.execute(text(
+                f"UPDATE {table} SET {ecol}=mv.target_id "
+                f"FROM entity_alias_merge_moves mv "
+                f"WHERE mv.batch_id=:b AND mv.table_name=:t AND mv.action='moved' "
+                f"AND {table}.{id_col}=mv.row_id"), {"b": batch_id, "t": table})
             conn.execute(text(
                 f"DELETE FROM {table} WHERE {id_col} IN ("
-                f"  SELECT o.{id_col} FROM {table} o JOIN entity_alias_merge_map m "
-                f"  ON m.alias_id=o.{ecol} AND m.batch_id=:b WHERE {cond})"),
-                {"b": batch_id})
+                f"  SELECT row_id FROM entity_alias_merge_moves "
+                f"  WHERE batch_id=:b AND table_name=:t AND action='dropped')"),
+                {"b": batch_id, "t": table})
 
-        # Relationships: remap either side; measured 0 alias edges on 2026-12-04.
-        # shortcut: no conflict dedup for edges, upgrade if alias edges appear.
+        # Relationships: measured 0 alias edges on 2026-12-04. Refuse to guess if
+        # any appear, rather than silently dropping a conflicting edge.
+        alias_ids = "(" + ",".join(str(p["alias_id"]) for p in pairs) + ")"
+        edges = conn.execute(text(
+            f"SELECT count(*) FROM entity_relationships WHERE source_id IN {alias_ids} "
+            f"OR target_id IN {alias_ids}")).scalar() or 0
+        if edges:
+            raise RuntimeError(
+                f"{edges} alias relationship rows exist; extend the merge to dedupe "
+                "remapped edges before running (refusing to drop data)")
         for col in ("source_id", "target_id"):
             conn.execute(text(
-                f"INSERT INTO entity_alias_merge_ledger "
-                f"(batch_id, table_name, row_id, column_name, from_entity_id, "
-                f"to_entity_id, action) "
+                f"INSERT INTO entity_alias_merge_moves "
+                f"(batch_id, table_name, row_id, column_name, alias_id, target_id, action) "
                 f"SELECT :b, 'entity_relationships', r.id, '{col}', r.{col}, m.target_id, 'moved' "
                 f"FROM entity_relationships r JOIN entity_alias_merge_map m "
                 f"ON m.alias_id=r.{col} AND m.batch_id=:b"), {"b": batch_id})
             conn.execute(text(
-                f"UPDATE entity_relationships SET {col}=m.target_id "
-                f"FROM entity_alias_merge_map m "
-                f"WHERE m.batch_id=:b AND entity_relationships.{col}=m.alias_id"),
+                f"INSERT INTO entity_alias_merge_ledger "
+                f"(batch_id, table_name, row_id, column_name, from_entity_id, "
+                f" to_entity_id, action) "
+                f"SELECT batch_id, table_name, row_id, column_name, alias_id, target_id, action "
+                f"FROM entity_alias_merge_moves WHERE batch_id=:b AND table_name='entity_relationships' "
+                f"AND column_name='{col}'"), {"b": batch_id})
+            conn.execute(text(
+                f"UPDATE entity_relationships SET {col}=mv.target_id "
+                f"FROM entity_alias_merge_moves mv "
+                f"WHERE mv.batch_id=:b AND mv.table_name='entity_relationships' "
+                f"AND mv.column_name='{col}' AND entity_relationships.id=mv.row_id"),
                 {"b": batch_id})
 
-        # Deprecate the alias entity (never delete the row).
+        # Deprecate only aliases that no longer hold observations or conflicts.
         if conn.dialect.name == "postgresql":
             conn.execute(text(
                 "UPDATE entities e SET metadata_json = "
                 "COALESCE(e.metadata_json, '{}'::jsonb) || jsonb_build_object("
                 "'deprecated', true, 'merged_into', m.target_id, 'merge_batch_id', :b) "
                 "FROM entity_alias_merge_map m "
-                "WHERE m.batch_id=:b AND e.id=m.alias_id"), {"b": batch_id})
+                "WHERE m.batch_id=:b AND e.id=m.alias_id "
+                "AND NOT EXISTS (SELECT 1 FROM semantic_observations o WHERE o.entity_id=m.alias_id) "
+                "AND NOT EXISTS (SELECT 1 FROM entity_alias_merge_moves mv "
+                "                WHERE mv.batch_id=:b AND mv.alias_id=m.alias_id "
+                "                AND mv.action='conflict')"), {"b": batch_id})
         else:
             from fd_open_data_mcp.models import Entity
 
             ent = Entity.__table__
             for p in pairs:
+                left = conn.execute(text(
+                    "SELECT count(*) FROM semantic_observations WHERE entity_id=:a"),
+                    {"a": p["alias_id"]}).scalar() or 0
+                conflicts = conn.execute(text(
+                    "SELECT count(*) FROM entity_alias_merge_moves "
+                    "WHERE batch_id=:b AND alias_id=:a AND action='conflict'"),
+                    {"b": batch_id, "a": p["alias_id"]}).scalar() or 0
+                if left or conflicts:
+                    continue
                 row = conn.execute(ent.select().where(ent.c.id == p["alias_id"])).first()
                 meta = dict(row.metadata_json or {}) if row is not None else {}
                 meta.update({"deprecated": True, "merged_into": p["target_id"],
@@ -225,6 +305,17 @@ def apply(engine: Engine, snapshot_dir: Path) -> dict:
             "WHERE batch_id=:b GROUP BY action"), {"b": batch_id}).all()
         for action, n in counts:
             stats[action] = int(n)
+
+        # Known gap: shard foreign tables are read-union'd but not migrated here.
+        # Counting them means scanning FDW row sets (minutes); record the names
+        # only and let the criterion report the gap.
+        if conn.dialect.name == "postgresql":
+            try:
+                stats["shard_gap"] = [r[0] for r in conn.execute(text(
+                    "SELECT c.relname FROM pg_class c JOIN pg_foreign_table ft "
+                    "ON ft.ftrelid=c.oid WHERE c.relname LIKE 'ft_sem_obs_%'")).all()]
+            except Exception:  # noqa: BLE001 - catalog visibility is best-effort
+                stats["shard_gap"] = "unavailable"
     return stats
 
 
@@ -239,28 +330,22 @@ def rollback(engine: Engine, batch_id: str) -> dict:
             raise SystemExit(f"unknown batch {batch_id}")
         snap = json.loads(Path(batch[0]).read_text())
 
-        # 1. Move every 'moved' row back to its original entity, set-based.
         moved = conn.execute(text(
             "SELECT DISTINCT table_name, column_name FROM entity_alias_merge_ledger "
             "WHERE batch_id=:b AND action='moved'"), {"b": batch_id}).all()
         for table, column in moved:
-            conn.execute(text(
+            result = conn.execute(text(
                 f"UPDATE {table} SET {column}=l.from_entity_id "
                 f"FROM entity_alias_merge_ledger l "
                 f"WHERE l.batch_id=:b AND l.table_name='{table}' "
                 f"AND l.column_name='{column}' AND l.action='moved' "
                 f"AND {table}.id=l.row_id"), {"b": batch_id})
-            stats["restored"] += conn.execute(text(
-                "SELECT count(*) FROM entity_alias_merge_ledger "
-                "WHERE batch_id=:b AND table_name=:t AND action='moved'"),
-                {"b": batch_id, "t": table}).scalar() or 0
+            stats["restored"] += result.rowcount or 0
 
-        # 2. Re-insert every 'dropped' row from the snapshot.
         dropped: dict[str, set[int]] = {}
-        for table, row_id, _c, _f, action in conn.execute(text(
-                "SELECT table_name, row_id, column_name, from_entity_id, action "
-                "FROM entity_alias_merge_ledger WHERE batch_id=:b AND action='dropped'"),
-                {"b": batch_id}).all():
+        for table, row_id in conn.execute(text(
+                "SELECT table_name, row_id FROM entity_alias_merge_ledger "
+                "WHERE batch_id=:b AND action='dropped'"), {"b": batch_id}).all():
             dropped.setdefault(table, set()).add(int(row_id))
         is_pg = conn.dialect.name == "postgresql"
         raw = conn.connection
@@ -291,12 +376,16 @@ def rollback(engine: Engine, batch_id: str) -> dict:
                     [{f"v{i}": v for i, v in enumerate(r.values())} for r in batch])
             stats["reinserted"] += len(batch)
 
-        # 3. Restore the alias entity metadata from the snapshot.
+        # Restore alias metadata only for entities this batch touched.
         from fd_open_data_mcp.models import Entity
 
         ent = Entity.__table__
+        touched = {int(r[0]) for r in conn.execute(text(
+            "SELECT DISTINCT alias_id FROM entity_alias_merge_map WHERE batch_id=:b"),
+            {"b": batch_id}).all()}
         entity_rows = [(r["id"], r.get("metadata_json"))
-                       for r in snap.get("rows", {}).get("entities", [])]
+                       for r in snap.get("rows", {}).get("entities", [])
+                       if int(r["id"]) in touched]
         if entity_rows and is_pg:
             from psycopg2.extras import Json
 

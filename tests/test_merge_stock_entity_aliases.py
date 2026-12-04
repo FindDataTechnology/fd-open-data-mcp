@@ -62,3 +62,34 @@ def test_apply_then_rollback_restores_rows(session, tmp_path):
     assert obs.entity_id == alias_id
     assert session.query(EntitySourceIdentifier).filter_by(entity_id=alias_id).count() == 1
     assert session.get(Entity, alias_id).metadata_json in (None, {})
+
+
+def test_differing_value_is_kept_as_conflict(session, tmp_path):
+    """A collision with a DIFFERENT value must never be deleted (2026-12-04 rejection)."""
+    mod = _load()
+    bare_id, alias_id, concept_id = _seed(session)
+    session.add(SemanticObservation(
+        concept_id=concept_id, entity_type="stock", entity_id=bare_id, date="2025-12-31",
+        granularity="year", value="12", unit="CNY", source_used="akshare",
+        fetched_at=datetime.now(timezone.utc)))
+    session.commit()
+    engine = session.get_bind()
+
+    stats = mod.apply(engine, tmp_path)
+    assert stats["conflict"] == 1 and stats["dropped"] == 0
+    session.expire_all()
+    alias_obs = session.query(SemanticObservation).filter_by(entity_id=alias_id).one()
+    assert alias_obs.value == "13", "differing alias value must survive"
+    assert session.query(SemanticObservation).filter_by(entity_id=bare_id).one().value == "12"
+    # An alias that still holds a conflict is NOT deprecated.
+    assert (session.get(Entity, alias_id).metadata_json or {}).get("deprecated") is not True
+
+
+def test_reapply_skips_deprecated_aliases(session, tmp_path):
+    mod = _load()
+    _bare, alias_id, _c = _seed(session)
+    alias = session.get(Entity, alias_id)
+    alias.metadata_json = {"deprecated": True}
+    session.commit()
+    with session.get_bind().connect() as conn:
+        assert mod._pairs(conn) == []
