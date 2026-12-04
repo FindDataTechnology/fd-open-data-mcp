@@ -55,7 +55,7 @@ pod 已回收`，紧接着一条 `[opaque_reason]`——**重跑救不了它，�
   `fd_open_data_mcp/refresh/reconciler.py`（deadline 关闭时补 detail 位置）、
   `scripts/check_policy_freshness.py`（若 opaque 的判据要跟着收紧）。
 - 数据：一次受控 backfill 写入 `semantic_observations_all`（insert-only，不改历史行）。
-  写前查 `guangzhou-xinru` 大盘水位（86% 满的既定约束）。
+  写前查 `<coordinator-host>` 大盘水位（86% 满的既定约束）。
 - 运维：`docs/astock-daily-increment.md` 增「保留现场」与「进度落盘」两节；`policy 2659` 的
   Job template 参数（如需）在 `crawl-planner` 侧。
 - 下游：`fd-paper-trading` 的 `stale_quote` 会在数据追上后自然放开（不需要改它）；指数族

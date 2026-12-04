@@ -65,7 +65,7 @@ def fake_redis():
 
 def _addr(session, port, exit_ip=None):
     row = Proxy(
-        scheme="http", ip="100.64.0.7", port=port, status="active",
+        scheme="http", ip="192.0.2.7", port=port, status="active",
         label=f"mihomo-{port}", provider="mihomo",
         provider_meta=({"exit_ip": exit_ip} if exit_ip else None),
     )

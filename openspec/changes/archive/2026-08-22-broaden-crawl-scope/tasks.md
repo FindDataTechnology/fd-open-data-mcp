@@ -20,7 +20,7 @@
 ## 4. Rebuild + push the scraw worker image
 
 - [x] 4.1 Commit + push the `scraw-fd-open-data-mcp` Dockerfile/cicd.yml bumps to main → triggers `cicd.yml` build-and-push.
-- [x] 4.2 Confirm the GH Actions run succeeded (image pushed to `23.144.68.246:30880/lawcraw_business/scraw-fd-open-data-mcp:latest`).
+- [x] 4.2 Confirm the GH Actions run succeeded (image pushed to `<retired-registry-host>:30880/<registry-namespace>/scraw-fd-open-data-mcp:latest`).
 - [x] 4.3 Pull-based deploy confirmation: on xinru, the next reconciler tick (≤15 min) or next crawl Job auto-pulls `:latest` (imagePullPolicy: Always). No `kubectl apply` needed. Verify with `sudo kubectl -n scraw get pods` showing the new pod's image digest.
 
 ## 5. Enumerate WDI indicators + seed bindings

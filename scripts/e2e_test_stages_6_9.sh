@@ -19,8 +19,8 @@ log_fail() { echo -e "${RED}[FAIL]${NC} $*"; }
 log_skip() { echo -e "${YELLOW}[SKIP]${NC} $*"; }
 
 # Test configuration
-# Canonical DB: guangzhou-xinru:30432/fd_open_data. From the Mac via SSH tunnel:
-#   ssh -N -L 30432:127.0.0.1:30432 -L 30380:127.0.0.1:30380 ubuntu@134.175.46.69
+# Canonical DB lives on the private coordinator; reach it from the Mac
+# through the documented SSH tunnel on 127.0.0.1:30432.
 export FD_OPEN_DATA_MCP_DATABASE_URL="${FD_OPEN_DATA_MCP_DATABASE_URL:-postgresql://fd:FD_PG_PASSWORD@127.0.0.1:30432/fd_open_data}"
 SCRAYPD_URL="${SCRAYPD_URL:-http://localhost:6800}"
 

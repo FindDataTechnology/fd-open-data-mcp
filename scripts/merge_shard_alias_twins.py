@@ -1,7 +1,7 @@
 """Reversible in-place migration of stock alias twins on a shard database.
 
 `merge_stock_entity_aliases.py` migrated the canonical (master) table. The
-shards (`guangzhou-xinru2/3`) still hold rows keyed by alias entities
+shards still hold rows keyed by alias entities
 (``code#<id>``), so the alias-twin reader reports them as ``shard_ok=false``.
 This script migrates those rows where they live, in reversible batches.
 

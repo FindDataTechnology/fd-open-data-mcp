@@ -244,7 +244,7 @@ def test_shard_endpoint_parses_catalog_options(mod):
         def execute(self, sql, params=None):
             class _R:
                 def fetchone(self_inner):
-                    return (["host=100.64.0.7", "port=30432", "dbname=fd_open_data"],)
+                    return (["host=192.0.2.7", "port=30432", "dbname=fd_open_data"],)
             return _R()
 
         def __enter__(self):
@@ -257,7 +257,7 @@ def test_shard_endpoint_parses_catalog_options(mod):
         def connect(self):
             return _C()
 
-    assert mod.shard_endpoint(_E(), "ft_sem_obs_xinru3") == ("100.64.0.7", 30432)
+    assert mod.shard_endpoint(_E(), "ft_sem_obs_xinru3") == ("192.0.2.7", 30432)
 
 
 def test_assert_shard_reachable_refuses_when_socket_dead(mod, monkeypatch):
@@ -265,7 +265,7 @@ def test_assert_shard_reachable_refuses_when_socket_dead(mod, monkeypatch):
     interruptible by statement_timeout, which is how one COMMIT sat 851s and a
     scheduled job died with "pod reclaimed, no terminal state"."""
     monkeypatch.setattr(mod, "shard_endpoint",
-                        lambda *a, **k: ("100.64.0.7", 30432))
+                        lambda *a, **k: ("192.0.2.7", 30432))
 
     def _dead(addr, timeout=None):
         raise ConnectionRefusedError(61, "Connection refused")

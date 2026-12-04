@@ -29,7 +29,7 @@ class _Cluster:
     id = 3
     name = "aliyun"
     namespace = "scraw"
-    image = "harbor.local/x/scraw-fd-open-data-mcp:latest"
+    image = "registry.example.com/x/scraw-fd-open-data-mcp:latest"
 
 
 def _mk_policy(session, name="d1", **kw) -> CrawlPolicy:

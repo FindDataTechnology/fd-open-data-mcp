@@ -37,7 +37,7 @@ class _Cluster:
         self.namespace = namespace
 
 
-def _client(monkeypatch, token="forged-token"):
+def _client(monkeypatch, token="placeholder-token"):
     """A client whose credential never touches disk — the point is the response."""
     monkeypatch.setattr(
         ClusterK8sClient, "_load",

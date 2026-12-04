@@ -39,7 +39,7 @@
   - 同窗口实测（pod 内）：`24h 分布 {'failed': 3, 'no_op': 3, 'success': 5}` →
     `kpi_snapshot {'running': 0, 'success_rate': 62, 'failures': 3, 'no_signal': 3,
     'unknown': 0}`。改动前同一函数给 45。
-  - 页面实证（走发布入口，不只看函数）：`http://100.64.0.12:31851/panel` →
+  - 页面实证（走发布入口，不只看函数）：`http://<mesh-ip>:31851/panel` →
     `62% | 24h 成功率（可判定）`、`3 | 24h 失败 · 无信号 3`。
     ⚠ 记一个坑：`https://mcp.finddatatech.cloud/panel` 返回的是**网关 SPA**
     （889 字节，`AI Gateway & Registry`）而不是本面板；本面板入口是 Service
