@@ -716,6 +716,14 @@ class CrawlPolicy(Base):
 
 class PolicyRun(Base):
     __tablename__ = "policy_runs"
+    __table_args__ = (
+        # 单飞必须是原子的：启动先 INSERT 一个 running 占位行，只有占位成功者继续
+        # 规划。单靠先 SELECT 再 INSERT，两个同刻触发会都读到「无 open run」→ 双 Job。
+        # 部分唯一索引把这一步变成 DB 级 CAS；NULL policy_id（adhoc）不受约束。
+        Index("uq_policy_runs_one_open", "policy_id", unique=True,
+              postgresql_where=text("status = 'running'"),
+              sqlite_where=text("status = 'running'")),
+    )
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     # panel-ops-console: nullable for ad-hoc (origin='adhoc') runs launched

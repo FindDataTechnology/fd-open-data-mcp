@@ -1181,3 +1181,60 @@ def test_multi_cluster_diagnose_falls_back_to_the_job(monkeypatch):
     assert detail and "BackoffLimitExceeded" in detail
     assert "pod 已回收" not in detail
 
+
+
+# ── 原子单飞占位（fix-reconciler-single-flight-race）─────────────────────────
+
+
+def test_concurrent_trigger_only_one_claims(session, monkeypatch):
+    """同刻两个触发：只有一个能占位，另一个撞唯一索引——不得双 running。
+
+    用 plan_crawl 的调用时机模拟并发窗口：旧实现先 SELECT、在 plan_crawl 里
+    才插入，故这里第二个触发能插入成功 ⇒ 两条 running（旧码红）。新实现先
+    INSERT 占位，第二个触发在唯一索引上冲突 ⇒ 只有一条。
+    """
+    from sqlalchemy.exc import IntegrityError
+    from fd_open_data_mcp import db as dbmod
+
+    cid = _register(session)
+    p = _policy(session, cid)
+    real_plan = reconciler.plan_crawl
+    outcome: dict = {}
+
+    def racing_plan(*a, **k):
+        other = dbmod.get_database().get_session()
+        other.add(PolicyRun(policy_id=p.id, status="running", started_at=NOW))
+        try:
+            other.commit()
+            outcome["second_claim"] = "inserted"
+        except IntegrityError:
+            other.rollback()
+            outcome["second_claim"] = "rejected"
+        finally:
+            other.close()
+        return real_plan(*a, **k)
+
+    monkeypatch.setattr(reconciler, "plan_crawl", racing_plan)
+    result = reconciler.launch_policy(session, p, _FakeLauncher(), now=NOW)
+
+    session.expire_all()
+    running = session.query(PolicyRun).filter_by(policy_id=p.id, status="running").all()
+    assert result["status"] == "launched"
+    assert len(running) == 1, "并发触发不得留下两条 running"
+    assert outcome["second_claim"] == "rejected", "第二个触发必须被原子占位挡住"
+
+
+def test_plan_failure_releases_the_claim(session, monkeypatch):
+    """占位后规划失败 ⇒ 占位标 failed，不留僵尸 running。"""
+    cid = _register(session)
+    p = _policy(session, cid)
+    monkeypatch.setattr(reconciler, "plan_crawl",
+                        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("planner down")))
+
+    with pytest.raises(RuntimeError):
+        reconciler.launch_policy(session, p, _FakeLauncher(), now=NOW)
+
+    session.expire_all()
+    runs = session.query(PolicyRun).filter_by(policy_id=p.id).all()
+    assert [r.status for r in runs] == ["failed"]
+    assert "planner down" in (runs[0].detail or "")

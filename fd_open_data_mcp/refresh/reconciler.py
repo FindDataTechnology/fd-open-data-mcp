@@ -34,6 +34,7 @@ from typing import Optional, Protocol
 
 from croniter import croniter
 from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from zoneinfo import ZoneInfo
 
@@ -1569,6 +1570,7 @@ def _launch_direct(
     policy: CrawlPolicy,
     launcher: Launcher,
     now: dt.datetime,
+    run: PolicyRun,
 ) -> dict:
     """Launch a direct-script policy (non-Scrapy executor).
 
@@ -1578,8 +1580,9 @@ def _launch_direct(
     """
     if not policy.script:
         detail = "refused: direct policy has no script"
-        session.add(PolicyRun(policy_id=policy.id, status="failed",
-                              started_at=now, finished_at=now, detail=detail))
+        run.status = "failed"
+        run.finished_at = now
+        run.detail = detail
         policy.last_run_at = now
         session.commit()
         return {"policy": policy.name, "status": "refused", "reason": detail}
@@ -1587,14 +1590,14 @@ def _launch_direct(
         job_ref, cluster_id = launcher.launch(None, policy)
     except Exception as e:  # noqa: BLE001
         logger.exception("policy %s direct launch failed", policy.name)
-        session.add(PolicyRun(policy_id=policy.id, status="failed",
-                              started_at=now, finished_at=now,
-                              detail=f"launch failed: {e}"))
+        run.status = "failed"
+        run.finished_at = now
+        run.detail = f"launch failed: {e}"
         policy.last_run_at = now
         session.commit()
         return {"policy": policy.name, "status": "refused", "reason": f"launch failed: {e}"}
-    session.add(PolicyRun(policy_id=policy.id, status=_OPEN,
-                          job_ref=job_ref, cluster_id=cluster_id, started_at=now))
+    run.job_ref = job_ref
+    run.cluster_id = cluster_id
     policy.last_run_at = now
     session.commit()
     logger.info("policy %s launched direct job=%s", policy.name, job_ref)
@@ -1620,8 +1623,18 @@ def launch_policy(
     if now.tzinfo is None:
         now = now.replace(tzinfo=dt.timezone.utc)
 
-    blocker = _open_run(session, policy.id)
-    if blocker is not None:
+    # 原子认领：先 INSERT 一条 running 占位行，只有占位成功者才继续规划/派发。
+    # 部分唯一索引 uq_policy_runs_one_open 让并发的第二个触发在 INSERT 时冲突——
+    # 旧实现先 SELECT「无 open run」再规划再插入，两个同刻触发会双双通过，双 Job。
+    run = PolicyRun(policy_id=policy.id, status=_OPEN, started_at=now)
+    session.add(run)
+    try:
+        session.commit()
+    except IntegrityError:
+        session.rollback()
+        blocker = _open_run(session, policy.id)
+        if blocker is None:
+            raise
         # 跳过必须**留痕**，不能只写日志：执行器 pod 会被 ttl/backoff 回收，
         # 等有人来问"昨晚为什么没跑"时，那条日志通常已经不在了
         # （2026-11-13 实测：pod 已回收，kubectl logs 报 timed out waiting for the condition）。
@@ -1641,7 +1654,7 @@ def launch_policy(
     # spider) but keep single-flight, cron, policy_runs tracking, and the
     # MultiClusterLauncher's cluster selection.
     if getattr(policy, "executor", "scrapy") == "direct":
-        return _launch_direct(session, policy, launcher, now)
+        return _launch_direct(session, policy, launcher, now, run)
 
 
     # the crawl window uses the policy's LOCAL calendar day, not UTC's — at 01:00
@@ -1649,13 +1662,22 @@ def launch_policy(
     # today, not UTC yesterday (fix-observation-time-granularity, spec crawl-control-center)
     local_today = now.astimezone(_policy_tz(policy)).date()
     date_range, since_last = build_date_range(policy, local_today)
-    plan = plan_crawl(
-        session, list(policy.concept_ids or []),
-        EntityScope(entity_type=policy.entity_type,
-                    entity_ids=policy.entity_ids),
-        date_range, since_last=since_last,
-        source_filter=policy.source_filter, mode=policy.mode or "per_date",
-    )
+    try:
+        plan = plan_crawl(
+            session, list(policy.concept_ids or []),
+            EntityScope(entity_type=policy.entity_type,
+                        entity_ids=policy.entity_ids),
+            date_range, since_last=since_last,
+            source_filter=policy.source_filter, mode=policy.mode or "per_date",
+        )
+    except Exception as e:  # noqa: BLE001 - release the claim, never leave a zombie running
+        logger.exception("policy %s plan failed", policy.name)
+        run.status = "failed"
+        run.finished_at = now
+        run.detail = f"plan failed: {e}"
+        policy.last_run_at = now
+        session.commit()
+        raise
 
     # A plan that refused every concept is a routing failure, not an empty
     # window: close it as a refusal NOW instead of launching a pod that can
@@ -1663,10 +1685,11 @@ def launch_policy(
     refused_detail = _all_refused_detail(policy.concept_ids, plan.unroutable)
     if refused_detail is not None:
         logger.warning("policy %s %s", policy.name, refused_detail)
-        session.add(PolicyRun(policy_id=policy.id, status="failed",
-                              plan_json=plan.model_dump(mode="json"),
-                              plan_cells=plan.plan_cells, started_at=now,
-                              finished_at=now, detail=refused_detail))
+        run.status = "failed"
+        run.plan_json = plan.model_dump(mode="json")
+        run.plan_cells = plan.plan_cells
+        run.finished_at = now
+        run.detail = refused_detail
         policy.last_run_at = now
         session.commit()
         return {"policy": policy.name, "status": "refused",
@@ -1681,10 +1704,11 @@ def launch_policy(
     )
     if unfinished_detail is not None:
         logger.info("policy %s %s", policy.name, unfinished_detail)
-        session.add(PolicyRun(policy_id=policy.id, status="no_op",
-                              plan_json=plan.model_dump(mode="json"),
-                              plan_cells=plan.plan_cells, started_at=now,
-                              finished_at=now, detail=unfinished_detail))
+        run.status = "no_op"
+        run.plan_json = plan.model_dump(mode="json")
+        run.plan_cells = plan.plan_cells
+        run.finished_at = now
+        run.detail = unfinished_detail
         policy.last_run_at = now
         session.commit()
         return {"policy": policy.name, "status": "skipped",
@@ -1696,7 +1720,7 @@ def launch_policy(
     # becomes the per-item shard size (force still overrides it). auto/job
     # fall through to the existing Job path — existing behavior unchanged.
     if getattr(policy, "launcher", "auto") == "leasing":
-        return _launch_leasing(session, policy, plan, now)
+        return _launch_leasing(session, policy, plan, now, run)
 
     # guardrail: plan-size estimate vs POLICY_MAX_FETCHES (spec crawl-control-center)
     estimate = estimate_fetches(session, plan)
@@ -1704,9 +1728,10 @@ def launch_policy(
         detail = (f"refused: estimated {estimate} fetches exceeds "
                   f"POLICY_MAX_FETCHES={POLICY_MAX_FETCHES} (set force=true to override)")
         logger.warning("policy %s %s", policy.name, detail)
-        session.add(PolicyRun(policy_id=policy.id, status="failed",
-                              plan_json=plan.model_dump(mode="json"),
-                              started_at=now, finished_at=now, detail=detail))
+        run.status = "failed"
+        run.plan_json = plan.model_dump(mode="json")
+        run.finished_at = now
+        run.detail = detail
         policy.last_run_at = now
         session.commit()
         return {"policy": policy.name, "status": "refused", "estimate": estimate,
@@ -1716,18 +1741,18 @@ def launch_policy(
         job_ref, cluster_id = launcher.launch(plan, policy)
     except Exception as e:  # noqa: BLE001 - a broken launcher must not kill the tick
         logger.exception("policy %s launch failed", policy.name)
-        session.add(PolicyRun(policy_id=policy.id, status="failed",
-                              plan_json=plan.model_dump(mode="json"),
-                              started_at=now, finished_at=now,
-                              detail=f"launch failed: {e}"))
+        run.status = "failed"
+        run.plan_json = plan.model_dump(mode="json")
+        run.finished_at = now
+        run.detail = f"launch failed: {e}"
         policy.last_run_at = now
         session.commit()
         return {"policy": policy.name, "status": "refused", "reason": f"launch failed: {e}"}
 
-    session.add(PolicyRun(policy_id=policy.id, status=_OPEN,
-                          plan_json=plan.model_dump(mode="json"),
-                          plan_cells=getattr(plan, "plan_cells", None),
-                          job_ref=job_ref, cluster_id=cluster_id, started_at=now))
+    run.plan_json = plan.model_dump(mode="json")
+    run.plan_cells = getattr(plan, "plan_cells", None)
+    run.job_ref = job_ref
+    run.cluster_id = cluster_id
     policy.last_run_at = now
     session.commit()
     logger.info("policy %s launched job=%s estimate=%d", policy.name, job_ref, estimate)
@@ -1930,7 +1955,7 @@ def _frozen_window(policy: CrawlPolicy, local_today: dt.date) -> str | None:
 
 
 def _launch_leasing(session: Session, policy: CrawlPolicy, plan: CrawlPlan,
-                    now: dt.datetime) -> dict:
+                    now: dt.datetime, run: PolicyRun) -> dict:
     """Split the plan into work items, create ONE parent run, enqueue (4.1/4.3).
 
     The parent policy_run carries the full plan + total cells; the work items
@@ -1942,22 +1967,20 @@ def _launch_leasing(session: Session, policy: CrawlPolicy, plan: CrawlPlan,
     items = split_plan(session, plan, max_cells_per_item=shard_cap)
     if not items:
         # nothing fetchable (empty scope) — record a no-op close, not a failure
-        session.add(PolicyRun(policy_id=policy.id, status="success",
-                              plan_json=plan.model_dump(mode="json"),
-                              started_at=now, finished_at=now,
-                              detail="leasing: empty scope, nothing to enqueue"))
+        run.status = "success"
+        run.plan_json = plan.model_dump(mode="json")
+        run.finished_at = now
+        run.detail = "leasing: empty scope, nothing to enqueue"
         policy.last_run_at = now
         session.commit()
         return {"policy": policy.name, "status": "launched", "items": 0,
                 "note": "empty scope"}
 
-    # parent run first so items can carry its id; job_ref marks it a lease run
-    run = PolicyRun(policy_id=policy.id, status=_OPEN,
-                    plan_json=plan.model_dump(mode="json"),
-                    plan_cells=getattr(plan, "plan_cells", None),
-                    job_ref=f"lease:{policy.id}", started_at=now)
-    session.add(run)
-    session.flush()  # assign run.id
+    # the claimed row IS the parent run; job_ref marks it a lease run
+    run.plan_json = plan.model_dump(mode="json")
+    run.plan_cells = getattr(plan, "plan_cells", None)
+    run.job_ref = f"lease:{policy.id}"
+    session.flush()  # assign run.id if not yet flushed
     queue = lease_queue_for(run.id)
     work_items = [
         WorkItem(item_id=f"{run.id}:{i}", run_id=run.id, policy_id=policy.id,
