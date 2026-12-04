@@ -78,7 +78,7 @@ def test_other_year_still_misses(session):
 
 def test_monthly_hits_within_month_only(session):
     c = _concept(session, "monthly", code="cpi")
-    write_cache(session, c, T, E, "2021-03-01", "101.2", "idx", "cnstats")
+    write_cache(session, c, T, E, "2021-03-01", "101.2", "USD", "cnstats")
 
     assert read_cache(session, c, T, E, "2021-03-28", frequency="monthly") is not None
     assert read_cache(session, c, T, E, "2021-04-01", frequency="monthly") is None

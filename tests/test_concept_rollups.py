@@ -152,14 +152,14 @@ def test_hour_points_never_bucket_on_month(session, concept):
     (concept 2278, 2026-11-06). Hour points are their own timestamp."""
     write_cache_range(session, concept.id, "country", 1,
                       {"2026-10-06T02": 1, "2026-10-06T03": 2,
-                       "2026-10-06T04": 3}, "MWh", "src_a",
+                       "2026-10-06T04": 3}, "CNY", "src_a",
                       granularity="hour")
     cov = _cov(session, concept.id)
     assert cov.rows == 3
     assert cov.coexisting_points == 0
 
     write_cache(session, concept.id, "country", 1, "2026-10-06T02", "9",
-                "MWh", "src_b", granularity="hour")
+                "CNY", "src_b", granularity="hour")
     cov = _cov(session, concept.id)
     assert cov.rows == 3
     assert cov.coexisting_points == 1

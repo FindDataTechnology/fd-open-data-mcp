@@ -123,9 +123,9 @@ def test_series_points_carry_granularity(session):
     from fd_open_data_mcp import server as srv
 
     c = _concept(session, frequency="quarterly", code="gdp.q")
-    write_cache(session, c, T, E, "2026-06-30", "15.62", "%", "polygon",
+    write_cache(session, c, T, E, "2026-06-30", "15.62", "CNY", "polygon",
                 granularity="quarter")
-    write_cache(session, c, T, E, "2026-06-30", "34.63", "%", "polygon",
+    write_cache(session, c, T, E, "2026-06-30", "34.63", "CNY", "polygon",
                 granularity="ytd_h1")
 
     out = srv.read_series(c, T, E, start="2026-01-01", end="2026-12-31")
