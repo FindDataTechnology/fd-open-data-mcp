@@ -111,4 +111,13 @@ class YFinanceDownloadDailyAdapter:
         return None
 
 
+def register_all() -> None:
+    """Register all built-in yfinance adapters (idempotent).
+
+    Called at import time below; also callable from tests to re-populate the
+    registry after a ``_REGISTRY.clear()`` (mirrors akshare.register_all).
+    """
+    register("yfinance", "download_daily", YFinanceDownloadDailyAdapter())
+
+
 register("yfinance", "download_daily", YFinanceDownloadDailyAdapter())

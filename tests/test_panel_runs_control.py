@@ -23,8 +23,8 @@ class _StubLauncher:
         return True
 
 
-def _policy(session) -> CrawlPolicy:
-    p = CrawlPolicy(name="rc", concept_ids=[1], entity_type="stock",
+def _policy(session, name="rc") -> CrawlPolicy:
+    p = CrawlPolicy(name=name, concept_ids=[1], entity_type="stock",
                     date_policy={"mode": "trailing", "days": 1},
                     cron_expr="0 * * * *")
     session.add(p)
@@ -101,9 +101,11 @@ def test_fleet_partial_distinguishes_crashed_from_running(session, monkeypatch):
                 tags=[], capacity=4)
     session.add(c)
     session.commit()
-    p = _policy(session)
-    _open_run(session, p.id, job_ref="jc/j-running", cluster_id=c.id)
-    _open_run(session, p.id, job_ref="jc/j-crashed", cluster_id=c.id)
+    # 单飞：同一 policy 只能有一条 open run，两个不同状态用两个 policy 模拟
+    p_run = _policy(session, name="rc-run")
+    _open_run(session, p_run.id, job_ref="jc/j-running", cluster_id=c.id)
+    p_crash = _policy(session, name="rc-crash")
+    _open_run(session, p_crash.id, job_ref="jc/j-crashed", cluster_id=c.id)
     monkeypatch.setattr(snapshot, "_job_status",
                         lambda cluster, ref: "failed" if "crashed" in ref else "running")
     fleet = snapshot.fleet_health(session)

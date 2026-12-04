@@ -175,6 +175,15 @@ class DataCommonsAdapter:
         return out
 
 
+def register_all() -> None:
+    """Register all built-in datacommons adapters (idempotent).
+
+    Called at import time below; also callable from tests to re-populate the
+    registry after a ``_REGISTRY.clear()`` (mirrors akshare.register_all).
+    """
+    register("datacommons", "get_observation", DataCommonsAdapter())
+
+
 adapter_instance = DataCommonsAdapter()
 register("datacommons", "get_observation", adapter_instance)
 

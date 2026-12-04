@@ -106,7 +106,9 @@ jobs:
       - name: Install package and test dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -e .[dev]
+          # [data] 也要：test_runners 等模块在收集期 import requests（属 data extra），
+          # 只装 [dev] 会 collection error 整片红。
+          pip install -e .[dev,data]
 
       # No out-of-band bootstrap: the chain itself creates registry_entries
       # (0003's guarded section) and the control-plane family (0006) before
@@ -190,3 +192,45 @@ jobs:
 
       - name: Knowledge surface integrity assertions
         run: pytest tests/test_knowledge_surface_integrity.py -v
+
+  # 完整单元套件（原 build-check 只跑 4 个文件，其余从未受门控——真红长期藏在
+  # 收集不到的测试里，2026-12-05 扩到全量后修复了 12 处 test rot）。
+  # network 标记的用例（真实抓取/模型下载）由根 conftest 默认跳过，
+  # 需要时 RUN_NETWORK_TESTS=1 显式开。
+  unit-tests:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        # 同 schema 作业：pgvector 镜像（vector 迁移需要），且给无 PG 的用例一个
+        # 可连的服务，让 test_schema_gate 这类 skipif 探针按设计跳过而不是崩。
+        image: pgvector/pgvector:pg14
+        env:
+          POSTGRES_USER: fdtest
+          POSTGRES_DB: fd_schema_ci
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U fdtest"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      FD_OPEN_DATA_MCP_DATABASE_URL: postgresql+psycopg2://fdtest@localhost:5432/fd_schema_ci
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install package and test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          # [data] 也要：test_runners 等模块在收集期 import requests（属 data extra），
+          # 只装 [dev] 会 collection error 整片红。
+          pip install -e .[dev,data]
+
+      - name: Unit tests (network-marked deselected)
+        run: python -m pytest tests -q -m "not network"

@@ -66,10 +66,23 @@ class _RecordingLauncher(MultiClusterLauncher):
         return (job_ref, _Cluster().id)
 
 
+
+def _claim_run(session, pol, now):
+    """The single-flight claim: production inserts the open run row before
+    _launch_direct; tests must mirror that or the (session, policy, launcher,
+    now, run) signature is unsatisfiable."""
+    run = PolicyRun(policy_id=pol.id, status="running", started_at=now)
+    session.add(run)
+    session.commit()
+    session.refresh(run)
+    return run
+
+
 def test_direct_policy_without_script_is_refused(session):
     pol = _mk_policy(session, "no-script", script=None)
     result = _launch_direct(session, pol, _RecordingLauncher(),
-                            now=dt.datetime.now(dt.timezone.utc))
+                            now=dt.datetime.now(dt.timezone.utc),
+                            run=_claim_run(session, pol, dt.datetime.now(dt.timezone.utc)))
     assert result["status"] == "refused"
     run = session.query(PolicyRun).filter_by(policy_id=pol.id).one()
     assert run.status == "failed"
@@ -85,7 +98,8 @@ def test_direct_policy_launches_and_tracks_run(session, monkeypatch, cluster_row
                      script_args=["--start-year", "2026"])
     launcher = _RecordingLauncher()
     result = _launch_direct(session, pol, launcher,
-                            now=dt.datetime.now(dt.timezone.utc))
+                            now=dt.datetime.now(dt.timezone.utc),
+                            run=_claim_run(session, pol, dt.datetime.now(dt.timezone.utc)))
     assert result["status"] == "launched"
     assert result["executor"] == "direct"
     run = session.query(PolicyRun).filter_by(policy_id=pol.id).one()
@@ -127,7 +141,8 @@ def test_silent_direct_run_classifies_zero_yield(session, monkeypatch, cluster_r
     # job succeeded but the script never reported counters -> zero_yield
     pol = _mk_policy(session, "silent", script="bulk_ingest_fund_nav_daily")
     _launch_direct(session, pol, _RecordingLauncher(),
-                   now=dt.datetime.now(dt.timezone.utc))
+                   now=dt.datetime.now(dt.timezone.utc),
+                   run=_claim_run(session, pol, dt.datetime.now(dt.timezone.utc)))
     run = session.query(PolicyRun).filter_by(policy_id=pol.id).one()
     run.status = "running"  # simulate the reconciler's success probe path
     assert run.rows_attempted is None and run.rows_new is None
@@ -139,7 +154,8 @@ def test_reporting_direct_run_classifies_success(session, monkeypatch, cluster_r
     monkeypatch.setattr(reconciler, "_read_script", lambda p: "# s\n")
     pol = _mk_policy(session, "reporting", script="bulk_ingest_fund_nav_daily")
     _launch_direct(session, pol, _RecordingLauncher(),
-                   now=dt.datetime.now(dt.timezone.utc))
+                   now=dt.datetime.now(dt.timezone.utc),
+                   run=_claim_run(session, pol, dt.datetime.now(dt.timezone.utc)))
     run = session.query(PolicyRun).filter_by(policy_id=pol.id).one()
     run.rows_attempted, run.rows_new = 23897, 23897  # script reported
     assert classify_yield(run) == "success"
