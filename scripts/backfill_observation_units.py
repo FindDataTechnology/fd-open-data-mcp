@@ -71,12 +71,14 @@ RESTORE_SQL = text("""
 QUARANTINE_TABLE = f"semantic_observations_unit_q"
 CREATE_Q = f"""
 CREATE TABLE IF NOT EXISTS {QUARANTINE_TABLE} (
-    id               integer PRIMARY KEY,
+    id               integer NOT NULL,
     concept_id       integer NOT NULL,
     unit_before      varchar,
     declared_unit    varchar NOT NULL,
     batch_id         varchar NOT NULL,
-    quarantined_at   datetime NOT NULL DEFAULT CURRENT_TIMESTAMP
+    quarantined_at   datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    -- 复合主键：同一 obs 可被多次回填/回滚（restore 后再跑），只按 id 做主键第二次会撞。
+    PRIMARY KEY (id, batch_id)
 )
 """
 
