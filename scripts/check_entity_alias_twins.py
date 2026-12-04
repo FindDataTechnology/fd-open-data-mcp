@@ -66,11 +66,19 @@ def check(session: Session, baseline_path: Path | None, update: bool) -> dict:
         if p["alias_id"] not in ids:
             failures.append(p)
 
+    # Structural debt = twins that are still authoritative. A merge batch keeps
+    # the alias row (never deletes it) but marks it deprecated, so the debt
+    # drops as batches run without violating the no-delete rule.
+    deprecated = {int(r[0]) for r in session.execute(text(
+        "SELECT id FROM entities WHERE entity_type='stock' AND code LIKE '%#%' "
+        "AND metadata_json->>'deprecated' = 'true'")).all()}
+    active = [p for p in pairs if p["alias_id"] not in deprecated]
+
     result = {
         "criterion_a": {"alias_only_pairs": len(alias_only),
                         "unreadable": len(failures),
                         "failures": failures[:10]},
-        "criterion_b": {"twins": len(pairs)},
+        "criterion_b": {"twins": len(active), "raw_twins": len(pairs)},
     }
     if baseline_path is not None:
         base = None
@@ -78,12 +86,12 @@ def check(session: Session, baseline_path: Path | None, update: bool) -> dict:
             base = json.loads(baseline_path.read_text()).get("twins")
         if update or base is None:
             baseline_path.parent.mkdir(parents=True, exist_ok=True)
-            baseline_path.write_text(json.dumps({"twins": len(pairs)}))
+            baseline_path.write_text(json.dumps({"twins": len(active)}))
             result["criterion_b"]["baseline"] = "updated"
             grown = False
         else:
             result["criterion_b"]["baseline"] = base
-            grown = len(pairs) > int(base)
+            grown = len(active) > int(base)
         result["criterion_b"]["grown"] = grown
     else:
         grown = False
