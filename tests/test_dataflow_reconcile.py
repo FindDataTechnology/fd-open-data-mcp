@@ -53,7 +53,8 @@ def test_default_reader_empty_when_no_concept(session):
     f = create_data_flow(session, owner_kind="internal", owner_id="t",
                          target={"ref": "no-such-concept"})
     session.commit()
-    assert default_existing_reader(session, f) == []
+    rows, reason = default_existing_reader(session, f)
+    assert rows == [] and reason == "concept_not_found"
 
 
 def _notify_stub(*, message, channels, subject=None, owner_kind=None, owner_id=None):
@@ -107,3 +108,25 @@ def test_reconciler_leaves_yizuo_capable_dashboard_to_chart_refresh(session):
                          notify_fn=_notify_stub, dashboard_update=upd)
     assert [r["flow_id"] for r in out["ran"]] == [flow.id]
     assert calls == []
+
+
+def test_missed_periods_tracked(session):
+    """Reconciler tracks missed periods when elapsed > 2×interval."""
+    f = create_data_flow(session, owner_kind="internal", owner_id="t",
+                         target={"ref": "x"}, cadence="daily")
+    session.commit()
+    # set last_run_at to 3 days ago (3 missed daily rounds)
+    from fd_open_data_mcp.models import DataFlow
+    flow = session.get(DataFlow, f.id)
+    flow.last_run_at = NOW - dt.timedelta(days=3)
+    flow.last_attempt_at = NOW - dt.timedelta(days=3)
+    flow.consecutive_failures = 0
+    session.commit()
+
+    out = reconcile_once(session, now=NOW,
+                         row_reader=lambda fl: [],
+                         notify_fn=_notify_stub)
+    session.refresh(flow)
+    # must have run (due) and tracked missed
+    assert flow.missed >= 2  # at least 2 missed rounds
+    assert flow.last_missed_at is not None

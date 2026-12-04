@@ -1436,7 +1436,11 @@ class DataFlow(Base):
     dashboard_ref = Column(Text)                       # wire artifact/dashboard id (optional)
     status = Column(String(16), nullable=False, default="active",
                     server_default="active")           # active | paused
-    last_run_at = Column(DateTime(timezone=True))
+    last_run_at = Column(DateTime(timezone=True))       # advances only on success
+    last_attempt_at = Column(DateTime(timezone=True))    # every attempt
+    consecutive_failures = Column(Integer, default=0, server_default="0")
+    missed = Column(Integer, default=0, server_default="0")
+    last_missed_at = Column(DateTime(timezone=True))
     last_outcome = Column(Text)
     last_error = Column(Text)
     created_at = Column(DateTime(timezone=True), nullable=False, default=_now,
@@ -1453,6 +1457,10 @@ class DataFlow(Base):
             "delivery_targets": self.delivery_targets or [],
             "dashboard_ref": self.dashboard_ref, "status": self.status,
             "last_run_at": self.last_run_at.isoformat() if self.last_run_at else None,
+            "last_attempt_at": self.last_attempt_at.isoformat() if self.last_attempt_at else None,
+            "consecutive_failures": self.consecutive_failures,
+            "missed": self.missed,
+            "last_missed_at": self.last_missed_at.isoformat() if self.last_missed_at else None,
             "last_outcome": self.last_outcome, "last_error": self.last_error,
             "created_at": self.created_at.isoformat() if self.created_at else None,
             "updated_at": self.updated_at.isoformat() if self.updated_at else None,
