@@ -19,7 +19,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from sqlalchemy import inspect, text
+from sqlalchemy import bindparam, inspect, text
 from sqlalchemy.exc import OperationalError, ProgrammingError
 from sqlalchemy.orm import Session
 
@@ -120,8 +120,13 @@ _LIST_COLUMNS = (
 def list_registry_entries(
     session: Session, status: str | None = None,
     limit: int = 500, offset: int = 0,
+    scope_rules: dict[str, list[str]] | None = None,
 ) -> list[dict[str, Any]]:
     """Page through the WHOLE registry — verified and not — as plain dicts.
+
+    ``scope_rules`` (a resolved scope's ``rules``) is pushed into the SQL
+    WHERE clause so paging happens over the in-scope set: filtering the page
+    after LIMIT would let an out-of-scope first page read as an empty scope.
 
     The parallel enumeration channel behind the tiered-browsing decision
     (ADR-0002): unlike :func:`read_verified_entries` — the catalog/search/
@@ -153,11 +158,32 @@ def list_registry_entries(
         )
     limit = _clamp_limit(limit)
     offset = max(0, int(offset))
-    where = f"WHERE {_STATUS_PREDICATES[status]}" if status else ""
+    clauses: list[str] = []
+    params: dict[str, Any] = {"limit": limit, "offset": offset}
+    binds = []
+    if status is not None:
+        clauses.append(_STATUS_PREDICATES[status])
+    _SCOPE_COLUMNS = {
+        "source_dbs": "source_db",
+        "domains": "domain",
+        "semantic_codes": "semantic_code",
+        "native_codes": "native_code",
+    }
+    if scope_rules:
+        for dim, column in _SCOPE_COLUMNS.items():
+            values = scope_rules.get(dim) or []
+            if values:
+                pname = f"scope_{dim}"
+                clauses.append(f"{column} IN :{pname}")
+                params[pname] = list(values)
+                binds.append(bindparam(pname, expanding=True))
+    where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     sql = text(
         f"SELECT {_LIST_COLUMNS} FROM {REGISTRY_TABLE} {where} "
         "ORDER BY source_db, native_code LIMIT :limit OFFSET :offset"
     )
+    if binds:
+        sql = sql.bindparams(*binds)
     try:
         if not registry_table_exists(session):
             logger.info(
@@ -165,7 +191,7 @@ def list_registry_entries(
                 "returns no entries", REGISTRY_TABLE,
             )
             return []
-        rows = session.execute(sql, {"limit": limit, "offset": offset}).mappings().all()
+        rows = session.execute(sql, params).mappings().all()
     except (OperationalError, ProgrammingError) as exc:
         logger.info(
             "unified registry %r unreadable (%s); enumeration returns no "

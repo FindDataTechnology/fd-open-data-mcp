@@ -470,17 +470,17 @@ def list_registry_entries(
 
     s = _session()
     try:
-        rows = _list(s, status=status, limit=limit, offset=offset)
+        rows = _list(s, status=status, limit=limit, offset=offset,
+                     scope_rules=resolved["rules"] if resolved else None)
     finally:
         s.close()
 
     if resolved is None:
         return rows
     # Scoped cross-source enumeration (indicator-scope D4): the scope's
-    # allow-lists filter the page's rows — every dimension applies, registry
-    # rows carry source_db / native_code / semantic_code / domain. The
-    # payload names the scope so scoped emptiness is explainable, and the
-    # per-(scope, day) hit counters see the call.
+    # allow-lists are pushed into the SQL (page over the in-scope set, not a
+    # post-page filter). The payload still names the scope so scoped emptiness
+    # is explainable, and the per-(scope, day) hit counters see the call.
     return _finish_scoped_search(
         resolved, {"entries": rows, "count": len(rows)}, result_key="entries",
     )
@@ -688,6 +688,19 @@ def add_entity_identifier(entity_type: str, entity_id: int, source: str, identif
 #: 需要全字段时显式 `include_metadata=True`。
 LIST_ENTITIES_MAX_ROWS = 50
 
+#: Hard cap for the search tools' `limit` — the same context-blowup guard as
+#: `LIST_ENTITIES_MAX_ROWS`, but the vector/registry merge returns fat rows.
+MAX_SEARCH_RESULTS = 200
+
+
+def _clamp_tool_limit(limit, default: int, maximum: int) -> int:
+    """Clamp a caller-supplied page size into [1, maximum] (0/negative -> 1)."""
+    try:
+        n = int(limit)
+    except (TypeError, ValueError):
+        return default
+    return max(1, min(n, maximum))
+
 
 @mcp.tool(annotations=annotations_for("list_entities"))
 def list_entities(entity_type: str, limit: int = LIST_ENTITIES_MAX_ROWS,
@@ -705,7 +718,7 @@ def list_entities(entity_type: str, limit: int = LIST_ENTITIES_MAX_ROWS,
     from fd_open_data_mcp.entity_graph_tools import count_entities
     from fd_open_data_mcp.entity_graph_tools import list_entities as _list
 
-    cap = max(1, int(limit or LIST_ENTITIES_MAX_ROWS))
+    cap = _clamp_tool_limit(limit, LIST_ENTITIES_MAX_ROWS, LIST_ENTITIES_MAX_ROWS)
     rows = _list(entity_type, cap, offset)
     if not include_metadata:
         rows = [{k: v for k, v in row.items() if k != "metadata"} for row in rows]
@@ -1001,6 +1014,32 @@ def _finish_scoped_search(resolved: dict | None, out: dict,
     return out
 
 
+#: Ceiling for the scoped-search backfill loop below (rows fetched per page).
+MAX_SCOPED_SEARCH_FETCH = 2000
+
+
+def _scoped_backfill(fetch, resolved: dict | None, limit: int) -> list[dict]:
+    """Return up to ``limit`` in-scope rows, fetching past an out-of-scope head.
+
+    Scope filtering is in memory (the vector backend has no scope predicate),
+    so a fixed top-K can be entirely outside the scope and a scoped client
+    would otherwise see an empty first page and stop. Fetch with a growing
+    window until ``limit`` in-scope rows are found or the corpus is exhausted.
+    Shortcut: exhaustion is inferred from a short fetch (the merge caps at
+    ``n``); upgrade to an SQL scope pushdown if one is ever added.
+    """
+    if resolved is None:
+        return fetch(max(1, limit))
+    from fd_open_data_mcp import scoping
+
+    n = max(1, limit)
+    while True:
+        rows = fetch(n)
+        kept = scoping.filter_result_rows(rows, resolved["rules"])
+        if len(kept) >= limit or len(rows) < n or n >= MAX_SCOPED_SEARCH_FETCH:
+            return kept[:limit]
+        n = min(n * 2, MAX_SCOPED_SEARCH_FETCH)
+
 @mcp.tool(annotations=annotations_for("semantic_search"))
 def semantic_search(
     query: str,
@@ -1026,22 +1065,25 @@ def semantic_search(
     resolved, error = _resolve_scope_for_search(scope)
     if error is not None:
         return error
+    limit = _clamp_tool_limit(limit, 20, MAX_SEARCH_RESULTS)
 
     def run():
-        results = _search(query, entity_type, frequency, limit)
-        # Registry corpus (spec semantic-search「语料覆盖」): verified
-        # registry-only indicators join the ranking; local concepts win
-        # semantic_code collisions. Same binding-aware key as the concept
-        # search — registry entries carry no bindings.
-        registry_hits = search_registry(query, limit)
-        degraded = take_degraded_reason()
-
         def _rank(c):
             sim = c.get("similarity", 0.0)
             return (round(sim / 0.05), 1 if c.get("has_binding") else 0, sim)
 
-        merged = merge_registry_hits(results, registry_hits, limit=limit, key=_rank)
-        out = {"count": len(merged), "results": merged}
+        def fetch(n):
+            results = _search(query, entity_type, frequency, n)
+            # Registry corpus (spec semantic-search「语料覆盖」): verified
+            # registry-only indicators join the ranking; local concepts win
+            # semantic_code collisions. Same binding-aware key as the concept
+            # search — registry entries carry no bindings.
+            registry_hits = search_registry(query, n)
+            return merge_registry_hits(results, registry_hits, limit=n, key=_rank)
+
+        rows = _scoped_backfill(fetch, resolved, limit)
+        degraded = take_degraded_reason()
+        out = {"count": len(rows), "results": rows}
         if degraded:
             # 本地结果仍然有效，故不整单失败；但"registry 没贡献"与"registry
             # 取不到"必须可区分——前者是完整答案，后者是部分答案。
@@ -1076,6 +1118,7 @@ def semantic_search_entities(
         relevance; cached=true marks a TTL-cache hit.
     """
     search = engines.get_entity_search()
+    limit = _clamp_tool_limit(limit, 20, MAX_SEARCH_RESULTS)
 
     def run():
         results = search.search(query, entity_type, limit)
@@ -1117,17 +1160,21 @@ def semantic_search_unified(
     resolved, error = _resolve_scope_for_search(scope)
     if error is not None:
         return error
+    limit = _clamp_tool_limit(limit, 20, MAX_SEARCH_RESULTS)
 
     def run():
-        results = search.search_unified(query, entity_type, limit)
-        # Registry entries merge on the same similarity-descending order
-        # (spec「语料覆盖」); dedupe keeps the local concept on code collisions.
-        registry_hits = search_registry(query, limit)
-        merged = merge_registry_hits(
-            results, registry_hits, limit=limit,
-            key=lambda r: r.get("similarity", 0.0),
-        )
-        return {"count": len(merged), "results": merged}
+        def fetch(n):
+            results = search.search_unified(query, entity_type, n)
+            # Registry entries merge on the same similarity-descending order
+            # (spec「语料覆盖」); dedupe keeps the local concept on code collisions.
+            registry_hits = search_registry(query, n)
+            return merge_registry_hits(
+                results, registry_hits, limit=n,
+                key=lambda r: r.get("similarity", 0.0),
+            )
+
+        rows = _scoped_backfill(fetch, resolved, limit)
+        return {"count": len(rows), "results": rows}
 
     out = cached_search(
         "semantic_search_unified",
@@ -1186,16 +1233,26 @@ def ai_search(
     resolved, error = _resolve_scope_for_search(scope)
     if error is not None:
         return error
+    limit = _clamp_tool_limit(limit, 20, MAX_SEARCH_RESULTS)
 
     def _run():
-        result = _ai_search(query, entity_type, limit, include_values, value_date)
-        # Registry-only indicators ride the concepts list tail so they stay
-        # discoverable even when zero local concepts match (spec「语料覆盖」);
-        # each carries result_type="registry", deduped against concept codes.
-        registry_hits = search_registry(query, limit)
-        result["concepts"] = merge_registry_hits(
-            result.get("concepts", []), registry_hits,
-        )
+        holder: dict = {}
+
+        def fetch(n):
+            result = _ai_search(query, entity_type, n, include_values, value_date)
+            holder["result"] = result
+            # Registry-only indicators ride the concepts list tail so they stay
+            # discoverable even when zero local concepts match (spec「语料覆盖」);
+            # each carries result_type="registry", deduped against concept codes.
+            registry_hits = search_registry(query, n)
+            result["concepts"] = merge_registry_hits(
+                result.get("concepts", []), registry_hits, limit=n,
+            )
+            return result["concepts"]
+
+        concepts = _scoped_backfill(fetch, resolved, limit)
+        result = holder["result"]
+        result["concepts"] = concepts
         return result
 
     out = cached_search(
@@ -2222,12 +2279,9 @@ def _http_asgi():
             # composite's top-level lifespan; the scope is forwarded to the
             # MCP app's own lifespan handling. The panel's coverage-cache
             # refresh loop is RETIRED here (add-data-stream-engine task 2.5):
-            # concept_coverage is maintained incrementally by the write hook.
-            try:
-                await mcp_asgi(scope, receive, send)
-            finally:
-                if task is not None:
-                    task.cancel()
+            # concept_coverage is maintained incrementally by the write hook,
+            # so there is no task to cancel on shutdown.
+            await mcp_asgi(scope, receive, send)
             return
         if (panel_asgi is not None
                 and scope["type"] in ("http", "websocket")

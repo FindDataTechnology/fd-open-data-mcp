@@ -12,8 +12,8 @@ store；被安全闸拒绝的目标落 blocked、零请求。**执行**（真正
 由平台侧的 internal 运行面（dispatcher/runner）消费 crawl_tasks 完成——控制面不
 在执行关键路径。
 
-身份：owner_kind/owner_id 由调用面（registry 网关按登录身份注入 / 或工具参数）
-给出；本模块只校验归属，不臆造身份。
+身份：owner 由部署配置（FD_INTAKE_OWNER_KIND/FD_INTAKE_OWNER_ID）决定；工具参数
+必须与之一致，否则拒绝（共享 bearer 不承载客户身份，不能让调用方自报 owner）。
 """
 from __future__ import annotations
 
@@ -25,6 +25,7 @@ from fd_open_data_mcp.annotations import annotations_for
 from fd_open_data_mcp.db import get_database
 from fd_open_data_mcp.intake import (
     submit_crawl_task, list_crawl_tasks, get_crawl_task, read_crawl_result,
+    resolve_intake_owner, OwnerIdentityError,
 )
 
 logger = logging.getLogger(__name__)
@@ -33,6 +34,13 @@ logger = logging.getLogger(__name__)
 def register_crawl_intake_tools(mcp: FastMCP) -> None:
     def _session():
         return get_database().get_session()
+
+    def _forbidden(owner_kind: str, owner_id: str) -> dict | None:
+        try:
+            resolve_intake_owner(owner_kind, owner_id)
+        except OwnerIdentityError as exc:
+            return {"error": "forbidden", "detail": str(exc)}
+        return None
 
     @mcp.tool(annotations=annotations_for("crawl_request"))
     def crawl_request(
@@ -52,6 +60,9 @@ def register_crawl_intake_tools(mcp: FastMCP) -> None:
         - 用目录里已有源：给 ``source``（源名）
         返回任务快照；被目标安全闸拒绝时 status='blocked' 并带 reason，不产生任何请求。
         """
+        denied = _forbidden(owner_kind, owner_id)
+        if denied:
+            return denied
         s = _session()
         try:
             snap = submit_crawl_task(
@@ -65,8 +76,12 @@ def register_crawl_intake_tools(mcp: FastMCP) -> None:
             s.close()
 
     @mcp.tool(annotations=annotations_for("crawl_tasks"))
-    def crawl_tasks(owner_kind: str, owner_id: str, limit: int = 50) -> list[dict]:
+    def crawl_tasks(owner_kind: str, owner_id: str,
+                    limit: int = 50) -> list[dict] | dict:
         """列出该 owner 名下的抓取任务（按创建时间倒序）。"""
+        denied = _forbidden(owner_kind, owner_id)
+        if denied:
+            return denied
         s = _session()
         try:
             return list_crawl_tasks(s, owner_kind=owner_kind, owner_id=owner_id,
@@ -77,6 +92,9 @@ def register_crawl_intake_tools(mcp: FastMCP) -> None:
     @mcp.tool(annotations=annotations_for("crawl_task"))
     def crawl_task(owner_kind: str, owner_id: str, task_id: int) -> dict:
         """查该 owner 名下某条任务的详情；不属于该 owner 返回 not_found。"""
+        denied = _forbidden(owner_kind, owner_id)
+        if denied:
+            return denied
         s = _session()
         try:
             row = get_crawl_task(s, owner_kind=owner_kind, owner_id=owner_id,
@@ -93,6 +111,9 @@ def register_crawl_intake_tools(mcp: FastMCP) -> None:
         这是抓取产出的调用面：交付时行已持久化，重启不失。只返回该 owner
         自己的任务；他人任务返回 not_found。
         """
+        denied = _forbidden(owner_kind, owner_id)
+        if denied:
+            return denied
         s = _session()
         try:
             return read_crawl_result(s, owner_kind=owner_kind, owner_id=owner_id,

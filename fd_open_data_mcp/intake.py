@@ -9,7 +9,39 @@ MCP/CLI 注册与鉴权接线在其所在产品面；这里给出与传输无关
 """
 from __future__ import annotations
 
+import os
+
 from fd_open_data_mcp.custody import submit_task, resolve_custody
+
+#: The tenant this process serves. A shared bearer carries no caller identity,
+#: so the deployment MUST pin the owner here; the tools then reject any owner
+#: argument that disagrees (fail-closed when unset — never "any owner").
+INTAKE_OWNER_KIND_ENV = "FD_INTAKE_OWNER_KIND"
+INTAKE_OWNER_ID_ENV = "FD_INTAKE_OWNER_ID"
+
+
+class OwnerIdentityError(PermissionError):
+    """The requested owner is not the identity this process is configured for."""
+
+
+def resolve_intake_owner(owner_kind: str, owner_id: str) -> tuple[str, str]:
+    """Bind a caller-supplied owner to the configured tenant identity.
+
+    Returns ``(owner_kind, owner_id)`` when they match; raises
+    :class:`OwnerIdentityError` on mismatch or when no identity is configured.
+    """
+    cfg_kind = os.environ.get(INTAKE_OWNER_KIND_ENV, "").strip()
+    cfg_id = os.environ.get(INTAKE_OWNER_ID_ENV, "").strip()
+    if not cfg_kind or not cfg_id:
+        raise OwnerIdentityError(
+            "intake owner identity is not configured; set "
+            f"{INTAKE_OWNER_KIND_ENV}/{INTAKE_OWNER_ID_ENV} on this deployment"
+        )
+    if owner_kind != cfg_kind or owner_id != cfg_id:
+        raise OwnerIdentityError(
+            "owner does not match the configured intake identity"
+        )
+    return owner_kind, owner_id
 
 
 def submit_crawl_task(session, *, owner_kind: str, owner_id: str,
@@ -32,6 +64,7 @@ def list_crawl_tasks(session, *, owner_kind: str, owner_id: str,
     """列出某 owner 自己的任务（按创建时间倒序）。"""
     from fd_open_data_mcp.models import CrawlTask
 
+    limit = max(1, min(int(limit), 1000))
     rows = (session.query(CrawlTask)
             .filter(CrawlTask.owner_kind == owner_kind,
                     CrawlTask.owner_id == owner_id)

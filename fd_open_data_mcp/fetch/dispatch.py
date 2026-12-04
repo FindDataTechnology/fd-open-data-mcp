@@ -271,6 +271,7 @@ def dispatch_one(
     attempts = 0
     edge_seen = False
     edge_provider_name: Optional[str] = None
+    last_error: Optional[BaseException] = None
 
     for cand in rank_sources_for_concept(session, concept_id, requested_date):
         cand_source = cand["source"]
@@ -328,17 +329,20 @@ def dispatch_one(
                     record_fetch_outcome(session, cand_source, concept_id, "error", _ms(t0))
                     return {"date": date, "value": None, **exc.to_dict(),
                             "series_state": _series_state(session, concept_id, entity_type, entity_id)}
-                except SourceUnavailable:
+                except SourceUnavailable as exc:
                     # All proxies for this real_source are down
+                    last_error = exc
                     if len(sources_to_try) > 1:
                         # Log failover event
                         logger.info(f"real_source failover: {real_source} -> trying next priority")
                     record_fetch_outcome(session, cand_source, concept_id, "error", _ms(t0))
                     continue  # Try next real_source
-                except FetchError:
+                except FetchError as exc:
+                    last_error = exc
                     record_fetch_outcome(session, cand_source, concept_id, "error", _ms(t0))
                     continue
-                except Exception:  # noqa: BLE001 - any upstream failure -> failover
+                except Exception as exc:  # noqa: BLE001 - any upstream failure -> failover
+                    last_error = exc
                     record_fetch_outcome(session, cand_source, concept_id, "error", _ms(t0))
                     continue
 
@@ -396,6 +400,23 @@ def dispatch_one(
         return {"date": date, "value": None, "error": "no dispatchable binding",
                 "detail": "candidate sources resolved identifiers but hold no verified binding for this concept",
                 "series_state": _series_state(session, concept_id, entity_type, entity_id)}
+    if last_error is not None:
+        # All sources were tried and failed: keep the LAST failure's status so a
+        # 429/403 is distinguishable from "the source simply had no data".
+        status_code = getattr(last_error, "status_code", None)
+        error = "no source succeeded"
+        if status_code == 429:
+            error = "rate_limited"
+        elif status_code == 403:
+            error = "forbidden"
+        elif status_code is not None:
+            error = "upstream_http_error"
+        row = {"date": date, "value": None, "error": error,
+               "detail": str(last_error) or type(last_error).__name__,
+               "series_state": _series_state(session, concept_id, entity_type, entity_id)}
+        if status_code is not None:
+            row["status_code"] = status_code
+        return row
     return None
 
 

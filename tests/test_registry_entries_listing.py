@@ -277,21 +277,32 @@ def test_tool_scope_filters_rows_by_source_db_and_discloses_itself(registry):
     assert out["scope"]["name"] == "wb-only"
 
 
-def test_tool_exclusionary_scope_emptiness_is_explainable(registry):
-    """A scope excluding the page's rows yields a NAMED empty, not a bare []."""
+def test_tool_scope_pages_over_the_in_scope_set(registry):
+    """Scope is pushed into SQL: an out-of-scope global head can't hide rows.
+
+    The global first page is ``fd_open_data``; a scoped page must still start
+    at the first in-scope row instead of reading as an empty scope.
+    """
     from fd_open_data_mcp.server import list_registry_entries as tool
 
     scoping.scope_create(registry, "wb-only", {"source_dbs": ["world_bank"]})
 
-    # first page (limit=1) is the fd_open_data row — outside the scope
     out = tool(limit=1, offset=0, scope="wb-only")
-    assert out["entries"] == [] and out["count"] == 0
-    assert out["scope"]["name"] == "wb-only"
-    # …while a page inside the scope still serves rows
-    rows = list_registry_entries(registry, status="verified", limit=1000)
-    wb_offset = next(i for i, r in enumerate(rows) if r["source_db"] == "world_bank")
-    out = tool(limit=1, offset=wb_offset, status="verified", scope="wb-only")
     assert out["entries"] and out["entries"][0]["source_db"] == "world_bank"
+    assert out["scope"]["name"] == "wb-only"
+
+    # Walk every page: all world_bank rows, no misses.
+    seen = []
+    offset = 0
+    while True:
+        page = tool(limit=1, offset=offset, scope="wb-only")
+        entries = page["entries"]
+        if not entries:
+            break
+        assert entries[0]["source_db"] == "world_bank"
+        seen.extend(entries)
+        offset += len(entries)
+    assert len(seen) == 2
 
 
 def test_tool_explicit_unscoped_escape_returns_the_plain_list(registry):
