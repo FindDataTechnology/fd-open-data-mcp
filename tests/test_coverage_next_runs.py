@@ -158,7 +158,7 @@ def test_coverage_read_only(session):
 
 def _list_tool_names():
     import asyncio
-    from fd_open_data_mcp.server import mcp
+    from fd_open_data_mcp.server import internal_mcp as mcp
     return {t.name for t in asyncio.run(mcp.list_tools())}
 
 
@@ -175,7 +175,7 @@ def _unwrap(result):
 def test_data_stats_tool_registered_and_matches_coverage(session):
     _seed_concepts_and_observations(session)
     import asyncio
-    from fd_open_data_mcp.server import mcp
+    from fd_open_data_mcp.server import internal_mcp as mcp
     assert "data_stats" in _list_tool_names()
 
     # Default is the aggregate summary (mcp-read-surface-gaps): no per-concept
@@ -204,7 +204,7 @@ def test_crawl_status_tool_includes_next_runs(session, monkeypatch):
     session.commit()
 
     import asyncio
-    from fd_open_data_mcp.server import mcp
+    from fd_open_data_mcp.server import internal_mcp as mcp
     payload = _unwrap(asyncio.run(mcp.call_tool("crawl_status", {})))
     assert "next_runs" in payload
     entry = payload["next_runs"][0]

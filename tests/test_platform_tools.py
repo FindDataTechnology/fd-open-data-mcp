@@ -28,12 +28,12 @@ def _unwrap(result):
 
 
 def _call(name, args):
-    from fd_open_data_mcp.server import mcp
+    from fd_open_data_mcp.server import internal_mcp as mcp
     return _unwrap(asyncio.run(mcp.call_tool(name, args)))
 
 
 def _tools():
-    from fd_open_data_mcp.server import mcp
+    from fd_open_data_mcp.server import internal_mcp as mcp
     return {t.name for t in asyncio.run(mcp.list_tools())}
 
 
