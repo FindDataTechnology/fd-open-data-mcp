@@ -38,7 +38,13 @@
       "coverage"
     ],
     "internal_tools": [],
-    "note": "仅六个只读工具；所有写/控制/垂类专用工具已撤下，保留于 CLI 与内部 Job。覆盖等价性由 golden query 对照测试保证。"
+    "note": "仅六个只读工具；所有写/控制/垂类专用工具已撤下，保留于 CLI 与内部 Job。覆盖等价性由 golden query 对照测试保证。",
+    "commercial_exemptions": [
+      {
+        "tool": "read",
+        "reason": "写透明记忆化缓存与 (scope, day) 命中计数，不改变面向用户的数据（沿用主面既有豁免理由）"
+      }
+    ]
   },
   "tool_annotations": {
     "capabilities": {
