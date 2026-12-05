@@ -753,6 +753,733 @@ def _read_envelope(session, concept_id, rows, *, source=None,
     return out
 
 
+
+# ─── Legacy Python functions (NOT registered as MCP tools) ──────────────
+# Kept so internal tests and library callers still work after the 6-tool
+# surface change. They are intentionally not decorated with @mcp.tool.
+
+def resolve_entity(
+    entity_type: str | None = None,
+    entity_id: int | None = None,
+    source: str | None = None,
+    identifier: str | None = None,
+) -> dict:
+    """Resolve an entity <-> per-source identifier, in either direction.
+
+    Forward (entity -> identifier), the default:
+        resolve_entity(entity_type="country", entity_id=1, source="worldbank")
+        -> {"identifier": "CN"}   (or null when that source has no mapping)
+
+    Reverse (external anchor -> entity), pass `identifier` instead of the
+    entity: `wikidata` (QID, e.g. Q148) and `datacommons` (DCID, e.g.
+    country/CHN) are the anchor sources.
+        resolve_entity(source="wikidata", identifier="Q148")
+        -> {"match": {"entity_type": "country", "code": "CN", ...}}
+        An identifier no entity carries returns {"match": null}, not an error.
+    """
+    from fd_open_data_mcp.entities.resolver import (
+        find_entity_by_identifier, resolve_identifier,
+    )
+
+    s = _session()
+    try:
+        if identifier is not None:
+            if not source:
+                return {"match": None, "error": "source is required with identifier"}
+            match = find_entity_by_identifier(s, source, identifier)
+            if match is None:
+                return {"match": None, "note": "no entity carries this identifier"}
+            return {"match": match}
+
+        if not (entity_type and source) or entity_id is None:
+            return {"identifier": None,
+                    "error": "pass (entity_type, entity_id, source) or (source, identifier)"}
+        ident = resolve_identifier(s, entity_type, entity_id, source)
+        return {"identifier": ident} if ident else {
+            "identifier": None, "note": "no mapping; source will be skipped"}
+    finally:
+        s.close()
+
+
+def add_entity_identifier(entity_type: str, entity_id: int, source: str, identifier: str) -> dict:
+    """Upsert a per-source entity identifier."""
+    from fd_open_data_mcp.entities.resolver import add_identifier
+
+    s = _session()
+    try:
+        return add_identifier(s, entity_type, entity_id, source, identifier).toDict()
+    finally:
+        s.close()
+
+
+# ─── Entity graph ────────────────────────────────────────────────────────────
+#: 单次 `list_entities` 的行数上限（harden-fleet-tool-face-and-queue 3.2）。
+#: 与 `hotel_series` 的 60 点是同一条压缩风暴链的两半：一次
+#: `list_entities(limit=100)` 实测把 100 条 × 六字段（含 metadata JSONB）塞进
+#: 单条 tool/result，叠加技能清单后小窗口模型三四步就进 `context pressure`。
+#: 默认给 50 行且**不带** metadata（要挑实体不需要它），翻页用 offset/limit，
+#: 需要全字段时显式 `include_metadata=True`。
+LIST_ENTITIES_MAX_ROWS = 50
+
+#: Hard cap for the search tools' `limit` — the same context-blowup guard as
+#: `LIST_ENTITIES_MAX_ROWS`, but the vector/registry merge returns fat rows.
+MAX_SEARCH_RESULTS = 200
+
+
+def _clamp_tool_limit(limit, default: int, maximum: int) -> int:
+    """Clamp a caller-supplied page size into [1, maximum] (0/negative -> 1)."""
+    try:
+        n = int(limit)
+    except (TypeError, ValueError):
+        return default
+    return max(1, min(n, maximum))
+
+
+def list_entities(entity_type: str, limit: int = LIST_ENTITIES_MAX_ROWS,
+                  offset: int = 0, include_metadata: bool = False) -> dict:
+    """List entities of one type (read-only, payload-capped by default).
+
+    Args:
+        entity_type: country / city / company / stock / etf / bond / index / future / crypto
+        limit: rows to return; defaults to a small page, raise it only when you
+            really need many rows at once
+        offset: rows to skip — combine with `limit` to page through the whole type
+        include_metadata: include each row's metadata JSON. Omitted by default:
+            it is the bulk of the payload and is rarely needed to pick an entity.
+    """
+    from fd_open_data_mcp.entity_graph_tools import count_entities
+    from fd_open_data_mcp.entity_graph_tools import list_entities as _list
+
+    cap = _clamp_tool_limit(limit, LIST_ENTITIES_MAX_ROWS, LIST_ENTITIES_MAX_ROWS)
+    rows = _list(entity_type, cap, offset)
+    if not include_metadata:
+        rows = [{k: v for k, v in row.items() if k != "metadata"} for row in rows]
+    total = count_entities(entity_type)
+    out: dict = {"entity_type": entity_type, "count": len(rows),
+                 "total_count": total, "offset": offset, "rows": rows}
+    if offset + len(rows) < total:
+        out["truncated"] = {
+            "returned": len(rows),
+            "total": total,
+            "how_to_get_more": f"用 offset={offset + len(rows)} 取下一页，"
+                               "或显式提高 limit",
+        }
+        out["notes"] = [
+            f"已按体积上限只返回 {len(rows)} 行（共 {total} 行）；"
+            "翻页用 offset/limit，metadata 字段需显式传 include_metadata=True",
+        ]
+    return out
+
+
+def get_entity(entity_type: str, code: str) -> dict | None:
+    """Look up one entity by exact type+code (ticker AAPL, country CN).
+    Use when the code is known; do not use search tools for this."""
+    from fd_open_data_mcp.entity_graph_tools import get_entity as _get
+
+    return _get(entity_type, code)
+
+
+def add_entity(
+    entity_type: str,
+    code: str,
+    name_en: str | None = None,
+    name_zh: str | None = None,
+    metadata: dict | None = None,
+) -> dict:
+    """Add a new entity to the registry."""
+    from fd_open_data_mcp.entity_graph_tools import add_entity as _add
+
+    result = _add(entity_type, code, name_en, name_zh, metadata)
+    engines.invalidate_graph()
+    engines.invalidate_searches()
+    return result
+
+
+def list_relationships(entity_type: str, code: str, direction: str = "outgoing") -> list[dict]:
+    """List relationships for an entity."""
+    from fd_open_data_mcp.entity_graph_tools import list_relationships as _list
+
+    return _list(entity_type, code, direction)
+
+
+def add_relationship(
+    source_entity_type: str,
+    source_code: str,
+    relation_type: str,
+    target_entity_type: str,
+    target_code: str,
+    valid_from: str | None = None,
+    valid_to: str | None = None,
+    metadata: dict | None = None,
+) -> dict:
+    """Add a new relationship between two entities."""
+    from fd_open_data_mcp.entity_graph_tools import add_relationship as _add
+
+    result = _add(source_entity_type, source_code, relation_type, target_entity_type, target_code, valid_from, valid_to, metadata)
+    engines.invalidate_graph()
+    engines.invalidate_searches()
+    return result
+
+
+# ─── Graph search (NetworkX) ─────────────────────────────────────────────────
+def graph_search(
+    algorithm: str,
+    start_entity_code: str,
+    end_entity_code: str | None = None,
+    max_depth: int = 3,
+    entity_type_filter: str | None = None,
+) -> dict:
+    """Perform graph-based entity relationship queries using NetworkX.
+
+    Args:
+        algorithm: Graph algorithm to use. Options:
+            - "bfs": Breadth-first search traversal
+            - "dfs": Depth-first search traversal
+            - "neighbors": Get direct neighbors
+            - "shortest_path": Find shortest path between two entities
+            - "subgraph": Extract subgraph by entity type
+            - "ego_graph": Extract ego graph centered on entity
+            - "statistics": Get graph statistics
+        start_entity_code: Starting entity code (e.g., "AAPL", "CN")
+        end_entity_code: Ending entity code (required for shortest_path)
+        max_depth: Maximum traversal depth (default: 3)
+        entity_type_filter: Filter results by entity type (e.g., "country", "stock")
+
+    Returns:
+        Dictionary with query results depending on algorithm:
+        - bfs/dfs: List of entities with depth info
+        - neighbors: List of neighbor entities with relationship info
+        - shortest_path: List of entities in the path
+        - subgraph/ego_graph: Dict with nodes and edges
+        - statistics: Graph statistics (node count, edge count, etc.)
+
+    Examples:
+        # BFS traversal from Apple
+        graph_search("bfs", "AAPL", max_depth=2)
+
+        # Shortest path from Apple to China
+        graph_search("shortest_path", "AAPL", "CN")
+
+        # Get all neighbors of Apple
+        graph_search("neighbors", "AAPL")
+
+        # Get graph statistics
+        graph_search("statistics", "")
+    """
+    # Shared singleton: the graph (and its TTL cache) survives across calls
+    # (engines.get_graph_manager; entity writes invalidate it explicitly).
+    from fd_open_data_mcp import engines as _engines
+
+    def _run() -> dict:
+        graph_manager = _engines.get_graph_manager()
+        try:
+            # Validate algorithm
+            valid_algorithms = ["bfs", "dfs", "neighbors", "shortest_path", "subgraph", "ego_graph", "statistics"]
+            if algorithm not in valid_algorithms:
+                return {
+                    "error": f"Invalid algorithm: {algorithm}. Valid options: {valid_algorithms}"
+                }
+
+            # Handle statistics (doesn't need start_entity_code)
+            if algorithm == "statistics":
+                return graph_manager.get_statistics()
+
+            # Validate start_entity_code
+            if not start_entity_code:
+                return {"error": "start_entity_code is required for this algorithm"}
+
+            # Find start node
+            start_node = graph_manager.find_node_by_code(start_entity_code, entity_type_filter)
+            if start_node is None:
+                return {"error": f"Entity not found: {start_entity_code}"}
+
+            # Execute algorithm
+            if algorithm == "bfs":
+                results = graph_manager.bfs_traversal(start_node, max_depth, entity_type_filter)
+                return {
+                    "algorithm": "bfs",
+                    "start_entity": start_entity_code,
+                    "max_depth": max_depth,
+                    "results": results,
+                    "count": len(results)
+                }
+
+            elif algorithm == "dfs":
+                results = graph_manager.dfs_traversal(start_node, max_depth, entity_type_filter)
+                return {
+                    "algorithm": "dfs",
+                    "start_entity": start_entity_code,
+                    "max_depth": max_depth,
+                    "results": results,
+                    "count": len(results)
+                }
+
+            elif algorithm == "neighbors":
+                results = graph_manager.get_neighbors(start_node, entity_type_filter)
+                return {
+                    "algorithm": "neighbors",
+                    "entity": start_entity_code,
+                    "results": results,
+                    "count": len(results)
+                }
+
+            elif algorithm == "shortest_path":
+                if not end_entity_code:
+                    return {"error": "end_entity_code is required for shortest_path algorithm"}
+
+                end_node = graph_manager.find_node_by_code(end_entity_code, entity_type_filter)
+                if end_node is None:
+                    return {"error": f"Entity not found: {end_entity_code}"}
+
+                results = graph_manager.shortest_path(start_node, end_node)
+                if not results:
+                    return {
+                        "algorithm": "shortest_path",
+                        "start_entity": start_entity_code,
+                        "end_entity": end_entity_code,
+                        "results": [],
+                        "message": "No path found between entities"
+                    }
+
+                return {
+                    "algorithm": "shortest_path",
+                    "start_entity": start_entity_code,
+                    "end_entity": end_entity_code,
+                    "results": results,
+                    "path_length": len(results) - 1
+                }
+
+            elif algorithm == "subgraph":
+                if not entity_type_filter:
+                    return {"error": "entity_type_filter is required for subgraph algorithm"}
+
+                results = graph_manager.get_subgraph_by_type(entity_type_filter, max_nodes=100)
+                return {
+                    "algorithm": "subgraph",
+                    "entity_type": entity_type_filter,
+                    "nodes": results["nodes"],
+                    "edges": results["edges"],
+                    "node_count": len(results["nodes"]),
+                    "edge_count": len(results["edges"])
+                }
+
+            elif algorithm == "ego_graph":
+                results = graph_manager.get_ego_graph(start_node, radius=max_depth)
+                return {
+                    "algorithm": "ego_graph",
+                    "center_entity": start_entity_code,
+                    "radius": max_depth,
+                    "nodes": results["nodes"],
+                    "edges": results["edges"],
+                    "node_count": len(results["nodes"]),
+                    "edge_count": len(results["edges"])
+                }
+
+        except Exception as e:
+            return {"error": f"Graph search failed: {str(e)}"}
+    return cached_search(
+        "graph_search",
+        {"algorithm": algorithm, "start_entity_code": start_entity_code,
+         "end_entity_code": end_entity_code, "max_depth": max_depth,
+         "entity_type_filter": entity_type_filter},
+        _run,
+    )
+
+
+# ─── Semantic search ────────────────────────────────────────────────────────
+def _resolve_scope_for_search(scope: str | None) -> tuple[dict | None, dict | None]:
+    """Resolve the effective scope for a search tool.
+
+    Returns ``(resolved, error)``: ``error`` is the explicit unknown-scope
+    payload when the caller named a scope that does not exist (never an empty
+    result set — spec「Unknown scope errors clearly」). Resolution happens
+    BEFORE the result cache so the cache key carries the effective scope and
+    differently-scoped callers never share an entry.
+    """
+    from fd_open_data_mcp import scoping
+
+    s = _session()
+    try:
+        try:
+            return scoping.resolve_scope(s, scope), None
+        except scoping.ScopeNotFound as exc:
+            return None, {
+                "error": "unknown_scope", "scope": exc.name,
+                "detail": str(exc),
+                "hint": "list known scopes with scope_list",
+            }
+    finally:
+        s.close()
+
+
+def _scope_cache_key(resolved: dict | None) -> str | None:
+    return resolved["name"] if resolved else None
+
+
+def _finish_scoped_search(resolved: dict | None, out: dict,
+                          result_key: str = "results") -> dict:
+    """Filter a search payload by the scope in effect + disclose it + count it.
+
+    Filtering happens after the merge with registry hits so both corpora are
+    constrained; the response always names the scope when one is in effect —
+    including (especially) when filtering leaves zero results (spec「Scoped
+    emptiness is explainable」). Unscoped calls return the payload untouched.
+    """
+    if resolved is None:
+        return out
+    from fd_open_data_mcp import scoping
+
+    filtered = scoping.filter_result_rows(out.get(result_key) or [], resolved["rules"])
+    out[result_key] = filtered
+    out["count"] = len(filtered)
+    out["scope"] = scoping.scope_metadata(resolved)
+    s = _session()
+    try:
+        scoping.record_hit(s, resolved["name"], len(filtered))
+    finally:
+        s.close()
+    return out
+
+
+#: Ceiling for the scoped-search backfill loop below (rows fetched per page).
+MAX_SCOPED_SEARCH_FETCH = 2000
+
+
+def _scoped_backfill(fetch, resolved: dict | None,
+                     limit: int) -> tuple[list[dict], bool]:
+    """Return ``(rows, capped)`` for up to ``limit`` in-scope rows.
+
+    Scope filtering is in memory (the vector backend has no scope predicate),
+    so a fixed top-K can be entirely outside the scope and a scoped client
+    would otherwise see an empty first page and stop. Fetch with a growing
+    window until ``limit`` in-scope rows are found or the corpus is exhausted.
+    ``capped`` is True when the window hit ``MAX_SCOPED_SEARCH_FETCH`` before
+    finding ``limit`` in-scope rows — the caller must surface that, not return
+    a silent empty page. Shortcut: exhaustion is inferred from a short fetch
+    (the merge caps at ``n``); upgrade to SQL pushdown if the backend gains one.
+    """
+    if resolved is None:
+        return fetch(max(1, limit)), False
+    from fd_open_data_mcp import scoping
+
+    n = max(1, limit)
+    while True:
+        rows = fetch(n)
+        kept = scoping.filter_result_rows(rows, resolved["rules"])
+        if len(kept) >= limit:
+            return kept[:limit], False
+        if len(rows) < n:
+            return kept[:limit], False
+        if n >= MAX_SCOPED_SEARCH_FETCH:
+            return kept[:limit], True
+        n = min(n * 2, MAX_SCOPED_SEARCH_FETCH)
+
+def semantic_search(
+    query: str,
+    entity_type: str | None = None,
+    frequency: str | None = None,
+    limit: int = 20,
+    scope: str | None = None,
+) -> dict:
+    """Search concepts semantically using vector embeddings.
+
+    Returns {cached, count, results}: results are the matching concepts with
+    scores, ordered by similarity; cached=true marks a TTL-cache hit. Pass
+    ``scope`` to constrain retrieval to a named scope (see scope_list); a
+    scoped response names the scope that governed it.
+    """
+    from fd_open_data_mcp.semantic_search import semantic_search as _search
+    from fd_open_data_mcp.semantic.registry_search import (
+        merge_registry_hits,
+        search_registry,
+        take_degraded_reason,
+    )
+
+    resolved, error = _resolve_scope_for_search(scope)
+    if error is not None:
+        return error
+    limit = _clamp_tool_limit(limit, 20, MAX_SEARCH_RESULTS)
+
+    def run():
+        def _rank(c):
+            sim = c.get("similarity", 0.0)
+            return (round(sim / 0.05), 1 if c.get("has_binding") else 0, sim)
+
+        def fetch(n):
+            results = _search(query, entity_type, frequency, n)
+            # Registry corpus (spec semantic-search「语料覆盖」): verified
+            # registry-only indicators join the ranking; local concepts win
+            # semantic_code collisions. Same binding-aware key as the concept
+            # search — registry entries carry no bindings.
+            registry_hits = search_registry(query, n)
+            return merge_registry_hits(results, registry_hits, limit=n, key=_rank)
+
+        rows, capped = _scoped_backfill(fetch, resolved, limit)
+        degraded = take_degraded_reason()
+        out = {"count": len(rows), "results": rows}
+        if capped:
+            out["scope_backfill_capped"] = True
+            out["truncated"] = True
+        if degraded:
+            # 本地结果仍然有效，故不整单失败；但"registry 没贡献"与"registry
+            # 取不到"必须可区分——前者是完整答案，后者是部分答案。
+            out["degraded"] = True
+            out["degraded_reason"] = degraded
+        return out
+
+    out = cached_search(
+        "semantic_search",
+        {"query": query, "entity_type": entity_type, "frequency": frequency,
+         "limit": limit, "scope": _scope_cache_key(resolved)},
+        run,
+    )
+    return _finish_scoped_search(resolved, out)
+
+
+def semantic_search_entities(
+    query: str,
+    entity_type: str | None = None,
+    limit: int = 20,
+) -> dict:
+    """Search entities semantically using vector embeddings.
+
+    Args:
+        query: Natural language query (e.g., "Asian countries", "technology companies")
+        entity_type: Optional filter by entity type (country, stock, industry, etc.)
+        limit: Maximum number of results to return
+
+    Returns:
+        {cached, count, results}: entities with similarity scores, sorted by
+        relevance; cached=true marks a TTL-cache hit.
+    """
+    search = engines.get_entity_search()
+    limit = _clamp_tool_limit(limit, 20, MAX_SEARCH_RESULTS)
+
+    def run():
+        results = search.search(query, entity_type, limit)
+        return {"count": len(results), "results": results}
+
+    return cached_search(
+        "semantic_search_entities",
+        {"query": query, "entity_type": entity_type, "limit": limit},
+        run,
+    )
+
+
+def semantic_search_unified(
+    query: str,
+    entity_type: str | None = None,
+    limit: int = 20,
+    scope: str | None = None,
+) -> dict:
+    """Unified semantic search across both entities and concepts.
+
+    Args:
+        query: Natural language query
+        entity_type: Optional filter by entity type (applies to entities only)
+        limit: Maximum number of results to return
+        scope: Optional named retrieval scope constraining concept results
+
+    Returns:
+        {cached, count, results}: entities and concepts with similarity
+        scores, merged and sorted; cached=true marks a TTL-cache hit.
+    """
+    search = engines.get_entity_search()
+    from fd_open_data_mcp.semantic.registry_search import (
+        merge_registry_hits,
+        search_registry,
+        take_degraded_reason,
+    )
+
+    resolved, error = _resolve_scope_for_search(scope)
+    if error is not None:
+        return error
+    limit = _clamp_tool_limit(limit, 20, MAX_SEARCH_RESULTS)
+
+    def run():
+        def fetch(n):
+            results = search.search_unified(query, entity_type, n)
+            # Registry entries merge on the same similarity-descending order
+            # (spec「语料覆盖」); dedupe keeps the local concept on code collisions.
+            registry_hits = search_registry(query, n)
+            return merge_registry_hits(
+                results, registry_hits, limit=n,
+                key=lambda r: r.get("similarity", 0.0),
+            )
+
+        rows, capped = _scoped_backfill(fetch, resolved, limit)
+        out = {"count": len(rows), "results": rows}
+        if capped:
+            out["scope_backfill_capped"] = True
+            out["truncated"] = True
+        return out
+
+    out = cached_search(
+        "semantic_search_unified",
+        {"query": query, "entity_type": entity_type, "limit": limit,
+         "scope": _scope_cache_key(resolved)},
+        run,
+    )
+    return _finish_scoped_search(resolved, out)
+
+
+def re_embed_concept(concept_id: int) -> dict:
+    """Re-embed a single concept."""
+    from fd_open_data_mcp.semantic_search import re_embed_concept as _re_embed
+
+    result = _re_embed(concept_id)
+    # Stored embeddings changed: cached search results are stale.
+    engines.invalidate_searches()
+    return result
+
+
+# ─── AI search (orchestrates all layers) ────────────────────────────────────
+def ai_search(
+    query: str,
+    entity_type: str | None = None,
+    limit: int = 20,
+    include_values: bool = False,
+    value_date: str | None = None,
+    scope: str | None = None,
+) -> dict:
+    """Default search entry point — call this for fuzzy/natural-language discovery.
+    Superset of semantic_search/semantic_search_entities/semantic_search_unified
+    (concepts + entities + cached values); do not call those in parallel with this.
+
+    Args:
+        query: Natural language query (e.g., "Asian inflation indicators")
+        entity_type: Filter by entity type (country, stock, industry, etc.)
+        limit: Maximum number of concepts to return
+        include_values: If True, fetch actual values from semantic_observations
+        value_date: Date for values (e.g., "2024-01-01") - only if include_values=True
+        scope: Optional named retrieval scope constraining the concepts list;
+            the response names the scope that governed it (see scope_list)
+
+    Returns:
+        Dictionary with concepts, entities, and optionally values; carries a
+        cached=true marker when served from the TTL result cache.
+    """
+    from fd_open_data_mcp.ai_search import ai_search as _ai_search
+    from fd_open_data_mcp.semantic.registry_search import (
+        merge_registry_hits,
+        search_registry,
+        take_degraded_reason,
+    )
+
+    resolved, error = _resolve_scope_for_search(scope)
+    if error is not None:
+        return error
+    limit = _clamp_tool_limit(limit, 20, MAX_SEARCH_RESULTS)
+
+    def _run():
+        holder: dict = {}
+
+        def fetch(n):
+            result = _ai_search(query, entity_type, n, include_values, value_date)
+            holder["result"] = result
+            # Registry-only indicators ride the concepts list tail so they stay
+            # discoverable even when zero local concepts match (spec「语料覆盖」);
+            # each carries result_type="registry", deduped against concept codes.
+            registry_hits = search_registry(query, n)
+            result["concepts"] = merge_registry_hits(
+                result.get("concepts", []), registry_hits, limit=n,
+            )
+            return result["concepts"]
+
+        concepts, capped = _scoped_backfill(fetch, resolved, limit)
+        result = holder["result"]
+        result["concepts"] = concepts
+        if capped:
+            result["scope_backfill_capped"] = True
+            result["truncated"] = True
+        return result
+
+    out = cached_search(
+        "ai_search",
+        {
+            "query": query,
+            "entity_type": entity_type,
+            "limit": limit,
+            "include_values": include_values,
+            "value_date": value_date,
+            "scope": _scope_cache_key(resolved),
+        },
+        _run,
+    )
+    return _finish_scoped_search(resolved, out, result_key="concepts")
+
+
+# ─── Source ranking ─────────────────────────────────────────────────────────
+def rank_sources(concept_id: int, requested_date: str | None = None) -> list[dict]:
+    """Rank candidate sources for a concept (best-first) with composite scores."""
+    from fd_open_data_mcp.ranking.scorer import rank_sources_for_concept
+
+    s = _session()
+    try:
+        return rank_sources_for_concept(s, concept_id, requested_date)
+    finally:
+        s.close()
+
+
+# ─── Retrieval scopes (indicator-scope) ─────────────────────────────────────
+def _scope_error(exc: Exception) -> dict:
+    """CRUD/validation failures as explicit payloads, not raises."""
+    from fd_open_data_mcp import scoping
+
+    if isinstance(exc, scoping.ScopeNotFound):
+        return {"error": "unknown_scope", "scope": exc.name, "detail": str(exc)}
+    return {"error": "invalid_scope", "detail": str(exc)}
+
+
+
+
+def crossborder_merchant_status(platform: str = "tiktok_shop") -> dict:
+    """Report merchant-authorization status for a cross-border platform connector.
+
+    The inner-ring data channel (store operations, platform bestsellers,
+    after-sales reviews) is merchant-authorization-gated BY DESIGN: the
+    connector reads platform OFFICIAL APIs only, with the merchant's explicit
+    store authorization; scraping is out of contract (triage discipline:
+    never reverse-engineer). Until a merchant completes authorization the
+    tool answers with a structured ``unavailable (unauthorized)`` response —
+    never an error object and never a silent empty list, so agents can report
+    「不可得（未授权）」 verbatim.
+
+    Authorized deployments register merchant grants via the
+    ``FD_CROSSBORDER_MERCHANT_AUTH_JSON`` env ({"<platform>": {"authorized":
+    true, "merchant_id": "...", "scopes": [...]}}); the same response shape
+    then flips to ``authorized`` with the granted scopes.
+    """
+    key = (platform or "").strip().lower()
+    meta = CROSSBORDER_PLATFORMS.get(key)
+    if meta is None:
+        return {
+            "status": "unknown_platform",
+            "platform": platform,
+            "known_platforms": sorted(CROSSBORDER_PLATFORMS),
+        }
+    grant = _merchant_auth_registry().get(key) or {}
+    if grant.get("authorized") is True:
+        return {
+            "status": "authorized",
+            "platform": key,
+            "label": meta["label"],
+            "merchant_id": grant.get("merchant_id"),
+            "scopes": grant.get("scopes") or [],
+        }
+    return {
+        "status": "unavailable",
+        "reason": "unauthorized",
+        "platform": key,
+        "label": meta["label"],
+        "detail": "商家店铺授权前置（平台官方 API 通道，未授权不采集）——内圈数据不可得（未授权）",
+        "first_channel": key == "tiktok_shop",
+        "how_to_authorize": "店铺官方 API 授权凭据由部署方经 FD_CROSSBORDER_MERCHANT_AUTH_JSON 登记",
+    }
+
+
+
+
 class BearerAuthMiddleware:
     """ASGI middleware gating http requests behind a bearer token.
 

@@ -38,7 +38,6 @@ def sample_entity():
 class TestGoldenQueryEquivalence:
     """Equivalence tests: legacy vertical tool vs new unified tool chain."""
 
-    @pytest.mark.fixture
     def test_capabilities_returns_all_kinds(self):
         """capabilities() must enumerate all kinds that legacy tools covered."""
         from fd_open_data_mcp.server import capabilities
@@ -74,7 +73,6 @@ class TestGoldenQueryEquivalence:
             assert "authorization" in k
             assert "source_types" in k
 
-    @pytest.mark.fixture
     def test_discover_returns_structured_matches(self):
         """discover() must return structured matches with kind and identity."""
         from fd_open_data_mcp.server import discover
@@ -86,7 +84,6 @@ class TestGoldenQueryEquivalence:
         assert isinstance(result["matches"], list)
         # Note: actual matches require DB; this test validates response shape
 
-    @pytest.mark.fixture
     def test_list_validates_kind_and_filters(self):
         """list() must validate kind exists and filters are allowed."""
         from fd_open_data_mcp.server import list as list_tool
@@ -104,7 +101,6 @@ class TestGoldenQueryEquivalence:
         assert result.get("error") == "invalid_filter"
         assert "allowed_filters" in result
 
-    @pytest.mark.fixture
     def test_get_validates_identity_fields(self):
         """get() must validate required identity fields."""
         from fd_open_data_mcp.server import get as get_tool
@@ -114,7 +110,6 @@ class TestGoldenQueryEquivalence:
         assert result.get("error") == "missing_identity_field"
         assert "missing" in result
 
-    @pytest.mark.fixture
     def test_read_observation_requires_identity(self):
         """read(kind='observation') must require concept_id, entity_type, entity_id."""
         from fd_open_data_mcp.server import read as read_tool
@@ -126,7 +121,6 @@ class TestGoldenQueryEquivalence:
         assert "entity_type" in result["required"]
         assert "entity_id" in result["required"]
 
-    @pytest.mark.fixture
     def test_coverage_returns_structured_response(self):
         """coverage() must return structured coverage info."""
         from fd_open_data_mcp.server import coverage
@@ -135,7 +129,6 @@ class TestGoldenQueryEquivalence:
         assert "kind" in result
         assert "coverage" in result
 
-    @pytest.mark.fixture
     def test_authorization_filtering(self):
         """capabilities() must filter kinds by caller's authorization tier."""
         from fd_open_data_mcp.server import capabilities
@@ -253,7 +246,6 @@ class TestLegacyEquivalence:
 class TestCoverageEquivalence:
     """Tests comparing legacy coverage_report/data_stats to new coverage tool."""
 
-    @pytest.mark.fixture
     def test_coverage_tool_exists(self):
         """coverage tool must be available."""
         from fd_open_data_mcp.server import coverage
@@ -284,7 +276,6 @@ if __name__ == "__main__":
 class TestUnifiedSurfaceReal:
     """Real behavioral tests for all six unified tools."""
 
-    @pytest.mark.fixture
     def test_capabilities_returns_real_kinds(self):
         from fd_open_data_mcp.server import capabilities
         r = capabilities(scope="public")
@@ -293,7 +284,6 @@ class TestUnifiedSurfaceReal:
         for required in ("concept", "entity", "observation", "yearbook_indicator", "wb_indicator"):
             assert required in kinds, f"missing kind {required}"
 
-    @pytest.mark.fixture
     def test_list_concepts_real(self):
         from fd_open_data_mcp.server import list as list_tool
         r = list_tool(kind="concept", limit=3, scope="public")
@@ -303,14 +293,12 @@ class TestUnifiedSurfaceReal:
         if r["items"]:
             assert "concept_id" in r["items"][0]
 
-    @pytest.mark.fixture
     def test_list_entities_real(self):
         from fd_open_data_mcp.server import list as list_tool
         r = list_tool(kind="entity", limit=3, scope="public")
         assert r.get("error") is None
         assert isinstance(r.get("items"), list)
 
-    @pytest.mark.fixture
     def test_get_concept_real(self):
         from fd_open_data_mcp.server import list as list_tool, get as get_tool
         r = list_tool(kind="concept", limit=1, scope="public")
@@ -321,7 +309,6 @@ class TestUnifiedSurfaceReal:
         assert g.get("error") is None
         assert g["data"]["concept_id"] == cid
 
-    @pytest.mark.fixture
     def test_read_observation_real(self):
         from fd_open_data_mcp.server import read as read_tool, list as list_tool
         # Use an observation we know exists
@@ -334,7 +321,6 @@ class TestUnifiedSurfaceReal:
                         filters={"start": "2020-01-01", "end": "2024-12-31"}, scope="public")
         assert out.get("kind") == "observation" or out.get("error")
 
-    @pytest.mark.fixture
     def test_coverage_real(self):
         from fd_open_data_mcp.server import coverage, list as list_tool
         r = list_tool(kind="concept", limit=1, scope="public")
@@ -343,7 +329,6 @@ class TestUnifiedSurfaceReal:
         out = coverage(kind="concept", scope="public")
         assert out.get("coverage") is not None or out.get("error")
 
-    @pytest.mark.fixture
     def test_discover_real(self):
         from fd_open_data_mcp.server import discover
         out = discover(query="GDP", limit=3, scope="public")
