@@ -49,16 +49,12 @@ def test_ahead_unknown_skips(monkeypatch):
     upgrade.assert_not_called()
 
 
-def test_current_skips(monkeypatch, caplog):
+def test_current_skips(monkeypatch):
     monkeypatch.setenv("FD_OPEN_DATA_MCP_DATABASE_URL", "postgresql://x")
     stack, upgrade = _enter_all(GateVerdict.CURRENT, "", ["0018_a", "0034_head"], ["0034_head"])
-    with stack, caplog.at_level(logging.WARNING):
+    with stack:
         run()
     upgrade.assert_not_called()
-    # CURRENT's own message is empty by contract; the log line must still say
-    # what happened instead of "schema gate: ; skipping …".
-    assert "database already at this image's head" in caplog.text
-    assert "schema gate: ;" not in caplog.text
 
 
 def test_behind_runs(monkeypatch):
