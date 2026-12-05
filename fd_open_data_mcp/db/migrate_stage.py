@@ -166,10 +166,14 @@ def run() -> None:
 
                 verdict, gate_msg = evaluate_schema_gate(db_revisions, chain)
                 if verdict in (GateVerdict.CURRENT, GateVerdict.AHEAD_UNKNOWN):
+                    # CURRENT's message is "" by contract (nothing to explain);
+                    # say the fact here so the log line is never half-empty —
+                    # "schema gate: ; skipping" read as a broken message.
                     LOGGER.warning(
                         "schema gate: %s; skipping alembic migration "
                         "(db revisions=%r, image chain head=%r)",
-                        gate_msg, db_revisions, chain[-1] if chain else None,
+                        gate_msg or f"database already at this image's head {chain[-1]!r}",
+                        db_revisions, chain[-1] if chain else None,
                     )
                     return
 
