@@ -274,7 +274,9 @@ def capabilities(scope: str | None = None) -> dict:
     # Filter by caller's authorization
     visible_kinds = [k for k in all_kinds if _auth_allows(caller_auth, k["authorization"])]
 
-    return {"kinds": visible_kinds}
+    from fd_open_data_mcp.tool_migrations import retired_tool_names
+
+    return {"kinds": visible_kinds, "migration_map": retired_tool_names()}
 
 
 def _auth_allows(caller: str, required: str) -> bool:
