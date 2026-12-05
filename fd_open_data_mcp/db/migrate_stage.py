@@ -139,6 +139,40 @@ def run() -> None:
                 f"SELECT pg_advisory_lock(hashtext('{ADVISORY_LOCK_KEY}'))"
             )
             try:
+                # ── Schema gate before migration ──────────────────────────
+                # Reuse the same verdict the application container uses at
+                # startup (fd_open_data_mcp/db/__init__.py). If the DB head
+                # is ahead of this image's chain (rolling window: a newer
+                # deployment already migrated), skip migration instead of
+                # crashing with "Can't locate revision". This is the 3rd
+                # time the absence of this branch has caused Init:Error
+                # (2026-11-10 0018, 2026-11-16 0024, 2026-12-05 0035).
+                from alembic.script import ScriptDirectory
+                from fd_open_data_mcp.db import evaluate_schema_gate, GateVerdict
+
+                chain_cfg = Config()
+                chain_cfg.set_main_option("script_location", str(alembic_dir))
+                sd = ScriptDirectory.from_config(chain_cfg)
+                chain = [rev.revision for rev in sd.walk_revisions()][::-1]  # oldest first
+
+                db_revisions: list[str] = []
+                try:
+                    rows = lock_conn.exec_driver_sql(
+                        "SELECT version_num FROM alembic_version"
+                    ).fetchall()
+                    db_revisions = [str(r[0]) for r in rows]
+                except Exception:  # noqa: BLE001 - table may not exist yet
+                    db_revisions = []
+
+                verdict, gate_msg = evaluate_schema_gate(db_revisions, chain)
+                if verdict in (GateVerdict.CURRENT, GateVerdict.AHEAD_UNKNOWN):
+                    LOGGER.warning(
+                        "schema gate: %s; skipping alembic migration "
+                        "(db revisions=%r, image chain head=%r)",
+                        gate_msg, db_revisions, chain[-1] if chain else None,
+                    )
+                    return
+
                 LOGGER.info("running alembic upgrade head (script: %s)", alembic_dir)
                 cfg = Config()  # no .ini: programmatic config only
                 cfg.set_main_option("script_location", str(alembic_dir))
