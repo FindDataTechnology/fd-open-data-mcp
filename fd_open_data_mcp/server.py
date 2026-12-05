@@ -308,14 +308,42 @@ def discover(
             ]
         }
     """
-    # For now, return a structured response indicating the query was parsed
-    # Real implementation would call the search engine and semantic layer
-    return {
-        "query": query,
-        "kind_filter": kind,
-        "matches": [],
-        "note": "discover uses the semantic search engine; implementation routes to existing semantic_search internally",
-    }
+    from fd_open_data_mcp import ai_search as _ai_search_mod
+    from fd_open_data_mcp.unified_surface import capabilities_kinds
+
+    s = _session()
+    try:
+        allowed = {k["kind"] for k in capabilities_kinds(scope)}
+        hits = _ai_search_mod.ai_search(
+            query=query, entity_type=None, limit=limit, include_values=False,
+        )
+        if isinstance(hits, dict) and hits.get("error"):
+            return {"query": query, "kind_filter": kind, "matches": [], "error": hits["error"]}
+
+        matches = []
+        # concepts from ai_search -> kind=concept
+        for r in (hits.get("concepts", []) if isinstance(hits, dict) else []):
+            if "concept" not in allowed or (kind and kind != "concept"):
+                continue
+            matches.append({
+                "kind": "concept",
+                "identity": {kk: r[kk] for kk in ("concept_id", "code", "entity_type", "unit", "frequency") if kk in r},
+                "score": r.get("score", 0.0),
+                "label": r.get("label", r.get("name_zh", r.get("name_en", ""))),
+            })
+        # entities from ai_search -> kind=entity
+        for r in (hits.get("entities", []) if isinstance(hits, dict) else []):
+            if "entity" not in allowed or (kind and kind != "entity"):
+                continue
+            matches.append({
+                "kind": "entity",
+                "identity": {kk: r[kk] for kk in ("entity_type", "entity_id", "code") if kk in r},
+                "score": r.get("score", 0.0),
+                "label": r.get("label", r.get("name_zh", r.get("name_en", ""))),
+            })
+        return {"query": query, "kind_filter": kind, "matches": matches[:limit]}
+    finally:
+        s.close()
 
 
 @mcp.tool(annotations=annotations_for("list"))
@@ -365,13 +393,46 @@ def list(
                 "allowed_filters": sorted(allowed),
             }
 
-    # Dispatch to actual implementation based on kind
-    if kind == "concept":
-        return {"kind": kind, "items": [], "next_cursor": None, "total": 0, "note": "uses list_concepts internally"}
-    elif kind == "entity":
-        return {"kind": kind, "items": [], "next_cursor": None, "total": 0, "note": "uses list_entities internally"}
-    else:
-        return {"kind": kind, "items": [], "next_cursor": None, "total": 0, "note": f"list for {kind} routes to vertical adapter"}
+    s = _session()
+    try:
+        from fd_open_data_mcp.models import Concept, Entity
+        from fd_open_data_mcp.unified_surface import KIND_CONCEPTS
+
+        offset = int(cursor or 0)
+        if kind == "concept":
+            q = s.query(Concept).filter(Concept.deprecated.is_(False))
+            if filters and filters.get("code"):
+                q = q.filter(Concept.code.like(f"%{filters['code']}%"))
+            if filters and filters.get("entity_type"):
+                q = q.filter(Concept.entity_type == filters["entity_type"])
+            rows = q.order_by(Concept.id).offset(offset).limit(limit + 1).all()
+            items = [{"concept_id": c.id, "code": c.code, "entity_type": c.entity_type,
+                      "name_en": c.name_en, "name_zh": c.name_zh, "unit": c.unit,
+                      "frequency": c.frequency, "deprecated": c.deprecated} for c in rows[:limit]]
+        elif kind == "entity":
+            q = s.query(Entity)
+            if filters and filters.get("entity_type"):
+                q = q.filter(Entity.entity_type == filters["entity_type"])
+            if filters and filters.get("code"):
+                q = q.filter(Entity.code == filters["code"])
+            if filters and filters.get("name"):
+                q = q.filter(Entity.name_zh.like(f"%{filters['name']}%"))
+            rows = q.order_by(Entity.id).offset(offset).limit(limit + 1).all()
+            items = [{"entity_type": e.entity_type, "entity_id": e.id, "code": e.code,
+                      "name_en": e.name_en, "name_zh": e.name_zh} for e in rows[:limit]]
+        else:
+            prefix = KIND_CONCEPTS[kind][0]
+            q = s.query(Concept).filter(Concept.deprecated.is_(False),
+                                        Concept.code.like(prefix + "%"))
+            rows = q.order_by(Concept.id).offset(offset).limit(limit + 1).all()
+            items = [{"concept_id": c.id, "concept_code": c.code,
+                      "entity_type": c.entity_type, "unit": c.unit,
+                      "frequency": c.frequency} for c in rows[:limit]]
+        truncated = len(rows) > limit
+        return {"kind": kind, "items": items,
+                "next_cursor": str(offset + limit) if truncated else None, "total": len(items)}
+    finally:
+        s.close()
 
 
 @mcp.tool(annotations=annotations_for("get"))
@@ -401,7 +462,45 @@ def get(
     if missing:
         return {"error": "missing_identity_field", "kind": kind, "missing": missing}
 
-    return {"kind": kind, "identity": identity, "data": None, "note": f"get for {kind} routes to vertical adapter"}
+    s = _session()
+    try:
+        from fd_open_data_mcp.models import Concept, Entity
+        from fd_open_data_mcp.unified_surface import KIND_CONCEPTS
+
+        if kind == "concept":
+            cid = identity.get("concept_id")
+            row = s.get(Concept, cid) if cid else None
+            if row is None:
+                return {"error": "not_found", "kind": kind, "identity": identity}
+            return {"kind": kind, "identity": identity,
+                    "data": {"concept_id": row.id, "code": row.code,
+                             "entity_type": row.entity_type, "name_en": row.name_en,
+                             "name_zh": row.name_zh, "unit": row.unit,
+                             "frequency": row.frequency, "deprecated": row.deprecated}}
+        if kind == "entity":
+            eid = identity.get("entity_id")
+            row = s.get(Entity, eid) if eid else None
+            if row is None:
+                return {"error": "not_found", "kind": kind, "identity": identity}
+            return {"kind": kind, "identity": identity,
+                    "data": {"entity_type": row.entity_type, "entity_id": row.id,
+                             "code": row.code, "name_en": row.name_en,
+                             "name_zh": row.name_zh, "metadata": row.metadata}}
+        prefix = KIND_CONCEPTS[kind][0]
+        code = identity.get("concept_code") or identity.get("code")
+        q = s.query(Concept).filter(Concept.deprecated.is_(False), Concept.code.like(prefix + "%"))
+        if code:
+            full = code if code.startswith(prefix) else prefix + code
+            q = q.filter(Concept.code == full)
+        row = q.first()
+        if row is None:
+            return {"error": "not_found", "kind": kind, "identity": identity}
+        return {"kind": kind, "identity": identity,
+                "data": {"concept_id": row.id, "concept_code": row.code,
+                         "entity_type": row.entity_type, "unit": row.unit,
+                         "frequency": row.frequency}}
+    finally:
+        s.close()
 
 
 @mcp.tool(annotations=annotations_for("read"))
@@ -460,82 +559,42 @@ def read(
         finally:
             s.close()
 
-    # For vertical kinds, delegate to fd-find-data-business-mcp adapters
-    if kind in ("yearbook_indicator", "city_wage", "wb_indicator", "gta_variable", "city_variable"):
-        from fd_find_data_business_mcp import (
-            yearbook_read, yearbook_search_indicators, yearbook_regions,
-            wb_read, wb_search_indicators,
-            city_read, city_search_variables,
-            gta_read, gta_search_variables,
-        )
+    # For vertical kinds, resolve to canonical concepts and use the same
+    # observation store + dispatch path as `observation`.
+    from fd_open_data_mcp.unified_surface import KIND_CONCEPTS, resolve_kind_identity, _num
 
-        start = filters.get("start") if filters else None
-        end = filters.get("end") if filters else None
+    s = _session()
+    try:
+        resolved = resolve_kind_identity(s, kind, identity, filters)
+        if "error" in resolved:
+            return {**resolved, "kind": kind}
+        concept_id = resolved["concept_id"]
+        entity_type = resolved["entity_type"]
+        entity_id = resolved["entity_id"]
 
-        if kind == "yearbook_indicator":
-            indicator_id = identity.get("indicator_id") or identity.get("indicator_code")
-            province = filters.get("province") if filters else None
-            year = filters.get("year") if filters else None
-            if not indicator_id:
-                return {"error": "missing_identity_field", "kind": kind, "required": ["indicator_id"]}
-            out = yearbook_read(indicator_id, region=province, start_year=year, end_year=year, limit=1000)
-            points = [{"date": f"{r['year']}-12-31", "value": r["value"], "unit": r["unit"], "brand": "finddata"} for r in out.get("results", [])]
-            return {"kind": kind, "identity": identity, "filters": filters, "points": points, "provider": "cn_gov"}
+        dates = []
+        if filters and filters.get("start"):
+            dates.append(filters["start"])
+        if filters and filters.get("end"):
+            dates.append(filters["end"])
+        if not dates:
+            from datetime import date, timedelta
+            today = date.today()
+            dates = [(today - timedelta(days=365)).isoformat(), today.isoformat()]
 
-        elif kind == "city_wage":
-            province = filters.get("province") if filters else None
-            year = filters.get("year") if filters else None
-            if not province or not year:
-                return {"error": "missing_identity_field", "kind": kind, "required": ["province", "year"]}
-            out = city_wage_read(province, year)
-            points = [{"date": f"{year}-12-31", "value": r["avg_wage"], "unit": r["unit"], "brand": "finddata"} for r in out.get("results", [])]
-            return {"kind": kind, "identity": identity, "filters": filters, "points": points, "provider": "cn_gov"}
-
-        elif kind == "wb_indicator":
-            indicator_code = identity.get("indicator_code")
-            country = filters.get("country") if filters else None
-            if not indicator_code or not country:
-                return {"error": "missing_identity_field", "kind": kind, "required": ["indicator_code", "country"]}
-            out = wb_read(indicator_code, [country], start, end, limit=5000)
-            points = [{"date": f"{r['year']}-12-31", "value": r["value"], "unit": r["unit"], "brand": "finddata"} for r in out.get("results", [])]
-            return {"kind": kind, "identity": identity, "filters": filters, "points": points, "provider": "wbgapi"}
-
-        elif kind == "gta_variable":
-            variable_code = identity.get("variable_code")
-            firm_id = filters.get("firm_id") if filters else None
-            if not variable_code or not firm_id:
-                return {"error": "missing_identity_field", "kind": kind, "required": ["variable_code", "firm_id"]}
-            out = gta_read(variable_code, start_year=start, end_year=end, firm_ids=[firm_id], limit=2000)
-            points = [{"date": f"{r['year']}-12-31", "value": r["value"], "unit": r["unit"], "brand": "finddata"} for r in out.get("results", [])]
-            return {"kind": kind, "identity": identity, "filters": filters, "points": points, "provider": "gta"}
-
-        elif kind == "city_variable":
-            variable_code = identity.get("variable_code")
-            city = filters.get("city") if filters else None
-            if not variable_code or not city:
-                return {"error": "missing_identity_field", "kind": kind, "required": ["variable_code", "city"]}
-            out = city_read(variable_code, city=city, start_year=start, end_year=end, limit=10000)
-            points = [{"date": f"{r['year']}-12-31", "value": r["value"], "unit": r.get("unit", ""), "brand": "finddata"} for r in out.get("results", [])]
-            return {"kind": kind, "identity": identity, "filters": filters, "points": points, "provider": "cn_gov"}
-
-    # For cn_report verticals (restaurant, hotel, flower)
-    if kind in ("restaurant", "hotel", "flower"):
-        from fd_find_data_business_mcp import (
-            ia35_company_search, ia35_reg_counts_read,
-        )
-        # These are entity lookup kinds, not series reads
-        return {"kind": kind, "identity": identity, "filters": filters, "points": [], "note": f"{kind} entity lookup via ia35 adapter"}
-
-    # For legal kinds (deprecated - use fd-legal-search-mcp)
-    if kind in ("law", "legal_docs", "guide_cases", "wenshu"):
-        return {"kind": kind, "identity": identity, "filters": filters, "points": [], "error": "deprecated", "note": "Legal data moved to fd-legal-search-mcp"}
-
-    # For DAAS catalog kinds
-    if kind in ("daas_source", "daas_function", "daas_indicator", "daas_rule", "daas_entity"):
-        return {"kind": kind, "identity": identity, "filters": filters, "points": [], "note": f"{kind} via DAAS catalog adapter"}
-
-    return {"kind": kind, "identity": identity, "filters": filters, "points": [], "note": f"read for {kind} not yet implemented"}
-
+        from fd_open_data_mcp.fetch.cache import read_cache_range
+        rows = read_cache_range(s, concept_id, entity_type, entity_id, dates[0], dates[-1])
+        points = [{"date": r.date, "value": _num(r.value), "unit": r.unit,
+                   "source_used": r.source_used, "granularity": getattr(r, "granularity", None) or KIND_CONCEPTS[kind][2]}
+                  for r in rows]
+        out = {"kind": kind, "identity": identity, "filters": filters,
+               "count": len(points), "points": points,
+               "provider": points[0]["source_used"] if len(points) == 1 else ("mixed" if points else None),
+               "warnings": [] if points else [{"code": "empty_window"}],
+               "metadata": {"as_of": datetime.now(timezone.utc).isoformat(), "coverage_gaps": []}}
+        return out
+    finally:
+        s.close()
 
 @mcp.tool(annotations=annotations_for("coverage"))
 def coverage(
@@ -572,7 +631,40 @@ def coverage(
     if kind_def is None:
         return {"error": "unknown_kind", "kind": kind}
 
-    return {"kind": kind, "identity": identity, "filters": filters, "coverage": {}, "note": f"coverage for {kind} routes to coverage engine"}
+    s = _session()
+    try:
+        from fd_open_data_mcp.models import Concept, SemanticObservation
+        from fd_open_data_mcp.unified_surface import KIND_CONCEPTS, resolve_kind_identity
+
+        resolved = resolve_kind_identity(s, kind, identity, filters)
+        if "error" in resolved:
+            return {**resolved, "kind": kind}
+
+        q = s.query(SemanticObservation).filter(
+            SemanticObservation.concept_id == resolved["concept_id"],
+            SemanticObservation.entity_type == resolved["entity_type"],
+            SemanticObservation.entity_id == resolved["entity_id"],
+        )
+        rows = q.all()
+        dates = sorted(r.date for r in rows if r.date)
+        sources = sorted({r.source_used for r in rows if r.source_used})
+        start = filters.get("start") if filters else None
+        end = filters.get("end") if filters else None
+        return {
+            "kind": kind, "identity": identity, "filters": filters,
+            "coverage": {
+                "requested": [start, end],
+                "covered": [[dates[0], dates[-1]]] if dates else [],
+                "missing": [],
+                "complete": bool(dates),
+                "latest_date": dates[-1] if dates else None,
+                "row_count": len(rows),
+                "source_count": len(sources),
+                "sources": sources,
+            },
+        }
+    finally:
+        s.close()
 
 
 # ─── Helper Functions ─────────────────────────────────────────────────────────
