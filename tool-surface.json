@@ -7,71 +7,714 @@
     "shared-instance"
   ],
   "visibility": "public",
-  "description": "DaaS 开放数据核心 MCP（统一读面 6 工具）：capabilities 自述全部可查询 kind 与过滤器，discover 自然语言发现，list 分页枚举，get 单项详情，read 取数（统一信封），coverage 覆盖与新鲜度。所有垂类读法经 kind+filters 路由，控制/写面退出 MCP 面（仅 CLI/Job 可用）。",
+  "description": "DaaS 开放数据核心 MCP（主面 99 工具（商业可引用 47））：概念/实体/关系与已核验指标的检索与取数（read/list/semantic/graph/四垂类读数），加上注册、策略、范围、爬取编排等控制写面。主面之外另有公开只读切面 `tool-surface.public.json`（FD_OPEN_DATA_FACE=public，14 工具），两者并存、互不替代。",
   "naming_convention": {
     "order": "verb_noun",
     "applies_to": "new_tools",
-    "note": "六工具面固定为 capabilities/discover/list/get/read/coverage；不再有动态工具名。"
+    "note": "既有面含 list_*/read_* 等；新工具统一 verb_noun。"
   },
   "tool_groups": [
     {
-      "group": "unified_surface",
+      "group": "read",
       "level": "commercial",
       "tools": [
-        "capabilities",
-        "discover",
-        "list",
-        "get",
+        "ai_search",
+        "coverage_report",
+        "coverage_providers",
+        "crossborder_merchant_status",
+        "data_stats",
+        "flower_company_financials",
+        "flower_planted_area",
+        "flower_price_series",
+        "flower_trade",
+        "flower_universe",
+        "get_entity",
+        "graph_search",
+        "hotel_company_events",
+        "hotel_kpi",
+        "hotel_series",
+        "hotel_universe",
+        "list_bindings",
+        "list_cnreport_rules",
+        "list_concept_families",
+        "list_concept_mappings",
+        "list_concepts",
+        "list_entities",
+        "list_registry_entries",
+        "list_relationships",
+        "list_schedules",
+        "price_series",
         "read",
-        "coverage"
+        "read_series",
+        "resolve_entity",
+        "restaurant_company_events",
+        "restaurant_company_financials",
+        "restaurant_sampling_notices",
+        "restaurant_series",
+        "restaurant_universe",
+        "semantic_search",
+        "semantic_search_entities",
+        "semantic_search_unified"
       ],
-      "notes": "统一数据 MCP 读面：六工具覆盖概念/实体/观测/年鉴/工资/WB/GTA/城市/餐饮/酒店/花卉等全部垂类；过滤器由 capabilities 自述，按 token 作用域裁剪可见 kind。"
+      "notes": "检索与取数：list_*/semantic_*/graph_search/read/read_series/resolve_entity/四垂类读数/coverage 等。"
+    },
+    {
+      "group": "crawl_intake",
+      "level": "commercial",
+      "tools": [
+        "crawl_request",
+        "crawl_task",
+        "crawl_tasks",
+        "crawl_result"
+      ],
+      "notes": "self-serve-crawl-intake：owner 作用域提交/查看自己的抓取任务；写只落调用者自己的 custody，目标过安全闸，被拒零请求，不写 canonical。执行在 internal 运行面。"
+    },
+    {
+      "group": "data_flow",
+      "level": "commercial",
+      "tools": [
+        "data_flow_create",
+        "data_flow_update",
+        "data_flow_list",
+        "data_flow_get",
+        "data_flow_deliveries",
+        "notify"
+      ],
+      "notes": "data-flow-steward-pack：用户长期维护的数据流（owner 作用域建/改/查）+ commercial 通知出口（IM/webhook/邮件，逐条结局）。执行由平台定时器（internal）跑。"
+    },
+    {
+      "group": "control",
+      "level": "internal",
+      "tools": [
+        "add_entity",
+        "add_entity_identifier",
+        "add_relationship",
+        "auth_events",
+        "auth_launch_login",
+        "auth_request_login",
+        "auth_status",
+        "confirm_binding",
+        "consume_concepts",
+        "crawl_status",
+        "enumerate_wbgapi_indicators",
+        "fetch",
+        "generate_refresh_schedules",
+        "hotel_benchmark",
+        "import_catalog",
+        "import_crosswalks",
+        "plan_crawl",
+        "platform_cancel_pending",
+        "platform_cancel_run",
+        "platform_runs",
+        "platform_sources",
+        "platform_trigger",
+        "policy_create",
+        "policy_delete",
+        "policy_disable",
+        "policy_enable",
+        "policy_estimate",
+        "policy_get",
+        "policy_list",
+        "policy_runs",
+        "policy_trigger_now",
+        "policy_update",
+        "propose_bindings",
+        "rank_sources",
+        "re_embed_concept",
+        "record_concept_mapping",
+        "register_datasource",
+        "register_discovered",
+        "review_bindings",
+        "run_schedule",
+        "scope_bind_caller",
+        "scope_create",
+        "scope_delete",
+        "scope_list",
+        "scope_list_bindings",
+        "scope_stats",
+        "scope_unbind_caller",
+        "scope_update",
+        "seed_entity_identifiers",
+        "update_binding",
+        "update_concept",
+        "update_entity"
+      ],
+      "notes": "控制写面：实体新增/更新、注册数据源、导入、策略与 scope 增删改、爬取编排与触发、绑定评审。这些会改注册表或触发抓取，不进商业可引用集。"
     }
   ],
   "rules": {
     "commercial_tools": [
-      "capabilities",
-      "discover",
-      "list",
-      "get",
+      "crawl_request",
+      "crawl_task",
+      "crawl_tasks",
+      "crawl_result",
+      "data_flow_create",
+      "data_flow_update",
+      "data_flow_list",
+      "data_flow_get",
+      "data_flow_deliveries",
+      "notify",
+      "ai_search",
+      "coverage_report",
+      "coverage_providers",
+      "crossborder_merchant_status",
+      "data_stats",
+      "flower_company_financials",
+      "flower_planted_area",
+      "flower_price_series",
+      "flower_trade",
+      "flower_universe",
+      "get_entity",
+      "graph_search",
+      "hotel_company_events",
+      "hotel_kpi",
+      "hotel_series",
+      "hotel_universe",
+      "list_bindings",
+      "list_cnreport_rules",
+      "list_concept_families",
+      "list_concept_mappings",
+      "list_concepts",
+      "list_entities",
+      "list_registry_entries",
+      "list_relationships",
+      "list_schedules",
+      "price_series",
       "read",
-      "coverage"
+      "read_series",
+      "resolve_entity",
+      "restaurant_company_events",
+      "restaurant_company_financials",
+      "restaurant_sampling_notices",
+      "restaurant_series",
+      "restaurant_universe",
+      "semantic_search",
+      "semantic_search_entities",
+      "semantic_search_unified"
     ],
-    "internal_tools": [],
-    "note": "仅六个只读工具；所有写/控制/垂类专用工具已撤下，保留于 CLI 与内部 Job。覆盖等价性由 golden query 对照测试保证。",
+    "internal_tools": [
+      "add_entity",
+      "add_entity_identifier",
+      "add_relationship",
+      "auth_events",
+      "auth_launch_login",
+      "auth_request_login",
+      "auth_status",
+      "confirm_binding",
+      "consume_concepts",
+      "crawl_status",
+      "enumerate_wbgapi_indicators",
+      "fetch",
+      "generate_refresh_schedules",
+      "hotel_benchmark",
+      "import_catalog",
+      "import_crosswalks",
+      "plan_crawl",
+      "platform_cancel_pending",
+      "platform_cancel_run",
+      "platform_runs",
+      "platform_sources",
+      "platform_trigger",
+      "policy_create",
+      "policy_delete",
+      "policy_disable",
+      "policy_enable",
+      "policy_estimate",
+      "policy_get",
+      "policy_list",
+      "policy_runs",
+      "policy_trigger_now",
+      "policy_update",
+      "propose_bindings",
+      "rank_sources",
+      "re_embed_concept",
+      "record_concept_mapping",
+      "register_datasource",
+      "register_discovered",
+      "review_bindings",
+      "run_schedule",
+      "scope_bind_caller",
+      "scope_create",
+      "scope_delete",
+      "scope_list",
+      "scope_list_bindings",
+      "scope_stats",
+      "scope_unbind_caller",
+      "scope_update",
+      "seed_entity_identifiers",
+      "update_binding",
+      "update_concept",
+      "update_entity"
+    ],
+    "note": "判据=是否只读。只读检索/取数进 commercial；任何改注册表或触发抓取的进 internal。公开只读切面见 tool-surface.public.json。",
     "commercial_exemptions": [
       {
+        "tool": "crawl_request",
+        "reason": "self-serve-crawl-intake：只写一条归属调用者自己的 crawl_tasks 行，落点由 CustodyProfile 决定（结构性不写 canonical/他人），目标过安全闸、被拒零请求；真正执行在 internal 运行面，此面不抓取。"
+      },
+      {
+        "tool": "data_flow_create",
+        "reason": "data-flow-steward-pack：只写一条归属调用者自己的 data_flows 行（owner 作用域），不触发执行；执行由平台定时器。"
+      },
+      {
+        "tool": "data_flow_update",
+        "reason": "data-flow-steward-pack：只改归属调用者自己的 data_flows 行，不触发执行。"
+      },
+      {
+        "tool": "notify",
+        "reason": "data-flow-steward-pack：向调用者自己声明并归属的通道（租户 IM binding/webhook/邮件）投递消息；逐条记结局、不冒充已发、单条失败不阻塞。"
+      },
+      {
         "tool": "read",
-        "reason": "unified six-tool read面：read 经透明记忆化缓存取数，对消费者为读语义；缓存 upsert 幂等且不改变用户数据（同旧 read 的豁免理由）"
+        "reason": "写透明记忆化缓存与 (scope, day) 命中计数，不改变面向用户的数据"
+      },
+      {
+        "tool": "read_series",
+        "reason": "写透明记忆化缓存与 (scope, day) 命中计数，不改变面向用户的数据"
+      },
+      {
+        "tool": "ai_search",
+        "reason": "写透明记忆化缓存与 (scope, day) 命中计数，不改变面向用户的数据"
+      },
+      {
+        "tool": "semantic_search",
+        "reason": "写透明记忆化缓存与 (scope, day) 命中计数，不改变面向用户的数据"
+      },
+      {
+        "tool": "semantic_search_entities",
+        "reason": "写透明记忆化缓存与 (scope, day) 命中计数，不改变面向用户的数据"
+      },
+      {
+        "tool": "semantic_search_unified",
+        "reason": "写透明记忆化缓存与 (scope, day) 命中计数，不改变面向用户的数据"
+      },
+      {
+        "tool": "list_registry_entries",
+        "reason": "分页浏览全量指标注册表；带 scope 时记一条 (scope, day) 命中计数，不改变面向用户的数据（同 read 系）"
+      },
+      {
+        "tool": "price_series",
+        "reason": "价格序列读取在上游缺失时回填自己的缓存（写本仓存储），对消费者是只读取数；缓存 upsert 幂等。"
       }
-    ],
-    "ceilings": {
-      "commercial_nonreadonly": [
-        "read"
-      ]
-    }
+    ]
   },
   "tool_annotations": {
-    "capabilities": {
+    "crawl_request": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "crawl_task": {
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
       "openWorldHint": false
     },
-    "discover": {
+    "crawl_tasks": {
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
       "openWorldHint": false
     },
-    "list": {
+    "crawl_result": {
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
       "openWorldHint": false
     },
-    "get": {
+    "data_flow_create": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "data_flow_update": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "data_flow_list": {
       "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "data_flow_get": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "data_flow_deliveries": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "notify": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "add_entity": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "add_entity_identifier": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "add_relationship": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "ai_search": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "auth_events": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "auth_launch_login": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "auth_request_login": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "auth_status": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "confirm_binding": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "consume_concepts": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "coverage_report": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "coverage_providers": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "crawl_status": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "crossborder_merchant_status": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "data_stats": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "enumerate_wbgapi_indicators": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "fetch": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "flower_company_financials": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "flower_planted_area": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "flower_price_series": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "flower_trade": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "flower_universe": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "generate_refresh_schedules": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "get_entity": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "graph_search": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "hotel_benchmark": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "hotel_company_events": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "hotel_kpi": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "hotel_series": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "hotel_universe": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "import_catalog": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "import_crosswalks": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "list_bindings": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "list_cnreport_rules": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "list_concept_families": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "list_concept_mappings": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "list_concepts": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "list_entities": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "list_registry_entries": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "list_relationships": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "list_schedules": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "plan_crawl": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "platform_cancel_pending": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "platform_cancel_run": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "platform_runs": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "platform_sources": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "platform_trigger": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "policy_create": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "policy_delete": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "policy_disable": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "policy_enable": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "policy_estimate": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "policy_get": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "policy_list": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "policy_runs": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "policy_trigger_now": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "policy_update": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "propose_bindings": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "rank_sources": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "re_embed_concept": {
+      "readOnlyHint": false,
       "destructiveHint": false,
       "idempotentHint": true,
       "openWorldHint": false
@@ -82,12 +725,174 @@
       "idempotentHint": true,
       "openWorldHint": true
     },
-    "coverage": {
+    "read_series": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "record_concept_mapping": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "register_datasource": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "register_discovered": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "resolve_entity": {
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
       "openWorldHint": false
+    },
+    "restaurant_company_events": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "restaurant_company_financials": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "restaurant_sampling_notices": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "restaurant_series": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "restaurant_universe": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "review_bindings": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "run_schedule": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "scope_bind_caller": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "scope_create": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "scope_delete": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "scope_list": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "scope_list_bindings": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "scope_stats": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "scope_unbind_caller": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "scope_update": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "seed_entity_identifiers": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "semantic_search": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "semantic_search_entities": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "semantic_search_unified": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "update_binding": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "update_concept": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "update_entity": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "price_series": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
     }
   },
-  "max_consumer_tools": 6
+  "max_consumer_tools": 47
 }

@@ -251,15 +251,6 @@ TOOL_ANNOTATIONS: dict[str, dict[str, Any]] = {
     "flower_planted_area": dict(READ_ONLY),
     "flower_company_financials": dict(READ_ONLY),
     "flower_trade": dict(READ_ONLY),
-
-    # ── unified data mcp surface ──────────────────────────────────────────
-    # Pure reads over this service's own versioned store and catalog.
-    "capabilities": dict(READ_ONLY),
-    "discover": dict(READ_ONLY),
-    "list": dict(READ_ONLY),
-    "get": dict(READ_ONLY),
-    "read": dict(WRITE_OPEN_WORLD_IDEMPOTENT),
-    "coverage": dict(READ_ONLY),
 }
 
 
