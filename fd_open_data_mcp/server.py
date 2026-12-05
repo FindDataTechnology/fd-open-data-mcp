@@ -458,8 +458,81 @@ def read(
         finally:
             s.close()
 
-    # For other series kinds, delegate to vertical adapters
-    return {"kind": kind, "identity": identity, "filters": filters, "points": [], "note": f"read for {kind} routes to vertical adapter"}
+    # For vertical kinds, delegate to fd-find-data-business-mcp adapters
+    if kind in ("yearbook_indicator", "city_wage", "wb_indicator", "gta_variable", "city_variable"):
+        from fd_find_data_business_mcp import (
+            yearbook_read, yearbook_search_indicators, yearbook_regions,
+            wb_read, wb_search_indicators,
+            city_read, city_search_variables,
+            gta_read, gta_search_variables,
+        )
+
+        start = filters.get("start") if filters else None
+        end = filters.get("end") if filters else None
+
+        if kind == "yearbook_indicator":
+            indicator_id = identity.get("indicator_id") or identity.get("indicator_code")
+            province = filters.get("province") if filters else None
+            year = filters.get("year") if filters else None
+            if not indicator_id:
+                return {"error": "missing_identity_field", "kind": kind, "required": ["indicator_id"]}
+            out = yearbook_read(indicator_id, region=province, start_year=year, end_year=year, limit=1000)
+            points = [{"date": f"{r['year']}-12-31", "value": r["value"], "unit": r["unit"], "brand": "finddata"} for r in out.get("results", [])]
+            return {"kind": kind, "identity": identity, "filters": filters, "points": points, "provider": "cn_gov"}
+
+        elif kind == "city_wage":
+            province = filters.get("province") if filters else None
+            year = filters.get("year") if filters else None
+            if not province or not year:
+                return {"error": "missing_identity_field", "kind": kind, "required": ["province", "year"]}
+            out = city_wage_read(province, year)
+            points = [{"date": f"{year}-12-31", "value": r["avg_wage"], "unit": r["unit"], "brand": "finddata"} for r in out.get("results", [])]
+            return {"kind": kind, "identity": identity, "filters": filters, "points": points, "provider": "cn_gov"}
+
+        elif kind == "wb_indicator":
+            indicator_code = identity.get("indicator_code")
+            country = filters.get("country") if filters else None
+            if not indicator_code or not country:
+                return {"error": "missing_identity_field", "kind": kind, "required": ["indicator_code", "country"]}
+            out = wb_read(indicator_code, [country], start, end, limit=5000)
+            points = [{"date": f"{r['year']}-12-31", "value": r["value"], "unit": r["unit"], "brand": "finddata"} for r in out.get("results", [])]
+            return {"kind": kind, "identity": identity, "filters": filters, "points": points, "provider": "wbgapi"}
+
+        elif kind == "gta_variable":
+            variable_code = identity.get("variable_code")
+            firm_id = filters.get("firm_id") if filters else None
+            if not variable_code or not firm_id:
+                return {"error": "missing_identity_field", "kind": kind, "required": ["variable_code", "firm_id"]}
+            out = gta_read(variable_code, start_year=start, end_year=end, firm_ids=[firm_id], limit=2000)
+            points = [{"date": f"{r['year']}-12-31", "value": r["value"], "unit": r["unit"], "brand": "finddata"} for r in out.get("results", [])]
+            return {"kind": kind, "identity": identity, "filters": filters, "points": points, "provider": "gta"}
+
+        elif kind == "city_variable":
+            variable_code = identity.get("variable_code")
+            city = filters.get("city") if filters else None
+            if not variable_code or not city:
+                return {"error": "missing_identity_field", "kind": kind, "required": ["variable_code", "city"]}
+            out = city_read(variable_code, city=city, start_year=start, end_year=end, limit=10000)
+            points = [{"date": f"{r['year']}-12-31", "value": r["value"], "unit": r.get("unit", ""), "brand": "finddata"} for r in out.get("results", [])]
+            return {"kind": kind, "identity": identity, "filters": filters, "points": points, "provider": "cn_gov"}
+
+    # For cn_report verticals (restaurant, hotel, flower)
+    if kind in ("restaurant", "hotel", "flower"):
+        from fd_find_data_business_mcp import (
+            ia35_company_search, ia35_reg_counts_read,
+        )
+        # These are entity lookup kinds, not series reads
+        return {"kind": kind, "identity": identity, "filters": filters, "points": [], "note": f"{kind} entity lookup via ia35 adapter"}
+
+    # For legal kinds (deprecated - use fd-legal-search-mcp)
+    if kind in ("law", "legal_docs", "guide_cases", "wenshu"):
+        return {"kind": kind, "identity": identity, "filters": filters, "points": [], "error": "deprecated", "note": "Legal data moved to fd-legal-search-mcp"}
+
+    # For DAAS catalog kinds
+    if kind in ("daas_source", "daas_function", "daas_indicator", "daas_rule", "daas_entity"):
+        return {"kind": kind, "identity": identity, "filters": filters, "points": [], "note": f"{kind} via DAAS catalog adapter"}
+
+    return {"kind": kind, "identity": identity, "filters": filters, "points": [], "note": f"read for {kind} not yet implemented"}
 
 
 @mcp.tool(annotations=annotations_for("coverage"))
