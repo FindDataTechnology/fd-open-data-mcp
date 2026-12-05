@@ -54,7 +54,12 @@ def test_stale_runs_detects_old_running(session):
     session.add(pol); session.commit(); session.refresh(pol)
     old = dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=120)
     session.add(PolicyRun(policy_id=pol.id, status="running", started_at=old))
-    session.add(PolicyRun(policy_id=pol.id, status="running",
+    pol_fresh = CrawlPolicy(name="sp2", enabled=True, concept_ids=[1], entity_type="fund",
+                            cron_expr="0 6 * * *", timezone="UTC",
+                            date_policy={"mode": "since_last"}, frequency="daily",
+                            mode="per_date")
+    session.add(pol_fresh); session.commit(); session.refresh(pol_fresh)
+    session.add(PolicyRun(policy_id=pol_fresh.id, status="running",
                           started_at=dt.datetime.now(dt.timezone.utc)))
     session.commit()
 

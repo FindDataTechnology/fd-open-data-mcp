@@ -52,8 +52,13 @@ def _revision_meta(path: Path) -> dict:
         for target in node.targets:
             if not isinstance(target, ast.Name):
                 continue
-            if target.id in ("revision", "down_revision") and isinstance(node.value, ast.Constant):
-                meta[target.id] = node.value.value
+            if target.id in ("revision", "down_revision"):
+                if isinstance(node.value, ast.Constant):
+                    meta[target.id] = node.value.value
+                elif isinstance(node.value, ast.Tuple):
+                    # 合并点：down_revision = ("a", "b")
+                    meta[target.id] = tuple(
+                        e.value for e in node.value.elts if isinstance(e, ast.Constant))
     return meta
 
 
@@ -92,11 +97,17 @@ def test_chain_is_linear_and_reaches_a_single_head(revisions):
     referenced = set()
     for m in revisions:
         down = m.get("down_revision")
-        if down is not None:
-            assert down in ids, (
+        if down is None:
+            continue
+        # down_revision 可以是合并点（tuple）：alembic merge 节点把多条链并成一条
+        # 单链，解析器只认 str 常量就会把被并入的节点当成"未引用"→ 假 head（0033
+        # down_revision=("0032_provider_plane", "0030_revision_kind_pruned")）。
+        downs = down if isinstance(down, tuple) else (down,)
+        for d in downs:
+            assert d in ids, (
                 f"{m['path'].name}: down_revision {down!r} is not a revision in "
                 f"{VERSIONS_DIR.name}/ — the chain is broken")
-            referenced.add(down)
+            referenced.add(d)
     heads = sorted(ids - referenced)
     assert len(heads) == 1, f"expected exactly one head, got {heads}"
 

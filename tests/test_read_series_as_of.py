@@ -13,7 +13,7 @@ from datetime import datetime
 import pytest
 
 from fd_open_data_mcp.fetch.cache import write_cache
-from fd_open_data_mcp.models import Concept, ObservationRevision
+from fd_open_data_mcp.models import Concept, ObservationRevision, SemanticObservation
 
 T, E = "country", 42
 
@@ -60,6 +60,13 @@ def test_without_as_of_behaves_as_before(session, concept):
 def test_as_of_branch_replays_historical_value(session, concept):
     write_cache(session, concept, T, E, "2020-12-31", "5.4", "%", "worldbank",
                 granularity="year")
+    # 首次写入时点必须早于请求时点，旧值才可信（fix-vintage-false-absent /
+    # first-seen 证明闸）：write_cache 记 now，显式钉到 2019 年。
+    (session.query(SemanticObservation)
+     .filter_by(concept_id=concept, entity_type=T, entity_id=E, date="2020-12-31",
+                source_used="worldbank")
+     .update({"first_seen_at": datetime(2019, 1, 1)}),)
+    session.commit()
     add_revision(session, concept, "2020-12-31", "5.2", "5.4",
                  datetime(2024, 6, 1))
 
@@ -110,11 +117,13 @@ def test_as_of_branch_never_dispatches_upstream(session, concept, monkeypatch):
 
 
 def test_absent_point_is_not_served_as_current_value(session, concept):
-    """首次写入晚于请求时点 → absent，且不返回数值。"""
+    """首次写入晚于请求时点 → 不得返回数值，也**不得**把不确定断言成 absent。"""
     write_cache(session, concept, T, E, "2020-12-31", "5.0", "%", "worldbank",
                 granularity="year")
-    # write_cache 把 fetched_at 设为 now；请求时点放到 2019 年 → 该点当时不存在
+    # write_cache 把 fetched_at / first_seen_at 设为 now；请求时点放到 2019 年 →
+    # 该点当时没有可证数据：不返回数值，也不冒充"当时不存在"（那是对不知道的事下
+    # 确定结论，fix-vintage-false-absent 的第一原则），报 vintage_unavailable。
     out = _call(concept, as_of_vintage="2019-06-01")
 
     assert out["count"] == 0
-    assert out["vintage"]["absent"] == 1
+    assert out["vintage"]["vintage_unavailable"] == 1

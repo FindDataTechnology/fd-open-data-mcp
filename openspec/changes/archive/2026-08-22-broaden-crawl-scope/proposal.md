@@ -53,9 +53,9 @@ already populated.
   (version bump), `tests/test_multi_cluster.py`, `CONFIG.md`, `README*.md`.
 - **Image**: `scraw-fd-open-data-mcp` Dockerfile + `.github/workflows/cicd.yml`
   build-arg bump to `fd-open-data-mcp>=0.4.8`; rebuilt image pushed to
-  `23.144.68.246:30880/lawcraw_business/scraw-fd-open-data-mcp:latest`.
+  `<retired-registry-host>:30880/<registry-namespace>/scraw-fd-open-data-mcp:latest`.
 - **Data**: new WDI rows in `semantic_observations` (canonical xinru,
-  `134.175.46.69:30432`) via `enumerate_wbgapi_indicators` + a wbgapi crawl
+  `<coordinator-ip>:30432`) via `enumerate_wbgapi_indicators` + a wbgapi crawl
   policy.
 - **No breaking changes**: the proxy cleanup removes only unreachable branches;
   ships-dark (`FD_PROXY_FORWARDER` unset) is unchanged (direct sentinel egress).

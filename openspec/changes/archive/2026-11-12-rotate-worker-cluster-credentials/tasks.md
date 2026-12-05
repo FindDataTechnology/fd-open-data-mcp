@@ -205,8 +205,8 @@
   已把 live 对象整理成 `k8s/fd-master/10-crawl-reconciler.yaml` 入库（忠实记录，含那句"先 diff 再 apply"）。
   另外 4 个 CronJob 同样没有真源、`last-applied-configuration` 同样过期，一并入库：
   `20-coverage-expander.yaml` / `30-crawl-watcher-scan.yaml` / `40-crawl-watcher-digest.yaml`
-  / `50-fd-proxy-probe.yaml`。它们各自的注解还指着**已退役的 registry**（`harbor.local/…:latest`、
-  `100.64.0.8:30880/…:sha-d1c7a78`），拿注解 apply 一次就会把镜像回滚到拉不到的地方。
+  / `50-fd-proxy-probe.yaml`。它们各自的注解还指着**已退役的 registry**（`<retired-registry>/…:latest`、
+  `<mesh-ip>:30880/…:sha-d1c7a78`），拿注解 apply 一次就会把镜像回滚到拉不到的地方。
 
 ### 7.4 已修：`coverage-expander` 把 `DC_API_KEY` 明文写在 env 里
 
@@ -284,7 +284,7 @@
      （`kubectl get deploy` → No resources found）。那一步永远跑不起来。改成从控制面 Secret 的
      key（`<name>.token`）取集群清单：那本来就是控制面真实的凭据面，且不需要 DB
      （CI 连不到 tailnet 里的 PG）。"挂载 == enabled" 仍由巡检脚本在有人有 DB 时核对。
-  2. `cheap` 的 API 是 `https://100.64.0.13:6443`（tailnet），**GitHub 托管 runner 连不上**。
+  2. `cheap` 的 API 是 `https://<mesh-ip>:6443`（tailnet），**GitHub 托管 runner 连不上**。
      所以 `runs-on` 改成 `[self-hosted, linux, finddata]`，并在 preflight 里逐个 context
      `get ns`，连不上就点名失败——否则会在"刷了一半"的地方留下部分集群新、部分旧。
   3. preflight 还硬检查 `secrets.WORKER_ADMIN_KUBECONFIGS`：**缺失就直接停，什么都不写**。

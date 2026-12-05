@@ -744,10 +744,27 @@ def _enable_mcp_session_reaping() -> None:
     if timeout <= 0:
         # 0 = 关闭。关掉必须**撤掉**已装的那层，否则旧值继续生效，"关闭"就是假的
         # （与"配置在安装那一刻被固化"是同一个病的另一面）。
+        # 但"撤掉"还不够：fastmcp 4.2.6 起 SDK 默认 session_idle_timeout="auto"
+        # （自动 1800 回收），撤层后 SDK 自己仍然回收——"关闭"是假关闭。0 必须
+        # 显式装一层传 None 才能真正关闭。判别（2026-12-05 实测：test_session_
+        # reaping 两条红就是这个）。
         if installed is not None:
             StreamableHTTPSessionManager.__init__ = getattr(
                 current, "_fd_reaping_origin", current
             )
+            current = StreamableHTTPSessionManager.__init__
+            installed = None
+        if installed == 0:
+            return
+
+        def _init_no_idle(self, *args, **kwargs):
+            kwargs.setdefault("session_idle_timeout", None)
+            current(self, *args, **kwargs)
+
+        _init_no_idle._fd_reaping_patch = True
+        _init_no_idle._fd_reaping_timeout = 0
+        _init_no_idle._fd_reaping_origin = current
+        StreamableHTTPSessionManager.__init__ = _init_no_idle
         return
     if installed == timeout:
         return

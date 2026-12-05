@@ -118,6 +118,15 @@ def _scope_api_session(
 
 # ─── 错误映射（对齐 _scope_error 载荷形状）─────────────────────────────────
 
+@app.exception_handler(scoping.ScopeStorageError)
+async def _scope_storage_error_handler(request: Request,
+                                       exc: scoping.ScopeStorageError) -> JSONResponse:
+    # A failed unpublish must not look like a successful one: never return the
+    # {"updated": 0, "unknown": [...]} shape here — that reads as "code absent".
+    return JSONResponse(
+        {"error": "storage_unavailable", "detail": str(exc)}, status_code=503)
+
+
 @app.exception_handler(scoping.ScopeNotFound)
 async def _unknown_scope_handler(request: Request,
                                  exc: scoping.ScopeNotFound) -> JSONResponse:

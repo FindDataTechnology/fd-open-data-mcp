@@ -281,8 +281,32 @@ run by a customer-side runner and only deliver observations to
 `POST /edge/observations` over the same `write_cache` path (the hub never calls
 them upstream and holds no source credential). Pairing:
 `POST /edge/pair` with a one-time token; the returned long key is shown once.
+A token (and the key it mints) is bound to exactly one provider: delivering for
+any other provider is rejected with 403.
 `credential=user` providers resolve the caller's key at `run_upstream` and
 return `needs_key_binding` when unbound — never a shared fallback.
+
+### Re-pair an edge key (legacy unbound or provider change)
+
+A key minted before provider binding has `provider_name = NULL` and every
+delivery fails closed with `403 key_not_bound`. It cannot be bound in place —
+issue a new one-time token for the provider and pair again:
+
+```bash
+# On the hub host (operator):
+FD_OPEN_DATA_MCP_DATABASE_URL=<db url> \
+  fd-open-data-mcp re-pair-key --provider edge-api --email ops@example.com
+# -> {"token": "fwp_...", "expires_in_hours": 24, "provider": "edge-api", ...}
+
+# On the edge host (customer), redeeming the token stores the new key 0600:
+python -c 'from fd_open_data_mcp.edge.runner import pair; \
+  print(pair("https://hub.example.com", "fwp_..."))'
+```
+
+The new key is bound to `--provider`; the old key stays revoked/failing closed.
+Verify: post one observation with the new key and confirm HTTP 200 /
+`"accepted": true`, or run the edge chain probe
+(`python -m fd_open_data_mcp.probe.edge_chain`).
 
 ## Tests
 

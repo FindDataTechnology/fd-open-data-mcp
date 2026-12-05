@@ -18,7 +18,8 @@ locally before any commit that touches config. It never writes anything.
 False-positive guards: f-string DSN templates (`postgresql://{user}:{pw}@`) and
 os.environ/getenv lookups are SAFE (the secret is injected at runtime), and
 obvious placeholders (YOUR_..., CHANGE_ME, EXAMPLE) are ignored. The gate's own
-test fixtures are excluded by name.
+test fixtures are excluded by name. Reviewed one-off exemptions (EXEMPTIONS)
+must name a reason and are printed on every run, so they stay visible.
 """
 from __future__ import annotations
 
@@ -76,6 +77,16 @@ INTERNAL_HOST_PATTERNS = [
     re.compile(r"guangzhou-xinru"),                # private coordinator hostname
 ]
 
+# Reviewed exemptions, keyed by (relative path, matched pattern source). Each
+# carries a reason and is printed by the gate, so an exemption is visible in CI
+# rather than silently widening the rule.
+EXEMPTIONS = {
+    ("fd_open_data_mcp/panel/app.py", r"\.svc\.cluster\.local"):
+        "standard Kubernetes cluster DNS suffix, not fleet topology: the pod "
+        "name and namespace come from runtime config, and the suffix is the "
+        "same in every cluster.",
+}
+
 TEXT_SUFFIXES = {".py", ".md", ".toml", ".yaml", ".yml", ".json", ".txt",
                  ".sh", ".ini", ".cfg", ".html", ".js", ".css", ".env.example"}
 
@@ -92,11 +103,23 @@ def _iter_files(root: Path):
         yield rel.as_posix(), path
 
 
-def scan(root: Path) -> list[dict]:
+class ScanResult(list):
+    """Violations (a plain list, so callers keep comparing against []), plus
+    the reviewed exemptions that fired — main() prints them."""
+
+    exempted: list[tuple[str, str, str]] = []
+
+
+def scan(root: Path) -> ScanResult:
     violations: list[dict] = []
+    exempted: list[tuple[str, str, str]] = []
     for rel, path in _iter_files(root):
         for pat in FORBIDDEN_PATH_PATTERNS:
-            if re.search(pat, rel):
+            if not re.search(pat, rel):
+                continue
+            if (rel, pat) in EXEMPTIONS:
+                exempted.append((rel, pat, EXEMPTIONS[(rel, pat)]))
+            else:
                 violations.append({"kind": "topology", "file": rel, "line": 0,
                                    "match": pat})
         if path.suffix not in TEXT_SUFFIXES:
@@ -111,10 +134,16 @@ def scan(root: Path) -> list[dict]:
                     violations.append({"kind": "credential", "file": rel,
                                        "line": i, "match": cp.pattern})
             for hp in INTERNAL_HOST_PATTERNS:
-                if hp.search(line):
+                if not hp.search(line):
+                    continue
+                if (rel, hp.pattern) in EXEMPTIONS:
+                    exempted.append((rel, hp.pattern, EXEMPTIONS[(rel, hp.pattern)]))
+                else:
                     violations.append({"kind": "internal_host", "file": rel,
                                        "line": i, "match": hp.pattern})
-    return violations
+    result = ScanResult(violations)
+    result.exempted = exempted
+    return result
 
 
 def main(argv=None) -> int:
@@ -122,6 +151,8 @@ def main(argv=None) -> int:
     ap.add_argument("root", nargs="?", default=".", type=Path)
     args = ap.parse_args(argv)
     violations = scan(args.root)
+    for rel, _pat, reason in violations.exempted:
+        print(f"exempt: {rel} — {reason}")
     if not violations:
         print(f"clean: no internal assets found under {args.root}")
         return 0

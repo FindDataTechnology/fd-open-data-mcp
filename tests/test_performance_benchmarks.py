@@ -23,7 +23,7 @@ class TestGraphPerformance:
         import os
         database_url = os.environ.get(
             "FD_OPEN_DATA_MCP_DATABASE_URL",
-            "postgresql://fd:FD_PG_PASSWORD@guangzhou-xinru:30432/fd_open_data"
+            "postgresql://fd:FD_PG_PASSWORD@127.0.0.1:30432/fd_open_data"
         )
         return EntityGraphManager(database_url=database_url, cache_ttl=300)
 
@@ -131,7 +131,7 @@ class TestSemanticSearchPerformance:
         import os
         database_url = os.environ.get(
             "FD_OPEN_DATA_MCP_DATABASE_URL",
-            "postgresql://fd:FD_PG_PASSWORD@guangzhou-xinru:30432/fd_open_data"
+            "postgresql://fd:FD_PG_PASSWORD@127.0.0.1:30432/fd_open_data"
         )
         return EntitySemanticSearch(database_url=database_url)
 

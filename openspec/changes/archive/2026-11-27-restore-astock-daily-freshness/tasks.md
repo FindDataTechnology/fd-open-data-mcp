@@ -29,7 +29,7 @@
 
 ## 3. 补数据（受控，不是全市场）
 
-- [x] 3.1（已做：/dev/vda2 5.0G 可用/87%；fd_open_data 5285MB，最大 semantic_observations 3.4G；本次 insert-only 补数不触发扩容。见 reports/review-2026-11-27.md）写前体检：查 `guangzhou-xinru` 及其分片的磁盘与表水位；记录余量。若余量不足既定阈值，
+- [x] 3.1（已做：/dev/vda2 5.0G 可用/87%；fd_open_data 5285MB，最大 semantic_observations 3.4G；本次 insert-only 补数不触发扩容。见 reports/review-2026-11-27.md）写前体检：查 `<coordinator-host>` 及其分片的磁盘与表水位；记录余量。若余量不足既定阈值，
       先扩容再做，不硬写。
 - [x] 3.2（已做：6 个标的 240 行，全部走 hfq 校准路径；tencent 6 次、eastmoney 熔断）个股：对 `600000 / 600036 / 600519 / 000001` 跑 `fill_gaps`（`price.stock.daily`，
       `start=2026-11-14`，`end=今天`）。

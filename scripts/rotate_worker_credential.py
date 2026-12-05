@@ -46,7 +46,7 @@ import urllib.error
 import urllib.request
 
 CONTROL_CTX = "xinru"
-SECRET = "worker-kubeconfigs"
+SECRET_NAME = "worker-kubeconfigs"
 SA = "crawl-worker"
 SA_NAMESPACE = "scraw"
 CONTROL_NAMESPACES = ("fd-master", "fd-mcp")
@@ -61,10 +61,10 @@ def read_control_token(namespace: str, cluster: str) -> str:
     """读控制面 Secret 里该集群的 token。走 JSON 解析，避开 jsonpath 点号坑。"""
     cp = run([
         "kubectl", "--context", CONTROL_CTX, "-n", namespace,
-        "get", "secret", SECRET, "-o", "json",
+        "get", "secret", SECRET_NAME, "-o", "json",
     ])
     if cp.returncode != 0:
-        raise RuntimeError(f"读 {namespace}/{SECRET} 失败：{cp.stderr.strip()[:200]}")
+        raise RuntimeError(f"读 {namespace}/{SECRET_NAME} 失败：{cp.stderr.strip()[:200]}")
     data = json.loads(cp.stdout).get("data") or {}
     raw = data.get(f"{cluster}.token")
     return base64.b64decode(raw).decode().strip() if raw else ""
@@ -73,7 +73,7 @@ def read_control_token(namespace: str, cluster: str) -> str:
 def read_control_ca(namespace: str, cluster: str) -> str | None:
     cp = run([
         "kubectl", "--context", CONTROL_CTX, "-n", namespace,
-        "get", "secret", SECRET, "-o", "json",
+        "get", "secret", SECRET_NAME, "-o", "json",
     ])
     if cp.returncode != 0:
         return None
@@ -173,7 +173,7 @@ def write_back(cluster: str, token: str) -> list[str]:
     problems: list[str] = []
     for ns in CONTROL_NAMESPACES:
         cp = run(["kubectl", "--context", CONTROL_CTX, "-n", ns, "patch", "secret",
-                  SECRET, "--type=merge", "-p", patch])
+                  SECRET_NAME, "--type=merge", "-p", patch])
         if cp.returncode != 0:
             problems.append(f"{ns}: patch 失败 {cp.stderr.strip()[:150]}")
             continue
@@ -228,7 +228,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  2. kubectl --context {ctx} apply -f -   # ServiceAccount/{SA}")
             print(f"  3. kubectl --context {ctx} apply -f -   # Secret/{SA}-token")
         for n in CONTROL_NAMESPACES:
-            print(f"  ·  kubectl --context {CONTROL_CTX} -n {n} patch secret {SECRET} --type=merge -p <{ns.cluster}.token>")
+            print(f"  ·  kubectl --context {CONTROL_CTX} -n {n} patch secret {SECRET_NAME} --type=merge -p <{ns.cluster}.token>")
         if ns.mode == "bound":
             print("  ·  成对实测：新值必须在挂载点返回 PodList；"
                   "旧 legacy 值仍然可用（加法，不是失败）")

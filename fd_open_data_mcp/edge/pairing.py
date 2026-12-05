@@ -37,12 +37,16 @@ def _plain(prefix: str) -> str:
     return prefix + secrets.token_urlsafe(32)
 
 
-def issue_pairing_token(session: Session, label: Optional[str] = None,
+def issue_pairing_token(session: Session, provider: str,
+                        label: Optional[str] = None,
                         ttl_hours: int = 24) -> dict:
-    """Mint a one-time token; only the caller sees the plaintext."""
+    """Mint a one-time token for ``provider``; only the caller sees the plaintext."""
+    provider = (provider or "").strip()
+    if not provider:
+        raise ValueError("provider is required: a pairing token must name the one provider it authorizes")
     token = _plain(PAIRING_PREFIX)
     session.add(EdgePairingToken(
-        token_hash=_hash(token), label=label,
+        token_hash=_hash(token), label=label, provider_name=provider,
         expires_at=_now() + timedelta(hours=ttl_hours),
     ))
     session.commit()
@@ -67,8 +71,18 @@ def redeem_pairing_token(session: Session, token: str,
         if expires < _now():
             raise EdgeAuthError("pairing token expired")
     key = _plain(KEY_PREFIX)
-    row.used_at = _now()
-    session.add(EdgeConnectorKey(key_hash=_hash(key), label=label or row.label))
+    # Atomic claim: two redeemers can both pass the SELECT above (TOCTOU), so
+    # only a conditional UPDATE that still sees used_at IS NULL may mint a key.
+    claimed = (session.query(EdgePairingToken)
+               .filter(EdgePairingToken.id == row.id,
+                       EdgePairingToken.used_at.is_(None))
+               .update({EdgePairingToken.used_at: _now()},
+                       synchronize_session=False))
+    if claimed != 1:
+        session.rollback()
+        raise EdgeAuthError("pairing token already used")
+    session.add(EdgeConnectorKey(key_hash=_hash(key), label=label or row.label,
+                                 provider_name=row.provider_name))
     session.commit()
     return {"key": key, "key_id": None}
 

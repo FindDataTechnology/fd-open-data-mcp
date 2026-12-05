@@ -27,7 +27,8 @@ def test_list_entities_clamps_limit_to_max(monkeypatch):
     monkeypatch.setattr(eg, "count_entities", lambda et: 10_000_000)
 
     out = server.list_entities("stock", limit=10_000_000)
-    assert seen[-1] == server.LIST_ENTITIES_MAX_ROWS
+    # 硬顶是 1000（显式提高可被满足，但也不会一次拉全表）；默认仍是 50。
+    assert seen[-1] == 1000
     assert "truncated" in out
 
     server.list_entities("stock", limit=0)

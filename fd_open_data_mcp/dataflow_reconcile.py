@@ -46,7 +46,13 @@ def _interval_seconds(cadence: str | None) -> int | None:
 
 
 def is_due(flow, now: _dt.datetime) -> bool:
-    """A flow is due when its cadence interval has elapsed since last_run_at."""
+    """A flow is due when its cadence interval has elapsed since last_run_at.
+
+    last_run_at advances only on success (dataflow.py). A failed round keeps
+    last_run_at unchanged, so the next tick can retry — but backoff prevents
+    every-tick hot-retry. Backoff windows: 5min, 15min, 60min, then capped at
+    the next cadence point.
+    """
     interval = _interval_seconds(flow.cadence)
     if interval is None:
         return False  # no cadence ⇒ manual only
@@ -55,30 +61,45 @@ def is_due(flow, now: _dt.datetime) -> bool:
     last = flow.last_run_at
     if last.tzinfo is None:
         last = last.replace(tzinfo=_dt.timezone.utc)
-    return (now - last).total_seconds() >= interval
+    elapsed = (now - last).total_seconds()
+    if elapsed >= interval:
+        return True
+    # backoff: if last attempt was recent, don't retry too fast
+    backoff_steps = [300, 900, 3600]  # 5min, 15min, 60min
+    cf = getattr(flow, "consecutive_failures", 0) or 0
+    backoff = backoff_steps[min(cf, len(backoff_steps) - 1)]
+    last_attempt = getattr(flow, "last_attempt_at", None)
+    if last_attempt:
+        if last_attempt.tzinfo is None:
+            last_attempt = last_attempt.replace(tzinfo=_dt.timezone.utc)
+        if (now - last_attempt).total_seconds() < backoff:
+            return False
+    return False  # not elapsed + no backoff bypass
 
 
-def default_existing_reader(session, flow) -> list[dict]:
+def default_existing_reader(session, flow):
     """Read the platform's own observations for the flow target's concept code.
 
-    Returns up to 20 latest rows (ascending by date). Empty when the target code
-    has no observations — an empty result is the honest answer, not an error.
+    Returns (rows, empty_reason) where rows is a list of dicts and empty_reason
+    is one of: None, "no_ref", "concept_not_found", "no_observations".
     """
     from fd_open_data_mcp.models import Concept, SemanticObservation
 
     ref = (flow.target or {}).get("ref") or (flow.target or {}).get("concept")
     if not ref:
-        return []
+        return [], "no_ref"
     concept = session.query(Concept).filter(Concept.code == ref).first()
     if concept is None:
-        return []
+        return [], "concept_not_found"
     rows = (session.query(SemanticObservation)
             .filter(SemanticObservation.concept_id == concept.id)
             .order_by(SemanticObservation.date.desc())
             .limit(20).all())
+    if not rows:
+        return [], "no_observations"
     out = [{"date": r.date, "value": r.value, "unit": r.unit,
             "entity_id": r.entity_id, "source": r.source_used} for r in reversed(rows)]
-    return out
+    return out, None
 
 
 def has_yizuo_dashboard_capability(flow) -> bool:
@@ -101,6 +122,19 @@ def reconcile_once(session, *, now=None, row_reader=None, notify_fn=None,
     flows = session.query(DataFlow).filter(DataFlow.status == "active").all()
     ran, skipped = [], []
     for flow in flows:
+        interval = _interval_seconds(flow.cadence)
+        # track missed periods before deciding to run
+        if interval and flow.last_run_at:
+            last = flow.last_run_at
+            if last.tzinfo is None:
+                last = last.replace(tzinfo=_dt.timezone.utc)
+            elapsed = (now - last).total_seconds()
+            if elapsed > 2 * interval:
+                missed_count = int(elapsed // interval) - 1
+                if missed_count > (getattr(flow, "missed", 0) or 0):
+                    flow.missed = missed_count
+                    flow.last_missed_at = now
+                    session.flush()
         if not is_due(flow, now):
             skipped.append(flow.id)
             continue

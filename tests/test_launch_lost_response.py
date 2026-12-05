@@ -218,9 +218,14 @@ def test_launch_direct_records_failed_when_absence_is_confirmed(session):
                          script="bulk_ingest_x")
     session.add(policy)
     session.commit()
+    now = dt.datetime.now(dt.timezone.utc)
+    # 单飞占位行：生产在 launch_policy 里先 INSERT running 占位行再调 _launch_direct
+    run = PolicyRun(policy_id=policy.id, status="running", started_at=now)
+    session.add(run)
+    session.commit()
 
     out = _launch_direct(session, policy, _Launcher(),
-                         now=dt.datetime.now(dt.timezone.utc))
+                         now=now, run=run)
 
     assert out["status"] == "refused"
     run = session.query(PolicyRun).filter_by(policy_id=policy.id).one()
@@ -263,9 +268,13 @@ def test_adopted_launch_leaves_no_timeout_in_the_ledger(session):
                          script="bulk_ingest_x")
     session.add(policy)
     session.commit()
+    now = dt.datetime.now(dt.timezone.utc)
+    run = PolicyRun(policy_id=policy.id, status="running", started_at=now)
+    session.add(run)
+    session.commit()
 
     out = _launch_direct(session, policy, _AdoptingLauncher(),
-                         now=dt.datetime.now(dt.timezone.utc))
+                         now=now, run=run)
 
     assert out["status"] == "launched"
     run = session.query(PolicyRun).filter_by(policy_id=policy.id).one()

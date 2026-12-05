@@ -96,9 +96,19 @@ def observations_endpoint(body: ObservationsBody,
                           x_fd_edge_key: str = Header(default=""),
                           session: Session = Depends(_session)):
     try:
-        pairing.verify_connector_key(session, x_fd_edge_key)
+        key_row = pairing.verify_connector_key(session, x_fd_edge_key)
     except pairing.EdgeAuthError as exc:
         raise _EdgeRestError(401, {"error": "unauthorized", "detail": str(exc)})
+
+    # A key authorizes exactly the provider it was paired for. An unbound key
+    # (legacy row) fails closed rather than writing anywhere.
+    if not key_row.provider_name:
+        raise _EdgeRestError(403, {"error": "key_not_bound",
+                                   "detail": "connector key is not bound to a provider; re-pair it"})
+    if key_row.provider_name != body.provider:
+        raise _EdgeRestError(403, {"error": "provider_mismatch",
+                                   "detail": f"key is bound to {key_row.provider_name!r}, "
+                                             f"not {body.provider!r}"})
 
     src = session.query(Source).filter_by(name=body.provider).first()
     if src is None or src.placement != "edge":
@@ -120,9 +130,17 @@ def observations_endpoint(body: ObservationsBody,
             dropped += 1
         else:
             written += 1
-    pairing.mark_provider_state(session, body.provider, "ok", None)
-    return {"provider": body.provider, "accepted": True,
-            "written": written, "dropped": dropped}
+    pairing.mark_provider_state(
+        session, body.provider, "ok" if dropped == 0 else "write_failed",
+        None if dropped == 0 else f"dropped {dropped} of {dropped + written} observations")
+    payload = {"provider": body.provider, "accepted": dropped == 0,
+               "written": written, "dropped": dropped}
+    if dropped:
+        # Never report a fully/partly dropped batch as accepted: a runner that
+        # sees accepted=True would not retry what the hub refused to store.
+        payload["error"] = "partial_write" if written else "write_rejected"
+        return JSONResponse(payload, status_code=207)
+    return payload
 
 
 @app.post("/edge/revoke")

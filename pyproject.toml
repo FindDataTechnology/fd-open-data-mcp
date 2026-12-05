@@ -71,7 +71,7 @@ browser = [
     "scrapling>=0.4.7",
     "playwright>=1.40",
 ]
-dev = ["pytest>=8.0"]
+dev = ["pytest>=8.0", "httpx>=0.27"]  # httpx: fastapi TestClient / test_user_target 在收集期就要
 # Semantic search (ai_search / semantic_search). fastembed runs the same
 # MiniLM weights on onnxruntime (~15MB) where torch needed ~195MB; vectors
 # stay compatible (same model, same dims — see openspec image-slimming).

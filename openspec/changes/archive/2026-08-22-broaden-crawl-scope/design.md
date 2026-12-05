@@ -20,7 +20,7 @@ live cluster can't use because the scraw image still pins `fd-open-data-mcp>=0.4
 Deployment is **pull-based**: pushing `:latest` to Harbor IS the deploy
 (`imagePullPolicy: Always`). The reconciler CronJob (`7,22,37,52 * * * *`) and
 new crawl Jobs auto-pull. No `kubectl apply` / rollout needed. Canonical DB is
-xinru (`134.175.46.69:30432`, mesh `100.64.0.3`), 144M `semantic_observations`.
+xinru (`<coordinator-ip>:30432`, mesh `<mesh-ip>`), 144M `semantic_observations`.
 
 ## Goals / Non-Goals
 
@@ -95,7 +95,7 @@ a CrawlPlan, and launches a crawl Job that auto-pulls the new image.
   installed" guards this; the `# noqa: E402,F401` line comment flags it.
 - **[Harbor push failure]** The GH Actions build can 401 on the blob HEAD if
   the robot account secret rotates. → Mitigation: the workflow already uses the
-  `lawcraw_business` robot (proven 202 on blob upload); re-run on failure.
+  `<registry-namespace>` robot (proven 202 on blob upload); re-run on failure.
 - **[WDI API reachability]** The wbgapi API (`api.worldbank.org/v2`) must be
   reachable from the crawl Job's egress. If the cluster IP is geo-blocked or
   rate-limited, the crawl produces 0 rows. → Mitigation: wbgapi is a free

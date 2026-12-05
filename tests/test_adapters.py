@@ -65,6 +65,16 @@ def _restore_builtin_adapters():
     """
     yield
     ak_mod.register_all()
+    # akshare 之外的内建适配器（yfinance / datacommons 等）也在包导入时注册，
+    # clear 之后同样要恢复，否则泄漏进别的测试文件（test_yfinance_crypto_source
+    # 就因此拿到 None 适配器）。
+    from fd_open_data_mcp.adapters import yfinance_prices as _yf
+    _yf.register_all()
+    try:
+        from fd_open_data_mcp.adapters import datacommons as _dc
+        _dc.register_all()
+    except ImportError:
+        pass
 
 
 def test_registry_register_and_lookup():

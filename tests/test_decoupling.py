@@ -60,7 +60,7 @@ def test_image_default_env_driven(session):
     os.environ.pop("SCRAW_K8S_IMAGE", None)
     c = Cluster(name="t", api_server="https://x:6443")
     session.add(c); session.flush()
-    assert c.image is not None and "harbor.local" not in c.image
+    assert c.image is not None and "registry.internal" not in c.image
     os.environ["SCRAW_K8S_IMAGE"] = "my.registry/crawler:v1"
     c2 = Cluster(name="t2", api_server="https://x:6443")
     session.add(c2); session.flush()

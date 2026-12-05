@@ -14,7 +14,7 @@ OK_PROVIDERS = {"status": 200, "body": [
     {"name": "mihomo", "address_count": 24},
 ]}
 OK_ACQUIRE = {"status": 200, "body": {
-    "upstream_url": "http://u:p@100.64.0.4:30080", "addr_id": 11, "provider": "gost-mesh"}}
+    "upstream_url": "http://u:p@192.0.2.4:30080", "addr_id": 11, "provider": "gost-mesh"}}
 
 
 def _responses(overrides=None, release=None):
@@ -37,7 +37,7 @@ def test_collect_classify_ok_releases_lease():
     ev = probe.collect_evidence("http://fw:8080", request=req)
     rc, verdict = probe.classify(ev)
     assert rc == 0, verdict
-    assert ev["acquire"]["body"]["upstream_url"] == "http://***@100.64.0.4:30080"
+    assert ev["acquire"]["body"]["upstream_url"] == "http://***@192.0.2.4:30080"
     release = dict(calls)["/release"]
     assert release["addr_id"] == 11 and release["outcome"] == "ok"
 

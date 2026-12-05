@@ -29,6 +29,21 @@ class EdgeUnreachable(RuntimeError):
     """The hub could not be reached; observations were not delivered."""
 
 
+class EdgeDeliveryRejected(RuntimeError):
+    """The hub answered but refused to store the batch (partial_write/write_rejected).
+
+    Do not record the run as delivered. Rows dropped by the retention contract
+    are dropped again on an identical retry; inspect the payload before
+    re-running rather than retrying blindly.
+    """
+
+    def __init__(self, payload: dict) -> None:
+        self.payload = payload
+        super().__init__(
+            f"hub rejected delivery: {payload.get('error')} "
+            f"(written={payload.get('written')}, dropped={payload.get('dropped')})")
+
+
 def _post(url: str, payload: dict, headers: Optional[dict] = None,
           timeout: float = 20.0) -> dict:
     req = urllib.request.Request(
@@ -79,7 +94,12 @@ def run_and_post(hub_url: str, key: str, provider_name: str,
               {"provider": provider_name, "status": "edge_unreachable",
                "observations": [], "error": str(exc)}, headers)
         raise
-    return _post(f"{hub_url.rstrip('/')}/edge/observations",
-                 {"provider": provider_name,
-                  "status": "ok" if rows else "no_data",
-                  "observations": rows}, headers)
+    result = _post(f"{hub_url.rstrip('/')}/edge/observations",
+                   {"provider": provider_name,
+                    "status": "ok" if rows else "no_data",
+                    "observations": rows}, headers)
+    # HTTP 207 (partial) and 200-with-error both come back as a parsed body;
+    # urllib only raises on >=400, so a refused batch would otherwise look sent.
+    if rows and (result.get("accepted") is False or result.get("error")):
+        raise EdgeDeliveryRejected(result)
+    return result

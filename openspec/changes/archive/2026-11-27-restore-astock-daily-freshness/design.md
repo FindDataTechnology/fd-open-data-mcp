@@ -12,7 +12,7 @@ See `proposal.md` - Why. 现场事实与判据：
 | 2659 最近一次是 deadline 杀 | `policy-freshness` 实跑输出：`deadline exceeded after 10800s; job cheap9/crawl-policy-2659-20261124102203 failed before the runner checked in; pod scraw/…`，紧随 `opaque_reason` |
 | 单条 stderr 型证据仍可能消失 | `restartPolicy: OnFailure, backoffLimit: 1` ⇒ 重试用尽后 Job 控制器删 pod（`docs/astock-daily-increment.md` 2026-11-12 事故） |
 | 限流是多 provider 故障转移 | `PROVIDER_ORDER=("eastmoney","tencent","sina")`，限流零等待换腿，全拒才抛（`tests/test_astock_rate_limit_backoff.py` 头注 2026-11-15 订正） |
-| 写库是高水位分片 | canonical `guangzhou-xinru` 86% 满；数据分片 `guangzhou-xinru2/3` |
+| 写库是高水位分片 | canonical `<coordinator-host>` 86% 满；数据分片 `<coordinator-host>2/3` |
 
 ## Goals / Non-Goals
 
@@ -72,7 +72,7 @@ D1 的进度落盘同样覆盖它们（同一个执行体基类或同一份 help
 
 ## Risks / Trade-offs
 
-- **补数写爆分片盘** → 写前查 `guangzhou-xinru` 水量（既定 86% 约束）；按源/分片串行、每批
+- **补数写爆分片盘** → 写前查 `<coordinator-host>` 水量（既定 86% 约束）；按源/分片串行、每批
   有上限；backfill 用既有 insert-only 路径，不产生历史行重写。
 - **上游继续封禁** → e2e 若证实是出口封禁，则本 change 交付「补到 11-2x 的历史 + 可判原因」，
   并显式记下「增量自愈需要换出口/换源」。**不**把「补完一次」说成「修好了」。

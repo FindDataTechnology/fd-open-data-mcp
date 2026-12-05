@@ -6,9 +6,19 @@ import sys
 
 
 def test_core_import_does_not_build_the_server():
-    import fd_open_data_mcp.core  # noqa: F401
+    # 在子进程里验：整套跑时别的测试（如 test_data_stats_summary 的工具调用）
+    # 会先把 server 留在 sys.modules，同进程断言就成了"看别人脸色"——换子进程
+    # 才能证明是 core 自己不拉 server。
+    import subprocess
+    import sys as _sys
 
-    assert "fd_open_data_mcp.server" not in sys.modules
+    code = (
+        "import sys; import fd_open_data_mcp.core; "
+        "sys.exit(0 if 'fd_open_data_mcp.server' not in sys.modules else 1)"
+    )
+    r = subprocess.run([_sys.executable, "-c", code], capture_output=True)
+    assert r.returncode == 0, (
+        "core import built the server:\n" + r.stderr.decode(errors="replace"))
 
 
 def test_core_lazy_names_resolve_to_the_registered_functions():
