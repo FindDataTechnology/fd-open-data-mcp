@@ -2327,14 +2327,23 @@ def discover(
         }
     """
     from fd_open_data_mcp import ai_search as _ai_search_mod
-    from fd_open_data_mcp.unified_surface import capabilities_kinds
 
     s = _session()
     try:
-        allowed = {k["kind"] for k in capabilities_kinds(scope)}
-        hits = _ai_search_mod.ai_search(
-            query=query, entity_type=None, limit=limit, include_values=False,
-        )
+        # Authorized kinds come from the same catalog `capabilities` publishes
+        # (`unified_surface.capabilities_kinds` delegates here too). Reading the
+        # catalog through one function is what keeps the two tools agreeing.
+        allowed = {k["kind"] for k in capabilities(scope)["kinds"]}
+        try:
+            hits = _ai_search_mod.ai_search(
+                query=query, entity_type=None, limit=limit, include_values=False,
+            )
+        except RuntimeError as exc:
+            # The semantic layer rides the optional [search] extra. A tool must
+            # answer with an envelope — raising here surfaces as a transport
+            # error to the MCP client instead of a usable diagnosis.
+            return {"query": query, "kind_filter": kind, "matches": [],
+                    "error": "semantic_search_unavailable", "detail": str(exc)}
         if isinstance(hits, dict) and hits.get("error"):
             return {"query": query, "kind_filter": kind, "matches": [], "error": hits["error"]}
 
@@ -2413,7 +2422,7 @@ def unified_list(
 
     s = _session()
     try:
-        from fd_open_data_mcp.models import Concept, Entity
+        from fd_open_data_mcp.models import Concept, Entity, SemanticObservation
         from fd_open_data_mcp.unified_surface import KIND_CONCEPTS
 
         offset = int(cursor or 0)
@@ -2439,13 +2448,56 @@ def unified_list(
             items = [{"entity_type": e.entity_type, "entity_id": e.id, "code": e.code,
                       "name_en": e.name_en, "name_zh": e.name_zh} for e in rows[:limit]]
         else:
-            prefix = KIND_CONCEPTS[kind][0]
-            q = s.query(Concept).filter(Concept.deprecated.is_(False),
-                                        Concept.code.like(prefix + "%"))
-            rows = q.order_by(Concept.id).offset(offset).limit(limit + 1).all()
-            items = [{"concept_id": c.id, "concept_code": c.code,
-                      "entity_type": c.entity_type, "unit": c.unit,
-                      "frequency": c.frequency} for c in rows[:limit]]
+            if kind == "observation":
+                # `read` returns observation VALUES; `list` enumerates which
+                # series are readable (concept × entity) so a caller can pick an
+                # identity before asking for points. (S70 defect ②: this kind
+                # used to fall through to `KIND_CONCEPTS[kind]` → KeyError.)
+                from sqlalchemy import func as _sa_func
+
+                q = (s.query(
+                        SemanticObservation.concept_id,
+                        SemanticObservation.entity_type,
+                        SemanticObservation.entity_id,
+                        _sa_func.count(SemanticObservation.id).label("row_count"),
+                        _sa_func.min(SemanticObservation.date).label("first_date"),
+                        _sa_func.max(SemanticObservation.date).label("last_date"),
+                     )
+                     .group_by(SemanticObservation.concept_id,
+                               SemanticObservation.entity_type,
+                               SemanticObservation.entity_id))
+                if filters:
+                    if filters.get("concept_id") is not None:
+                        q = q.filter(SemanticObservation.concept_id == filters["concept_id"])
+                    if filters.get("entity_type"):
+                        q = q.filter(SemanticObservation.entity_type == filters["entity_type"])
+                    if filters.get("entity_id") is not None:
+                        q = q.filter(SemanticObservation.entity_id == filters["entity_id"])
+                    if filters.get("source"):
+                        q = q.filter(SemanticObservation.source_used == filters["source"])
+                    if filters.get("start"):
+                        q = q.filter(SemanticObservation.date >= filters["start"])
+                    if filters.get("end"):
+                        q = q.filter(SemanticObservation.date <= filters["end"])
+                rows = (q.order_by(SemanticObservation.concept_id,
+                                   SemanticObservation.entity_type,
+                                   SemanticObservation.entity_id)
+                        .offset(offset).limit(limit + 1).all())
+                items = [{"concept_id": r.concept_id, "entity_type": r.entity_type,
+                          "entity_id": r.entity_id, "row_count": r.row_count,
+                          "first_date": r.first_date, "last_date": r.last_date}
+                         for r in rows[:limit]]
+            elif kind in KIND_CONCEPTS:
+                prefix = KIND_CONCEPTS[kind][0]
+                q = s.query(Concept).filter(Concept.deprecated.is_(False),
+                                            Concept.code.like(prefix + "%"))
+                rows = q.order_by(Concept.id).offset(offset).limit(limit + 1).all()
+                items = [{"concept_id": c.id, "concept_code": c.code,
+                          "entity_type": c.entity_type, "unit": c.unit,
+                          "frequency": c.frequency} for c in rows[:limit]]
+            else:
+                return {"error": "unknown_kind", "kind": kind,
+                        "available_kinds": [k["kind"] for k in caps["kinds"]]}
         truncated = len(rows) > limit
         return {"kind": kind, "items": items,
                 "next_cursor": str(offset + limit) if truncated else None, "total": len(items)}
@@ -2474,11 +2526,24 @@ def unified_get(
     if kind_def is None:
         return {"error": "unknown_kind", "kind": kind}
 
-    # Validate identity contains required fields
-    required = [f["name"] for f in kind_def["identity_fields"] if f.get("required", False)]
-    missing = [f for f in required if f not in identity]
-    if missing:
-        return {"error": "missing_identity_field", "kind": kind, "missing": missing}
+    identity = identity or {}
+    # `identity_fields` are plain field names ("any one of these names a
+    # record"), so they must not be treated as dicts — doing so raised
+    # AttributeError on every kind (S70 defect ②). Kinds that need a specific
+    # combination are listed in KIND_IDENTITY_REQUIRED (observation).
+    from fd_open_data_mcp.unified_surface import required_identity_fields
+
+    declared = list(kind_def.get("identity_fields") or [])
+    fixed = required_identity_fields(kind_def)
+    if fixed:
+        missing = [f for f in fixed if identity.get(f) is None]
+        if missing:
+            return {"error": "missing_identity_field", "kind": kind,
+                    "missing": missing, "required": fixed}
+    elif not any(identity.get(f) is not None for f in declared):
+        return {"error": "missing_identity_field", "kind": kind,
+                "missing": declared, "required": [],
+                "hint": f"pass at least one of {declared}"}
 
     s = _session()
     try:
@@ -2503,7 +2568,37 @@ def unified_get(
             return {"kind": kind, "identity": identity,
                     "data": {"entity_type": row.entity_type, "entity_id": row.id,
                              "code": row.code, "name_en": row.name_en,
-                             "name_zh": row.name_zh, "metadata": row.metadata}}
+                             "name_zh": row.name_zh,
+                             "metadata": getattr(row, "metadata_json", None)}}
+        if kind == "observation":
+            # Detail of ONE readable series (concept × entity): what `read` would
+            # return values for, and what `coverage` would report ranges for.
+            from fd_open_data_mcp.models import SemanticObservation
+
+            cid = identity.get("concept_id")
+            et = identity.get("entity_type")
+            eid = identity.get("entity_id")
+            rows = (s.query(SemanticObservation)
+                    .filter(SemanticObservation.concept_id == cid,
+                            SemanticObservation.entity_type == et,
+                            SemanticObservation.entity_id == eid)
+                    .all())
+            if not rows:
+                return {"error": "not_found", "kind": kind, "identity": identity}
+            concept = s.get(Concept, cid)
+            dates = sorted(r.date for r in rows if r.date)
+            return {"kind": kind, "identity": identity,
+                    "data": {"concept_id": cid,
+                             "concept_code": getattr(concept, "code", None),
+                             "entity_type": et, "entity_id": eid,
+                             "row_count": len(rows),
+                             "first_date": dates[0] if dates else None,
+                             "last_date": dates[-1] if dates else None,
+                             "unit": next((r.unit for r in rows if r.unit), None),
+                             "granularities": sorted({r.granularity for r in rows if r.granularity}),
+                             "sources": sorted({r.source_used for r in rows if r.source_used})}}
+        if kind not in KIND_CONCEPTS:
+            return {"error": "unknown_kind", "kind": kind}
         prefix = KIND_CONCEPTS[kind][0]
         code = identity.get("concept_code") or identity.get("code")
         q = s.query(Concept).filter(Concept.deprecated.is_(False), Concept.code.like(prefix + "%"))
@@ -2554,10 +2649,13 @@ def unified_read(
     if kind_def is None:
         return {"error": "unknown_kind", "kind": kind}
 
+    # Imported here (not inside a branch) so every branch below shares one
+    # binding — a later import would make `_num`/`KIND_CONCEPTS` local to the
+    # whole function and unbind them for the branches above it.
+    from fd_open_data_mcp.unified_surface import KIND_CONCEPTS, resolve_kind_identity, _num
+
     # For observation kind, delegate to the core read implementation
     if kind == "observation":
-        # Use the existing dispatch_read from core
-        from fd_open_data_mcp.fetch.dispatch import read as dispatch_read
         from fd_open_data_mcp.db import get_database
 
         s = get_database().get_session()
@@ -2565,21 +2663,57 @@ def unified_read(
             concept_id = identity.get("concept_id")
             entity_type = identity.get("entity_type")
             entity_id = identity.get("entity_id")
-            start = filters.get("start") if filters else None
-            end = filters.get("end") if filters else None
-            source = filters.get("source") if filters else None
-            fill_gaps = filters.get("fill_gaps", True) if filters else True
+            f = filters or {}
+            start = f.get("start")
+            end = f.get("end")
+            source = f.get("source")
+            fill_gaps = f.get("fill_gaps", True)
 
             if not all([concept_id, entity_type, entity_id]):
-                return {"error": "missing_identity_field", "kind": kind, "required": ["concept_id", "entity_type", "entity_id"]}
+                return {"error": "missing_identity_field", "kind": kind,
+                        "required": ["concept_id", "entity_type", "entity_id"]}
+            if not (start and end):
+                from datetime import date as _date, timedelta
+                today = _date.today()
+                start = start or (today - timedelta(days=365)).isoformat()
+                end = end or today.isoformat()
 
-            return dispatch_read(s, concept_id, entity_type, entity_id, start, end, source=source, fill_gaps=fill_gaps)
+            # `fill_gaps` = read-through: stale or cold windows trigger one
+            # ranked upstream fetch. Off (or a pinned source) reads cache only —
+            # the offline/reproducible path. (S70 defect ②: this call passed
+            # `start`/`end` as positional `dates`/`requested_date` and a
+            # nonexistent `fill_gaps=` kwarg into `dispatch.read`.)
+            if fill_gaps and not source:
+                from fd_open_data_mcp.fetch.dispatch import read_range
+                points = read_range(s, [concept_id], entity_type, entity_id,
+                                    start, end)[concept_id]
+            else:
+                from fd_open_data_mcp.fetch.cache import read_cache_range
+                rows = read_cache_range(s, concept_id, entity_type, entity_id,
+                                        start, end, source=source)
+                points = [{"date": r.date, "value": _num(r.value), "unit": r.unit,
+                           "source_used": r.source_used,
+                           "granularity": getattr(r, "granularity", None)}
+                          for r in rows]
+            sources = sorted({p["source_used"] for p in points if p.get("source_used")})
+            return {"kind": kind, "identity": identity, "filters": filters,
+                    "concept_id": concept_id, "entity_type": entity_type,
+                    "entity_id": entity_id,
+                    "points": points,
+                    "provider": sources[0] if len(sources) == 1 else ("mixed" if sources else None),
+                    "warnings": [] if points else [{"code": "empty_window"}],
+                    "metadata": {"as_of": datetime.now(timezone.utc).isoformat(),
+                                 "coverage_gaps": []}}
         finally:
             s.close()
 
     # For vertical kinds, resolve to canonical concepts and use the same
     # observation store + dispatch path as `observation`.
-    from fd_open_data_mcp.unified_surface import KIND_CONCEPTS, resolve_kind_identity, _num
+    if kind in ("concept", "entity"):
+        # Catalog kinds carry no series: detail goes through `get`.
+        return {"error": "no_series", "kind": kind,
+                "hint": "concept/entity are catalog kinds — use get() for detail; "
+                        "read() returns observation series (kind='observation' or a vertical kind)"}
 
     s = _session()
     try:
@@ -2651,12 +2785,47 @@ def coverage(
 
     s = _session()
     try:
-        from fd_open_data_mcp.models import Concept, SemanticObservation
+        from fd_open_data_mcp.models import Concept, Entity, SemanticObservation
         from fd_open_data_mcp.unified_surface import KIND_CONCEPTS, resolve_kind_identity
 
-        resolved = resolve_kind_identity(s, kind, identity, filters)
-        if "error" in resolved:
-            return {**resolved, "kind": kind}
+        if kind in ("concept", "entity"):
+            # Catalog kinds are point records, not series: coverage/freshness is
+            # an observation-store property. Answer honestly instead of resolving
+            # them as a vertical kind (S70 defect ②: KeyError: 'concept').
+            model = Concept if kind == "concept" else Entity
+            q = s.query(model)
+            f = filters or {}
+            if f.get("code"):
+                q = q.filter(model.code == f["code"] if kind == "entity"
+                             else model.code.like(f"%{f['code']}%"))
+            if f.get("entity_type"):
+                q = q.filter(model.entity_type == f["entity_type"])
+            return {"kind": kind, "identity": identity, "filters": filters,
+                    "coverage": {"applicable": False, "scope": "catalog",
+                                 "row_count": q.count(), "covered": [], "missing": [],
+                                 "complete": True, "latest_date": None,
+                                 "source_count": 0, "sources": [],
+                                 "note": "catalog kind — freshness applies to observations; "
+                                         "call coverage(kind='observation', identity="
+                                         "{concept_id, entity_type, entity_id}) for series coverage"}}
+
+        if kind == "observation":
+            ident = identity or {}
+            fixed = ("concept_id", "entity_type", "entity_id")
+            missing = [k for k in fixed if ident.get(k) is None]
+            if missing:
+                return {"error": "missing_identity_field", "kind": kind,
+                        "missing": missing, "required": list(fixed),
+                        "coverage": {"applicable": True, "complete": False,
+                                     "requested": [(filters or {}).get("start"),
+                                                   (filters or {}).get("end")]}}
+            resolved = {"concept_id": ident["concept_id"],
+                        "entity_type": ident["entity_type"],
+                        "entity_id": ident["entity_id"]}
+        else:
+            resolved = resolve_kind_identity(s, kind, identity, filters)
+            if "error" in resolved:
+                return {**resolved, "kind": kind}
 
         q = s.query(SemanticObservation).filter(
             SemanticObservation.concept_id == resolved["concept_id"],

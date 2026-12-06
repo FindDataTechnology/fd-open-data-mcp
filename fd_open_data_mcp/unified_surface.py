@@ -34,94 +34,58 @@ KIND_CONCEPTS = {
     "flower": ("flower.", "company", "point", "Flower Data"),
 }
 
+# The three non-vertical kinds. They come from the ontology/observation store
+# itself, not from a concept-code prefix, so every tool needs an explicit branch
+# for them instead of a `KIND_CONCEPTS[kind]` lookup (S70 defect ②).
+BASE_KINDS = ("concept", "entity", "observation")
 
-def capabilities_kinds():
-    """Return the static kind catalog used by all six tools."""
-    # Imported lazily to avoid circular imports
-    from fd_open_data_mcp.server import mcp  # noqa: F401
+# Identity required to name ONE record of a kind. `capabilities` declares
+# `identity_fields` as plain field names meaning "any one of these identifies a
+# record"; these are the kinds that need a specific combination instead.
+# `observation` is a point of the (concept × entity) series, so all three keys
+# are required — exactly the contract `read(kind="observation")` enforces.
+KIND_IDENTITY_REQUIRED = {
+    "observation": ("concept_id", "entity_type", "entity_id"),
+}
 
-    base = [
-        {
-            "kind": "concept",
-            "label": "Ontology Concept",
-            "identity_fields": ["concept_id", "code", "entity_type", "measure", "unit", "frequency"],
-            "filters": [
-                {"name": "code", "type": "string", "required": False},
-                {"name": "entity_type", "type": "string", "required": False},
-                {"name": "measure", "type": "string", "required": False},
-                {"name": "unit", "type": "string", "required": False},
-                {"name": "frequency", "type": "string", "required": False},
-            ],
-            "returns": ["concept_id", "code", "label", "entity_type", "measure", "unit", "frequency", "description", "deprecated"],
-            "granularity": "point",
-            "authorization": "public",
-            "source_types": ["akshare", "yfinance", "polygon", "edgar", "wbgapi", "cn_report", "cn_gov", "datacommons", "cn_wage", "internal"],
-        },
-        {
-            "kind": "entity",
-            "label": "Entity",
-            "identity_fields": ["entity_type", "entity_id", "code"],
-            "filters": [
-                {"name": "entity_type", "type": "string", "required": False},
-                {"name": "code", "type": "string", "required": False},
-                {"name": "name", "type": "string", "required": False},
-            ],
-            "returns": ["entity_type", "entity_id", "code", "name_en", "name_zh", "metadata"],
-            "granularity": "point",
-            "authorization": "public",
-            "source_types": ["akshare", "yfinance", "polygon", "edgar", "cn_report", "cn_gov", "internal"],
-        },
-        {
-            "kind": "observation",
-            "label": "Data Observation",
-            "identity_fields": ["concept_id", "entity_type", "entity_id"],
-            "filters": [
-                {"name": "concept_id", "type": "integer", "required": True},
-                {"name": "entity_type", "type": "string", "required": True},
-                {"name": "entity_id", "type": "integer", "required": True},
-                {"name": "start", "type": "string", "required": False},
-                {"name": "end", "type": "string", "required": False},
-                {"name": "source", "type": "string", "required": False},
-                {"name": "fill_gaps", "type": "boolean", "required": False, "default": True},
-            ],
-            "returns": ["concept_id", "entity_type", "entity_id", "date", "value", "unit", "source_used", "granularity"],
-            "granularity": "series",
-            "authorization": "public",
-            "source_types": ["akshare", "yfinance", "polygon", "edgar", "wbgapi", "cn_report", "cn_gov", "datacommons", "cn_wage", "internal"],
-        },
-    ]
 
-    vertical = []
-    for kind, (prefix, entity_type, granularity, label) in KIND_CONCEPTS.items():
-        commercial = kind not in ("restaurant", "hotel", "flower")
-        vertical.append({
-            "kind": kind,
-            "label": label,
-            "identity_fields": ["concept_id", "entity_type", "entity_id"],
-            "filters": [
-                {"name": "concept_code", "type": "string", "required": False, "description": f"Concept code (prefix {prefix!r})"},
-                {"name": "entity_name", "type": "string", "required": False, "description": f"Entity name/code (type {entity_type})"},
-                {"name": "start", "type": "string", "required": False},
-                {"name": "end", "type": "string", "required": False},
-            ],
-            "returns": ["concept_id", "concept_code", "date", "value", "unit", "source_used"],
-            "granularity": granularity,
-            "authorization": "commercial" if commercial else "public",
-            "source_types": [prefix.rstrip(".")],
-        })
-    return base + vertical
+def capabilities_kinds(scope: str | None = None):
+    """Return the kind catalog visible to `scope`, from the single server source.
+
+    Delegates to `server.capabilities(scope)` so `capabilities` and `discover`
+    can never disagree about which kinds exist or how they are authorized.
+    (S70 defect ①: this used to be a second, hand-maintained catalog taking no
+    arguments, while `discover` called it as `capabilities_kinds(scope)`.)
+    """
+    from fd_open_data_mcp.server import capabilities
+
+    return capabilities(scope)["kinds"]
+
+
+def required_identity_fields(kind_def: dict) -> list[str]:
+    """Identity field names that MUST be present for this kind.
+
+    Returns `[]` for kinds where any one declared identity field is enough; the
+    caller then falls back to "at least one of `identity_fields`".
+    """
+    return list(KIND_IDENTITY_REQUIRED.get(kind_def.get("kind")) or [])
 
 
 def resolve_kind_identity(session, kind, identity, filters):
     """Resolve a kind + identity + filters to (concept_id, entity_type, entity_id).
 
     Reuses the canonical Concept/Entity tables and name resolution. Returns an
-    error dict on failure, or None on success (writes result into `out`).
+    error dict on failure, or the resolved identity on success.
     """
     from fd_open_data_mcp.models import Concept, Entity
 
+    if kind not in KIND_CONCEPTS:
+        return {"error": "unknown_kind", "kind": kind,
+                "available_kinds": sorted(KIND_CONCEPTS)}
+
     prefix, default_entity_type, granularity, label = KIND_CONCEPTS[kind]
     f = filters or {}
+    identity = identity or {}
 
     concept_code = f.get("concept_code") or identity.get("concept_code") or identity.get("code")
     entity_name = f.get("entity_name") or identity.get("entity_name") or identity.get("code")

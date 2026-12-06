@@ -33,6 +33,32 @@ def sample_entity():
     return {"entity_type": "stock", "code": "600519"}  # 茅台
 
 
+@pytest.fixture
+def seeded(session):
+    """One concept + one entity + two observations, so the six tools have data.
+
+    Offline-runnable by construction (spec: 覆盖等价性必须离线可跑): the tests
+    must not depend on the canonical PG instance, otherwise they cannot be the
+    evidence for 2.1.
+    """
+    from fd_open_data_mcp.models import Concept, Entity, SemanticObservation
+
+    c = Concept(code="price.close", entity_type="stock", frequency="daily",
+                unit="CNY", name_en="Close price", name_zh="收盘价")
+    session.add(c)
+    session.commit()
+    e = Entity(entity_type="stock", code="600519", name_en="Kweichow Moutai",
+               name_zh="贵州茅台")
+    session.add(e)
+    session.commit()
+    for d, v in (("2024-01-02", "1685.0"), ("2024-01-03", "1700.5")):
+        session.add(SemanticObservation(concept_id=c.id, entity_type="stock",
+                                        entity_id=e.id, date=d, granularity="day",
+                                        value=v, unit="CNY", source_used="akshare"))
+    session.commit()
+    return {"concept_id": c.id, "entity_type": "stock", "entity_id": e.id}
+
+
 # ─── Golden Query Tests ─────────────────────────────────────────────────────
 
 class TestGoldenQueryEquivalence:
@@ -40,12 +66,18 @@ class TestGoldenQueryEquivalence:
 
     @pytest.mark.fixture
     def test_capabilities_returns_all_kinds(self):
-        """capabilities() must enumerate all kinds that legacy tools covered."""
+        """capabilities() must enumerate all kinds that legacy tools covered.
+
+        The vertical kinds are `commercial`-authorized, so a `public` caller
+        legitimately sees only the three base kinds — asserting them under
+        `scope="public"` was the test's own mistake, not a surface gap.
+        """
         from fd_open_data_mcp.server import capabilities
 
-        result = capabilities(scope="public")
+        public_kinds = {k["kind"] for k in capabilities(scope="public")["kinds"]}
+        assert public_kinds == {"concept", "entity", "observation"}
 
-        assert "kinds" in result
+        result = capabilities(scope="commercial")
         kinds = {k["kind"] for k in result["kinds"]}
 
         # Core kinds
@@ -75,21 +107,52 @@ class TestGoldenQueryEquivalence:
             assert "source_types" in k
 
     @pytest.mark.fixture
-    def test_discover_returns_structured_matches(self):
-        """discover() must return structured matches with kind and identity."""
+    def test_discover_returns_structured_matches(self, session, monkeypatch):
+        """discover() must return structured matches and never raise.
+
+        The semantic layer is an optional extra; discover's own job is the
+        authorized-kind allow-list + match shaping, so the search call is
+        stubbed here (S70 defect ① used to raise TypeError before any search).
+        """
+        from fd_open_data_mcp import ai_search as _ai
         from fd_open_data_mcp.server import discover
 
-        result = discover(query="茅台 close price", limit=5)
+        def fake_search(query, entity_type=None, limit=20, include_values=False, **kw):
+            return {"concepts": [{"concept_id": 1, "code": "price.close",
+                                  "entity_type": "stock", "unit": "CNY",
+                                  "frequency": "daily", "score": 0.9,
+                                  "label": "收盘价"}],
+                    "entities": [{"entity_type": "stock", "entity_id": 2,
+                                  "code": "600519", "score": 0.8,
+                                  "label": "贵州茅台"}]}
 
-        assert "query" in result
-        assert "matches" in result
+        monkeypatch.setattr(_ai, "ai_search", fake_search)
+        result = discover(query="茅台 close price", limit=5, scope="public")
+
+        assert result["query"] == "茅台 close price"
         assert isinstance(result["matches"], list)
-        # Note: actual matches require DB; this test validates response shape
+        assert {m["kind"] for m in result["matches"]} == {"concept", "entity"}
+        for m in result["matches"]:
+            assert isinstance(m["identity"], dict) and m["identity"]
+
+        # kind filter is applied to the allow-list, not just to the query
+        only_entities = discover(query="茅台", kind="entity", scope="public")
+        assert {m["kind"] for m in only_entities["matches"]} == {"entity"}
+
+    @pytest.mark.fixture
+    def test_discover_never_raises_without_semantic_backend(self, session):
+        """A missing embedding backend must surface as an error envelope."""
+        from fd_open_data_mcp.server import discover
+
+        out = discover(query="GDP", limit=3, scope="public")
+        assert isinstance(out, dict) and out.get("query") == "GDP"
+        assert isinstance(out.get("matches"), list)
+        assert out.get("matches") or out.get("error")
 
     @pytest.mark.fixture
     def test_list_validates_kind_and_filters(self):
         """list() must validate kind exists and filters are allowed."""
-        from fd_open_data_mcp.server import list as list_tool
+        from fd_open_data_mcp.server import unified_list as list_tool
 
         # Unknown kind
         result = list_tool(kind="unknown_kind", scope="public")
@@ -107,7 +170,7 @@ class TestGoldenQueryEquivalence:
     @pytest.mark.fixture
     def test_get_validates_identity_fields(self):
         """get() must validate required identity fields."""
-        from fd_open_data_mcp.server import get as get_tool
+        from fd_open_data_mcp.server import unified_get as get_tool
 
         # Missing required identity field
         result = get_tool(kind="concept", identity={}, scope="public")
@@ -117,7 +180,7 @@ class TestGoldenQueryEquivalence:
     @pytest.mark.fixture
     def test_read_observation_requires_identity(self):
         """read(kind='observation') must require concept_id, entity_type, entity_id."""
-        from fd_open_data_mcp.server import read as read_tool
+        from fd_open_data_mcp.server import unified_read as read_tool
 
         result = read_tool(kind="observation", identity={}, scope="public")
         assert result.get("error") == "missing_identity_field"
@@ -282,70 +345,146 @@ if __name__ == "__main__":
 # ─── Real implementation checks (no legacy tool needed) ──────────────────
 
 class TestUnifiedSurfaceReal:
-    """Real behavioral tests for all six unified tools."""
+    """Real behavioral tests for all six unified tools, on the seeded fixture."""
 
     @pytest.mark.fixture
     def test_capabilities_returns_real_kinds(self):
         from fd_open_data_mcp.server import capabilities
-        r = capabilities(scope="public")
+        r = capabilities(scope="commercial")
         assert r.get("kinds")
         kinds = {k["kind"] for k in r["kinds"]}
         for required in ("concept", "entity", "observation", "yearbook_indicator", "wb_indicator"):
             assert required in kinds, f"missing kind {required}"
 
     @pytest.mark.fixture
-    def test_list_concepts_real(self):
-        from fd_open_data_mcp.server import list as list_tool
+    def test_list_concepts_real(self, seeded):
+        from fd_open_data_mcp.server import unified_list as list_tool
         r = list_tool(kind="concept", limit=3, scope="public")
         assert r.get("error") is None
-        assert isinstance(r.get("items"), list)
-        assert len(r["items"]) <= 3
-        if r["items"]:
-            assert "concept_id" in r["items"][0]
+        assert len(r["items"]) == 1
+        assert r["items"][0]["concept_id"] == seeded["concept_id"]
+        assert r["items"][0]["code"] == "price.close"
 
     @pytest.mark.fixture
-    def test_list_entities_real(self):
-        from fd_open_data_mcp.server import list as list_tool
+    def test_list_entities_real(self, seeded):
+        from fd_open_data_mcp.server import unified_list as list_tool
         r = list_tool(kind="entity", limit=3, scope="public")
         assert r.get("error") is None
-        assert isinstance(r.get("items"), list)
+        assert [e["entity_id"] for e in r["items"]] == [seeded["entity_id"]]
+        assert r["items"][0]["code"] == "600519"
 
     @pytest.mark.fixture
-    def test_get_concept_real(self):
-        from fd_open_data_mcp.server import list as list_tool, get as get_tool
-        r = list_tool(kind="concept", limit=1, scope="public")
-        if not r["items"]:
-            pytest.skip("no concepts in DB")
-        cid = r["items"][0]["concept_id"]
-        g = get_tool(kind="concept", identity={"concept_id": cid}, scope="public")
+    def test_get_concept_real(self, seeded):
+        from fd_open_data_mcp.server import unified_get as get_tool
+        g = get_tool(kind="concept", identity={"concept_id": seeded["concept_id"]},
+                     scope="public")
         assert g.get("error") is None
-        assert g["data"]["concept_id"] == cid
+        assert g["data"]["concept_id"] == seeded["concept_id"]
+        assert g["data"]["code"] == "price.close"
 
     @pytest.mark.fixture
-    def test_read_observation_real(self):
-        from fd_open_data_mcp.server import read as read_tool, list as list_tool
-        # Use an observation we know exists
-        r = list_tool(kind="concept", limit=50, scope="public")
-        if not r["items"]:
-            pytest.skip("no concepts in DB")
-        cid = r["items"][0]["concept_id"]
-        out = read_tool(kind="observation",
-                        identity={"concept_id": cid, "entity_type": "country", "entity_id": 1},
-                        filters={"start": "2020-01-01", "end": "2024-12-31"}, scope="public")
-        assert out.get("kind") == "observation" or out.get("error")
+    def test_read_observation_real(self, seeded):
+        from fd_open_data_mcp.server import unified_read as read_tool
+        out = read_tool(kind="observation", identity=seeded,
+                        filters={"start": "2024-01-01", "end": "2024-12-31",
+                                 "fill_gaps": False},
+                        scope="public")
+        assert out.get("error") is None
+        assert out["kind"] == "observation"
+        assert [p["date"] for p in out["points"]] == ["2024-01-02", "2024-01-03"]
+        assert out["points"][0]["source_used"] == "akshare"
 
     @pytest.mark.fixture
-    def test_coverage_real(self):
-        from fd_open_data_mcp.server import coverage, list as list_tool
-        r = list_tool(kind="concept", limit=1, scope="public")
-        if not r["items"]:
-            pytest.skip("no concepts in DB")
-        out = coverage(kind="concept", scope="public")
-        assert out.get("coverage") is not None or out.get("error")
+    def test_coverage_real(self, seeded):
+        from fd_open_data_mcp.server import coverage
+        out = coverage(kind="observation", identity=seeded,
+                       filters={"start": "2024-01-01", "end": "2024-12-31"},
+                       scope="public")
+        assert out.get("error") is None
+        cov = out["coverage"]
+        assert cov["row_count"] == 2
+        assert cov["latest_date"] == "2024-01-03"
+        assert cov["sources"] == ["akshare"]
 
     @pytest.mark.fixture
-    def test_discover_real(self):
+    def test_discover_real(self, session):
         from fd_open_data_mcp.server import discover
         out = discover(query="GDP", limit=3, scope="public")
         assert out.get("query") == "GDP"
         assert isinstance(out.get("matches"), list)
+        # No semantic backend in CI ⇒ an error envelope, never an exception.
+        assert out.get("matches") or out.get("error")
+
+
+class TestObservationBaseKind:
+    """`observation` is a published base kind — every tool needs a branch.
+
+    S70 defects ②: `list`/`get`/`coverage` all fell through to
+    `KIND_CONCEPTS[kind]`/`identity_fields[i].get(...)` and crashed with
+    `KeyError: 'observation'` / `AttributeError` on the kind `capabilities`
+    itself advertises.
+    """
+
+    @pytest.mark.fixture
+    def test_list_observation_enumerates_series(self, seeded):
+        from fd_open_data_mcp.server import unified_list as list_tool
+        r = list_tool(kind="observation", scope="public")
+        assert r.get("error") is None
+        assert len(r["items"]) == 1
+        item = r["items"][0]
+        assert (item["concept_id"], item["entity_type"], item["entity_id"]) == (
+            seeded["concept_id"], seeded["entity_type"], seeded["entity_id"])
+        assert item["row_count"] == 2
+        assert (item["first_date"], item["last_date"]) == ("2024-01-02", "2024-01-03")
+
+    @pytest.mark.fixture
+    def test_list_observation_filters_by_concept(self, seeded):
+        from fd_open_data_mcp.server import unified_list as list_tool
+        hit = list_tool(kind="observation", filters={"concept_id": seeded["concept_id"]},
+                        scope="public")
+        miss = list_tool(kind="observation", filters={"concept_id": seeded["concept_id"] + 1},
+                         scope="public")
+        assert len(hit["items"]) == 1 and miss["items"] == []
+
+    @pytest.mark.fixture
+    def test_get_observation_returns_series_detail(self, seeded):
+        from fd_open_data_mcp.server import unified_get as get_tool
+        g = get_tool(kind="observation", identity=seeded, scope="public")
+        assert g.get("error") is None
+        data = g["data"]
+        assert data["concept_code"] == "price.close"
+        assert data["row_count"] == 2
+        assert data["unit"] == "CNY"
+        assert data["sources"] == ["akshare"]
+        assert data["granularities"] == ["day"]
+
+    @pytest.mark.fixture
+    def test_get_observation_requires_full_identity(self, seeded):
+        from fd_open_data_mcp.server import unified_get as get_tool
+        g = get_tool(kind="observation", identity={"concept_id": seeded["concept_id"]},
+                     scope="public")
+        assert g.get("error") == "missing_identity_field"
+        assert set(g["missing"]) == {"entity_type", "entity_id"}
+
+    @pytest.mark.fixture
+    def test_coverage_observation_requires_identity(self):
+        from fd_open_data_mcp.server import coverage
+        out = coverage(kind="observation", scope="public")
+        assert out.get("error") == "missing_identity_field"
+        assert "coverage" in out  # structured, not a crash
+
+    @pytest.mark.fixture
+    def test_get_entity_identity_is_not_treated_as_dict(self, seeded):
+        """`identity_fields` are names, not dicts (the AttributeError source)."""
+        from fd_open_data_mcp.server import unified_get as get_tool
+        g = get_tool(kind="entity", identity={"entity_id": seeded["entity_id"]},
+                     scope="public")
+        assert g.get("error") is None
+        assert g["data"]["code"] == "600519"
+
+    @pytest.mark.fixture
+    def test_read_catalog_kind_says_no_series(self, seeded):
+        from fd_open_data_mcp.server import unified_read as read_tool
+        out = read_tool(kind="concept", identity={"concept_id": seeded["concept_id"]},
+                        scope="public")
+        assert out.get("error") == "no_series"
