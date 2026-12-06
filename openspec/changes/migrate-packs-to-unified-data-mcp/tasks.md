@@ -47,7 +47,8 @@
 ### 判定
 本 change **不是**「实现已在 main、只差勾选/归档」，当前也**不具备**在 main 上按 tasks 续推实现的条件；本轮只把阻塞事实记清，不写代码、不新勾任何框。设计本身已定（Decisions 1–5，Open Questions 无），暂停原因是上游依赖与承接决策未到位，而非设计未定。
 
-### 已确认的事实（对照 `origin/main` @ 198c525）
+### 已确认的事实（2026-12-06 复核：阻塞暂停，不在本仓续推实现）
+- 复核追加（2026-12-06 19:30）：`design/unified-data-mcp` 分支 head = github `774b17d`（checkpoint 2026-12-06），六工具面本体已完整实现（server.py 六工具 capabilities/discover/list/get/read/coverage + `tool_migrations.py` + `unified_surface.py` + golden query 对照测试，分支 tasks 1.x/2.x/3.x 已勾）。但该分支自身 tasks 4.1-4.3（承接适配确认）、5.1-5.4（部署收口：撤 fd-find-data-business-mcp/fd-cn-report 独立 MCP、ArgoCD 滚 tag、MCP 网关路由、上线 smoke）、6.1-6.3（收尾）全未勾 → **「上产」这一前置未达成，阻塞仍成立**，3.x/5.x 维持暂停。
 - 该 change 目录在 origin/main 的 active 与 archive 下均不存在：`git ls-tree -r origin/main -- openspec/changes/` 仅含 `archive/`，无 `migrate-packs-to-unified-data-mcp/`。
 - 本 change 依赖的六工具面不在 main：`tool_migrations.py`、`unified_surface.py` 在 main 上不存在；`migration_map` 接线只在 `design/unified-data-mcp` 分支（`fd_open_data_mcp/server.py:277-279`）。revert `584d540` 明确「main must stay at the clean 99-tool surface」，六工具面与等价性测试保留在 `design/unified-data-mcp` 分支，未上 main。
 - 发布门禁脚本 `check_data_tool_names.py` 不在本仓；仅存在于 fleet-packs 仓分支 `migrate-packs-unified-data-mcp`（提交 `c7afdea`，add data MCP tool-name gate and migrate legal refs）。
