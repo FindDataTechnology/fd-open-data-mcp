@@ -688,7 +688,7 @@ def _unwrap(result):
 
 
 def _call(name, args):
-    from fd_open_data_mcp.server import mcp
+    from fd_open_data_mcp.server import internal_mcp as mcp
 
     return _unwrap(asyncio.run(mcp.call_tool(name, args)))
 
@@ -699,7 +699,7 @@ def test_auth_launch_login_tool_registered():
 
 
 def _tools():
-    from fd_open_data_mcp.server import mcp
+    from fd_open_data_mcp.server import internal_mcp as mcp
 
     async def run():
         return {t.name for t in await mcp.list_tools()}

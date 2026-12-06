@@ -31,10 +31,16 @@ mcp = FastMCP(
         "ai_search. It is the superset of semantic_search / semantic_search_entities / "
         "semantic_search_unified (concepts + entities + cached values). Call it ONCE; do not "
         "also call the other three in parallel.\n"
-        "• Read a concrete value for entity+date -> read(concept_id, entity_type, entity_id, dates).\n"
-        "• Rank / inspect candidate sources for a concept -> rank_sources."
+        "• Read data for a kind+identity -> read(kind, identity, filters).\n"
+        "• See every queryable kind and its filters -> capabilities."
     ),
 )
+
+#: Internal MCP surface: control-plane / ops tools (policy, platform, auth,
+#: dataflow, intake, vertical reads). Per unified-data-mcp these are NOT on the
+#: public six-tool data surface — they live here so their tests and the CLI can
+#: still exercise them, without polluting the data-facing `mcp`.
+internal_mcp = FastMCP(name="fd-open-data-mcp-internal")
 
 # ── 线自描述端点（converge-line-identity-and-keys 1.4）────────────────────────
 # 公开、免鉴权、零网络；原样回吐仓根 line-manifest.json。路由与豁免是两处落点：
@@ -45,69 +51,32 @@ wellknown.register(mcp)
 #: 共享令牌门必须放行的精确路径。**不含 /mcp**——门本身没有被这条豁免削弱。
 EXEMPT_PATHS = (wellknown.WELL_KNOWN_PATH,)
 
-# Attach the crawl-policy control-plane tools (add-fund-crawl-control-center).
+# ── Unified surface only (unified-data-mcp) ──────────────────────────────
+# 控制面/垂类/策略/scope/认证工具不进数据面 `mcp`：六工具（capabilities /
+# discover / list / get / read / coverage）是唯一对外数据面。这些工具挂到
+# `internal_mcp`（ops/CLI/测试用），不污染数据面。
+
 from fd_open_data_mcp.policy_tools import register_policy_tools
-
-register_policy_tools(mcp)
-
-# Attach the crawl-platform control tools (crawl-platform 4.3): platform source
-# inventory / run history + the same trigger/cancel operations the panel exposes.
 from fd_open_data_mcp.platform_tools import register_platform_tools
-
-register_platform_tools(mcp)
-
-# Attach the self-serve crawl-intake tools (self-serve-crawl-intake): owner-scoped
-# submit / list / get of CrawlTasks. Commercial surface (safe by construction:
-# writes only the caller's own task row, safety-gated, never canonical). Actual
-# execution stays on the internal run plane; the control plane is not on the
-# execution critical path.
 from fd_open_data_mcp.intake_tools import register_crawl_intake_tools
-
-register_crawl_intake_tools(mcp)
-
-# Attach the data-flow steward + notify tools (data-flow-steward-pack): owner-scoped
-# create/update/list/get of long-lived monitored flows + a commercial notify
-# surface (IM/webhook/email). Commercial, safe by construction (owner-scoped).
 from fd_open_data_mcp.dataflow_tools import register_dataflow_tools
-
-register_dataflow_tools(mcp)
-
-# Attach the crawl-visibility tools (add-crawl-visibility): on-demand
-# `crawl_status` snapshot, shared with the scan/digest watcher entrypoints.
 from fd_open_data_mcp.visibility_tools import register_visibility_tools
-
-register_visibility_tools(mcp)
-
-# Attach the coverage-expansion tools (expand-crawl-coverage): read-only
-# `coverage_report` gap inventory, shared with the `coverage` CLI and the
-# digest's coverage section.
 from fd_open_data_mcp.coverage_tools import register_coverage_tools
-
-register_coverage_tools(mcp)
-
-# Attach the authenticated-crawling identity-pool tools (session-pool 4.2):
-# pool overview / event stream / login-required registration. Reads share the
-# aggregations the Console auth panel renders; the write only records rows —
-# logins happen on the login site.
 from fd_open_data_mcp.auth_tools import register_auth_tools
-
-register_auth_tools(mcp)
-
-# Attach the restaurant-vertical read tools (add-restaurant-vertical 4.5):
-# universe / disclosure events / quarterly financials / macro series / SAMR
-# notices. Read-only; unavailable lanes return an explicit reason instead of
-# an empty series.
 from fd_open_data_mcp.hotel_tools import register_hotel_tools
 from fd_open_data_mcp.restaurant_tools import register_restaurant_tools
-# Attach the flower-vertical read tools (add-flower-vertical 5.6): universe /
-# price series / AIPH planted area / company financials / HS6 trade.
-# 5 个只读工具，不可得车道返回显式原因而不是空序列。
-# 漏这一行会让「工具写了、测试绿、活面没有」——本次就是这样漏的（2026-11-08 查实）。
 from fd_open_data_mcp.flower_tools import register_flower_tools
 
-register_restaurant_tools(mcp)
-register_hotel_tools(mcp)
-register_flower_tools(mcp)
+register_policy_tools(internal_mcp)
+register_platform_tools(internal_mcp)
+register_crawl_intake_tools(internal_mcp)
+register_dataflow_tools(internal_mcp)
+register_visibility_tools(internal_mcp)
+register_coverage_tools(internal_mcp)
+register_auth_tools(internal_mcp)
+register_restaurant_tools(internal_mcp)
+register_hotel_tools(internal_mcp)
+register_flower_tools(internal_mcp)
 
 
 def _session():
@@ -115,7 +84,6 @@ def _session():
 
 
 # ─── Catalog ────────────────────────────────────────────────────────────────
-@mcp.tool(annotations=annotations_for("import_catalog"))
 def import_catalog(provider: str | None = None) -> dict:
     """Import one (by name) or all fd-* provider registries into the catalog."""
     from fd_open_data_mcp.catalog.importer import import_all, import_provider
@@ -125,7 +93,6 @@ def import_catalog(provider: str | None = None) -> dict:
     return {"providers": import_all()}
 
 
-@mcp.tool(annotations=annotations_for("register_datasource"))
 def register_datasource(manifest_path: str) -> dict:
     """Register a datasource manifest into the ontology database.
 
@@ -158,7 +125,6 @@ def register_datasource(manifest_path: str) -> dict:
 
 
 # ─── Write operations ───────────────────────────────────────────────────────
-@mcp.tool(annotations=annotations_for("update_entity"))
 def update_entity(
     entity_type: str,
     code: str,
@@ -221,7 +187,6 @@ def update_entity(
         s.close()
 
 
-@mcp.tool(annotations=annotations_for("update_concept"))
 def update_concept(
     concept_code: str,
     entity_type: str,
@@ -269,7 +234,6 @@ def update_concept(
         s.close()
 
 
-@mcp.tool(annotations=annotations_for("update_binding"))
 def update_binding(
     column_id: int,
     concept_code: str,
@@ -330,7 +294,6 @@ def update_binding(
 
 
 # ─── Semantic layer ─────────────────────────────────────────────────────────
-@mcp.tool(annotations=annotations_for("consume_concepts"))
 def consume_concepts() -> dict:
     """Seed concept families + variables from the protocol vocabulary."""
     from fd_open_data_mcp.semantic.concepts import consume_indicator_defs
@@ -342,7 +305,6 @@ def consume_concepts() -> dict:
         s.close()
 
 
-@mcp.tool(annotations=annotations_for("propose_bindings"))
 def propose_bindings() -> dict:
     """Propose column->concept bindings (propose-and-confirm; below-threshold withheld)."""
     from fd_open_data_mcp.semantic.bindings import propose_bindings as _propose
@@ -354,7 +316,6 @@ def propose_bindings() -> dict:
         s.close()
 
 
-@mcp.tool(annotations=annotations_for("list_concepts"))
 def list_concepts(
     entity_type: str | None = None, concept_family: str | None = None,
     query: str | None = None,
@@ -403,7 +364,6 @@ def list_concepts(
         s.close()
 
 
-@mcp.tool(annotations=annotations_for("list_concept_families"))
 def list_concept_families(limit: int = 500, offset: int = 0) -> list[dict]:
     """List the concept families (the curated semantic vocabulary) + variable counts.
 
@@ -419,7 +379,6 @@ def list_concept_families(limit: int = 500, offset: int = 0) -> list[dict]:
         s.close()
 
 
-@mcp.tool(annotations=annotations_for("list_registry_entries"))
 def list_registry_entries(
     status: str | None = None, limit: int = 500, offset: int = 0,
     scope: str | None = None,
@@ -486,7 +445,6 @@ def list_registry_entries(
     )
 
 
-@mcp.tool(annotations=annotations_for("record_concept_mapping"))
 def record_concept_mapping(
     concept_id: int,
     vocabulary: str,
@@ -527,7 +485,6 @@ def record_concept_mapping(
         s.close()
 
 
-@mcp.tool(annotations=annotations_for("list_concept_mappings"))
 def list_concept_mappings(
     concept_id: int | None = None,
     vocabulary: str | None = None,
@@ -554,7 +511,6 @@ def list_concept_mappings(
         s.close()
 
 
-@mcp.tool(annotations=annotations_for("import_crosswalks"))
 def import_crosswalks() -> dict:
     """Ingest the shipped crosswalk registry (crosswalks/*.yaml) as mappings."""
     from fd_open_data_mcp.semantic.crosswalk import import_crosswalks as _import
@@ -566,7 +522,6 @@ def import_crosswalks() -> dict:
         s.close()
 
 
-@mcp.tool(annotations=annotations_for("list_bindings"))
 def list_bindings(concept_code: str | None = None) -> list[dict]:
     """List column->concept bindings (optionally filtered by concept code)."""
     from fd_open_data_mcp.models import Concept, ConceptBinding
@@ -583,7 +538,6 @@ def list_bindings(concept_code: str | None = None) -> list[dict]:
         s.close()
 
 
-@mcp.tool(annotations=annotations_for("review_bindings"))
 def review_bindings() -> list[dict]:
     """Return the below-threshold review queue (propose-and-confirm)."""
     from fd_open_data_mcp.semantic.bindings import review_queue
@@ -595,7 +549,6 @@ def review_bindings() -> list[dict]:
         s.close()
 
 
-@mcp.tool(annotations=annotations_for("confirm_binding"))
 def confirm_binding(binding_id: int) -> dict:
     """Confirm a binding in the review queue (provenance -> manual)."""
     from fd_open_data_mcp.semantic.bindings import confirm_binding as _confirm
@@ -609,7 +562,6 @@ def confirm_binding(binding_id: int) -> dict:
 
 
 # ─── Entity identity ────────────────────────────────────────────────────────
-@mcp.tool(annotations=annotations_for("seed_entity_identifiers"))
 def seed_entity_identifiers() -> dict:
     """Seed akshare/yfinance (stocks) and worldbank (countries) identifier mappings."""
     from fd_open_data_mcp.entities.resolver import (
@@ -623,7 +575,6 @@ def seed_entity_identifiers() -> dict:
         s.close()
 
 
-@mcp.tool(annotations=annotations_for("resolve_entity"))
 def resolve_entity(
     entity_type: str | None = None,
     entity_id: int | None = None,
@@ -667,7 +618,6 @@ def resolve_entity(
         s.close()
 
 
-@mcp.tool(annotations=annotations_for("add_entity_identifier"))
 def add_entity_identifier(entity_type: str, entity_id: int, source: str, identifier: str) -> dict:
     """Upsert a per-source entity identifier."""
     from fd_open_data_mcp.entities.resolver import add_identifier
@@ -702,7 +652,6 @@ def _clamp_tool_limit(limit, default: int, maximum: int) -> int:
     return max(1, min(n, maximum))
 
 
-@mcp.tool(annotations=annotations_for("list_entities"))
 def list_entities(entity_type: str, limit: int = LIST_ENTITIES_MAX_ROWS,
                   offset: int = 0, include_metadata: bool = False) -> dict:
     """List entities of one type (read-only, payload-capped by default).
@@ -742,7 +691,6 @@ def list_entities(entity_type: str, limit: int = LIST_ENTITIES_MAX_ROWS,
     return out
 
 
-@mcp.tool(annotations=annotations_for("get_entity"))
 def get_entity(entity_type: str, code: str) -> dict | None:
     """Look up one entity by exact type+code (ticker AAPL, country CN).
     Use when the code is known; do not use search tools for this."""
@@ -751,7 +699,6 @@ def get_entity(entity_type: str, code: str) -> dict | None:
     return _get(entity_type, code)
 
 
-@mcp.tool(annotations=annotations_for("add_entity"))
 def add_entity(
     entity_type: str,
     code: str,
@@ -768,7 +715,6 @@ def add_entity(
     return result
 
 
-@mcp.tool(annotations=annotations_for("list_relationships"))
 def list_relationships(entity_type: str, code: str, direction: str = "outgoing") -> list[dict]:
     """List relationships for an entity."""
     from fd_open_data_mcp.entity_graph_tools import list_relationships as _list
@@ -776,7 +722,6 @@ def list_relationships(entity_type: str, code: str, direction: str = "outgoing")
     return _list(entity_type, code, direction)
 
 
-@mcp.tool(annotations=annotations_for("add_relationship"))
 def add_relationship(
     source_entity_type: str,
     source_code: str,
@@ -797,7 +742,6 @@ def add_relationship(
 
 
 # ─── Graph search (NetworkX) ─────────────────────────────────────────────────
-@mcp.tool(annotations=annotations_for("graph_search"))
 def graph_search(
     algorithm: str,
     start_entity_code: str,
@@ -1050,7 +994,6 @@ def _scoped_backfill(fetch, resolved: dict | None,
             return kept[:limit], True
         n = min(n * 2, MAX_SCOPED_SEARCH_FETCH)
 
-@mcp.tool(annotations=annotations_for("semantic_search"))
 def semantic_search(
     query: str,
     entity_type: str | None = None,
@@ -1113,7 +1056,6 @@ def semantic_search(
     return _finish_scoped_search(resolved, out)
 
 
-@mcp.tool(annotations=annotations_for("semantic_search_entities"))
 def semantic_search_entities(
     query: str,
     entity_type: str | None = None,
@@ -1144,7 +1086,6 @@ def semantic_search_entities(
     )
 
 
-@mcp.tool(annotations=annotations_for("semantic_search_unified"))
 def semantic_search_unified(
     query: str,
     entity_type: str | None = None,
@@ -1202,7 +1143,6 @@ def semantic_search_unified(
     return _finish_scoped_search(resolved, out)
 
 
-@mcp.tool(annotations=annotations_for("re_embed_concept"))
 def re_embed_concept(concept_id: int) -> dict:
     """Re-embed a single concept."""
     from fd_open_data_mcp.semantic_search import re_embed_concept as _re_embed
@@ -1214,7 +1154,6 @@ def re_embed_concept(concept_id: int) -> dict:
 
 
 # ─── AI search (orchestrates all layers) ────────────────────────────────────
-@mcp.tool(annotations=annotations_for("ai_search"))
 def ai_search(
     query: str,
     entity_type: str | None = None,
@@ -1291,7 +1230,6 @@ def ai_search(
 
 
 # ─── Source ranking ─────────────────────────────────────────────────────────
-@mcp.tool(annotations=annotations_for("rank_sources"))
 def rank_sources(concept_id: int, requested_date: str | None = None) -> list[dict]:
     """Rank candidate sources for a concept (best-first) with composite scores."""
     from fd_open_data_mcp.ranking.scorer import rank_sources_for_concept
@@ -1313,7 +1251,6 @@ def _scope_error(exc: Exception) -> dict:
     return {"error": "invalid_scope", "detail": str(exc)}
 
 
-@mcp.tool(annotations=annotations_for("scope_create"))
 def scope_create(name: str, rules: dict, description: str | None = None) -> dict:
     """Create a named retrieval scope.
 
@@ -1337,7 +1274,6 @@ def scope_create(name: str, rules: dict, description: str | None = None) -> dict
         s.close()
 
 
-@mcp.tool(annotations=annotations_for("scope_list"))
 def scope_list() -> list[dict]:
     """List every retrieval scope with its allow-list rules."""
     from fd_open_data_mcp import scoping
@@ -1349,7 +1285,6 @@ def scope_list() -> list[dict]:
         s.close()
 
 
-@mcp.tool(annotations=annotations_for("scope_update"))
 def scope_update(name: str, rules: dict | None = None,
                  description: str | None = None) -> dict:
     """Update a scope's rules and/or description (same validation as create)."""
@@ -1365,7 +1300,6 @@ def scope_update(name: str, rules: dict | None = None,
         s.close()
 
 
-@mcp.tool(annotations=annotations_for("scope_delete"))
 def scope_delete(name: str) -> dict:
     """Delete a scope (its caller default bindings go with it; stats remain)."""
     from fd_open_data_mcp import scoping
@@ -1380,7 +1314,6 @@ def scope_delete(name: str) -> dict:
         s.close()
 
 
-@mcp.tool(annotations=annotations_for("scope_bind_caller"))
 def scope_bind_caller(caller_key: str, scope_name: str) -> dict:
     """Bind a caller's default scope (applies when the caller passes no
     explicit scope; an explicit parameter — or the reserved ``unscoped`` —
@@ -1400,7 +1333,6 @@ def scope_bind_caller(caller_key: str, scope_name: str) -> dict:
         s.close()
 
 
-@mcp.tool(annotations=annotations_for("scope_unbind_caller"))
 def scope_unbind_caller(caller_key: str) -> dict:
     """Drop a caller's default scope binding."""
     from fd_open_data_mcp import scoping
@@ -1415,7 +1347,6 @@ def scope_unbind_caller(caller_key: str) -> dict:
         s.close()
 
 
-@mcp.tool(annotations=annotations_for("scope_list_bindings"))
 def scope_list_bindings(caller_key: str | None = None) -> list[dict]:
     """List caller default-scope bindings (optionally one caller's)."""
     from fd_open_data_mcp import scoping
@@ -1427,7 +1358,6 @@ def scope_list_bindings(caller_key: str | None = None) -> list[dict]:
         s.close()
 
 
-@mcp.tool(annotations=annotations_for("scope_stats"))
 def scope_stats(scope_name: str, days: int = 30) -> dict:
     """Per-day hit counters for one scope (calls, results_returned), most
     recent first — the cost-savings evidence (spec「Scope effectiveness is
@@ -1478,7 +1408,6 @@ def _real_entity_type(session, entity_id: int) -> str | None:
 
 
 # ─── Concept-fetch ──────────────────────────────────────────────────────────
-@mcp.tool(annotations=annotations_for("read"))
 def read(concept_id: int | str, entity_type: str | None = None,
          entity_id: int | None = None, dates: list[str] | None = None,
          source: str | None = None, all_sources: bool = False,
@@ -1659,7 +1588,6 @@ def _read_envelope(session, concept_id, rows, *, source=None,
     return out
 
 
-@mcp.tool(annotations=annotations_for("read_series"))
 def read_series(concept_id: int | str, entity_type: str | None = None,
                 entity_id: int | None = None, start: str = "", end: str = "",
                 entity: str | None = None, scope: str | None = None,
@@ -1976,7 +1904,6 @@ def read_series(concept_id: int | str, entity_type: str | None = None,
         s.close()
 
 
-@mcp.tool(annotations=annotations_for("fetch"))
 def fetch(concept_id: int, entity_type: str, entity_id: int, date: str) -> dict:
     """Force a fetch for one (concept, entity, date), bypassing cache freshness."""
     from fd_open_data_mcp.refresh.runner import refresh_concept
@@ -1989,7 +1916,6 @@ def fetch(concept_id: int, entity_type: str, entity_id: int, date: str) -> dict:
 
 
 
-@mcp.tool(annotations=annotations_for("price_series"))
 def price_series(
     entity_type: str,
     code: str,
@@ -2033,7 +1959,6 @@ def price_series(
 
 
 # ─── Crawl planning ─────────────────────────────────────────────────────────
-@mcp.tool(annotations=annotations_for("plan_crawl"))
 def plan_crawl(
     concept_ids: list[int], entity_type: str,
     start: str | None = None, end: str | None = None,
@@ -2083,7 +2008,6 @@ def plan_crawl(
 
 
 # ─── Scheduled refresh ──────────────────────────────────────────────────────
-@mcp.tool(annotations=annotations_for("generate_refresh_schedules"))
 def generate_refresh_schedules() -> dict:
     """Generate cron schedules for concepts from their indicator_defs.frequency."""
     from fd_open_data_mcp.refresh.scheduler import generate_schedules
@@ -2095,7 +2019,6 @@ def generate_refresh_schedules() -> dict:
         s.close()
 
 
-@mcp.tool(annotations=annotations_for("list_schedules"))
 def list_schedules() -> list[dict]:
     """List all refresh schedules."""
     from fd_open_data_mcp.refresh.scheduler import list_schedules as _list
@@ -2107,7 +2030,6 @@ def list_schedules() -> list[dict]:
         s.close()
 
 
-@mcp.tool(annotations=annotations_for("run_schedule"))
 def run_schedule(schedule_id: int) -> dict:
     """Run one refresh schedule now (ranked-failover dispatch + execution record)."""
     from fd_open_data_mcp.refresh.runner import run_schedule as _run
@@ -2119,7 +2041,6 @@ def run_schedule(schedule_id: int) -> dict:
         s.close()
 
 
-@mcp.tool(annotations=annotations_for("list_cnreport_rules"))
 def list_cnreport_rules(
     indicator: str | None = None, document_type: str | None = None,
     module: str | None = None, kind: str | None = None, limit: int = 100,
@@ -2131,7 +2052,6 @@ def list_cnreport_rules(
     return {"count": len(rules), "rules": rules, "errors": errors}
 
 
-@mcp.tool(annotations=annotations_for("enumerate_wbgapi_indicators"))
 def enumerate_wbgapi_indicators(database: str | None = None) -> dict:
     """Enumerate all WDI indicators into columns + concepts + bindings (idempotent)."""
     from fd_open_data_mcp.catalog.wbgapi_enumerate import enumerate_wbgapi_indicators as _enum
@@ -2143,7 +2063,6 @@ def enumerate_wbgapi_indicators(database: str | None = None) -> dict:
         s.close()
 
 
-@mcp.tool(annotations=annotations_for("register_discovered"))
 def register_discovered() -> dict:
     """Auto-discover + register manifests from entry points + a datasources/ dir."""
     from fd_open_data_mcp.catalog.register import discover_datasources
@@ -2155,6 +2074,870 @@ def register_discovered() -> dict:
     finally:
         s.close()
 
+
+
+# ─── Unified Data MCP Surface ─────────────────────────────────────────────────
+# These six tools replace the entire legacy surface (99 tools → 6 tools).
+# All vertical read tools (flower_*, hotel_*, restaurant_*, yearbook_*, wb_*,
+# gta_*, city_*, law_*, wenshu_*, ia35_*, etc.) are removed.
+# All control/write tools (policy_*, scope_*, platform_*, crawl_*, data_flow_*,
+# notify, auth_*, import_*, seed_*, propose_*, confirm_*, review_*, update_*,
+# add_*, rank_*, fetch, plan_crawl, generate_refresh_schedules, list_schedules,
+# run_schedule, enumerate_wbgapi_indicators, register_discovered,
+# list_cnreport_rules) are removed.
+# They remain available via CLI and internal Jobs.
+
+@mcp.tool(annotations=annotations_for("capabilities"))
+def capabilities(scope: str | None = None) -> dict:
+    """Return the complete capability catalog for this data MCP.
+
+    Lists every queryable `kind`, its identity fields, supported filters,
+    return fields, time granularity, and whether it requires authorization.
+    The `scope` parameter (caller's token scope) filters which kinds are visible.
+
+    Returns:
+        {
+            "kinds": [
+                {
+                    "kind": "concept",           # stable kind identifier
+                    "label": "Ontology Concept",  # human-readable label
+                    "identity_fields": ["concept_id", "code", "entity_type", "measure", "unit", "frequency"],
+                    "filters": [                 # supported filter parameters
+                        {"name": "code", "type": "string", "required": false, "description": "Concept code (e.g., price.close)"},
+                        {"name": "entity_type", "type": "string", "required": false, "enum": ["stock", "country", "city", "industry", "fund", "segment", "organization", "person", "trial"]},
+                        {"name": "measure", "type": "string", "required": false},
+                        {"name": "unit", "type": "string", "required": false},
+                        {"name": "frequency", "type": "string", "required": false, "enum": ["daily", "weekly", "monthly", "quarterly", "yearly", "irregular"]},
+                    ],
+                    "returns": ["concept_id", "code", "label", "entity_type", "measure", "unit", "frequency", "description", "deprecated"],
+                    "granularity": "point",
+                    "authorization": "public",    # "public" | "commercial" | "internal"
+                    "source_types": ["akshare", "yfinance", "polygon", "edgar", "wbgapi", "cn_report", "cn_gov", "datacommons", "cn_wage", "internal"],
+                },
+                ...
+            ]
+        }
+    """
+    import os
+
+    # Determine caller's authorization tier from scope or env
+    authorization_map = {
+        "public": "public",
+        "commercial": "commercial",
+        "internal": "internal",
+    }
+    caller_auth = "public"  # default
+    if scope and scope in authorization_map:
+        caller_auth = authorization_map[scope]
+
+    all_kinds = [
+        {
+            "kind": "concept",
+            "label": "Ontology Concept",
+            "identity_fields": ["concept_id", "code", "entity_type", "measure", "unit", "frequency"],
+            "filters": [
+                {"name": "code", "type": "string", "required": False, "description": "Concept code (e.g., price.close)"},
+                {"name": "entity_type", "type": "string", "required": False, "enum": ["stock", "country", "city", "industry", "fund", "segment", "organization", "person", "trial"]},
+                {"name": "measure", "type": "string", "required": False},
+                {"name": "unit", "type": "string", "required": False},
+                {"name": "frequency", "type": "string", "required": False, "enum": ["daily", "weekly", "monthly", "quarterly", "yearly", "irregular"]},
+            ],
+            "returns": ["concept_id", "code", "label", "entity_type", "measure", "unit", "frequency", "description", "deprecated"],
+            "granularity": "point",
+            "authorization": "public",
+            "source_types": ["akshare", "yfinance", "polygon", "edgar", "wbgapi", "cn_report", "cn_gov", "datacommons", "cn_wage", "internal"],
+        },
+        {
+            "kind": "entity",
+            "label": "Entity",
+            "identity_fields": ["entity_type", "entity_id", "code"],
+            "filters": [
+                {"name": "entity_type", "type": "string", "required": False, "enum": ["stock", "country", "city", "industry", "fund", "segment", "organization", "person", "trial"]},
+                {"name": "code", "type": "string", "required": False, "description": "Canonical code (ticker, ISO, etc.)"},
+                {"name": "name", "type": "string", "required": False, "description": "Fuzzy name match"},
+            ],
+            "returns": ["entity_type", "entity_id", "code", "name_en", "name_zh", "metadata"],
+            "granularity": "point",
+            "authorization": "public",
+            "source_types": ["akshare", "yfinance", "polygon", "edgar", "cn_report", "cn_gov", "internal"],
+        },
+        {
+            "kind": "observation",
+            "label": "Data Observation",
+            "identity_fields": ["concept_id", "entity_type", "entity_id"],
+            "filters": [
+                {"name": "concept_id", "type": "integer", "required": True, "description": "Ontology concept ID"},
+                {"name": "entity_type", "type": "string", "required": True, "enum": ["stock", "country", "city", "industry", "fund", "segment", "organization", "person", "trial"]},
+                {"name": "entity_id", "type": "integer", "required": True, "description": "Entity internal ID"},
+                {"name": "start", "type": "string", "required": False, "description": "Start date (ISO)"},
+                {"name": "end", "type": "string", "required": False, "description": "End date (ISO)"},
+                {"name": "source", "type": "string", "required": False, "description": "Force specific source (bypass ranking)"},
+                {"name": "fill_gaps", "type": "boolean", "required": False, "default": True, "description": "Attempt upstream gap fill"},
+            ],
+            "returns": ["concept_id", "entity_type", "entity_id", "date", "value", "unit", "source_used", "granularity"],
+            "granularity": "series",
+            "authorization": "public",
+            "source_types": ["akshare", "yfinance", "polygon", "edgar", "wbgapi", "cn_report", "cn_gov", "datacommons", "cn_wage", "internal"],
+        },
+        {
+            "kind": "yearbook_indicator",
+            "label": "Yearbook Indicator",
+            "identity_fields": ["indicator_id", "code", "name", "unit", "frequency"],
+            "filters": [
+                {"name": "province", "type": "string", "required": False, "description": "Province name or code"},
+                {"name": "year", "type": "integer", "required": False, "description": "Year"},
+                {"name": "indicator_code", "type": "string", "required": False, "description": "Indicator code"},
+            ],
+            "returns": ["indicator_id", "code", "name", "unit", "frequency", "province", "year", "value"],
+            "granularity": "series",
+            "authorization": "commercial",
+            "source_types": ["cn_gov"],
+        },
+        {
+            "kind": "city_wage",
+            "label": "City Wage",
+            "identity_fields": ["city_code", "year"],
+            "filters": [
+                {"name": "province", "type": "string", "required": True, "description": "Province name"},
+                {"name": "year", "type": "integer", "required": True, "description": "Year"},
+            ],
+            "returns": ["city_code", "city_name", "province", "year", "avg_wage", "unit"],
+            "granularity": "yearly",
+            "authorization": "commercial",
+            "source_types": ["cn_gov"],
+        },
+        {
+            "kind": "wb_indicator",
+            "label": "World Bank Indicator",
+            "identity_fields": ["indicator_id", "code", "name", "unit", "frequency"],
+            "filters": [
+                {"name": "country", "type": "string", "required": False, "description": "Country code (ISO)"},
+                {"name": "indicator_code", "type": "string", "required": False, "description": "WB indicator code"},
+            ],
+            "returns": ["indicator_id", "code", "name", "unit", "frequency", "country", "year", "value"],
+            "granularity": "yearly",
+            "authorization": "commercial",
+            "source_types": ["wbgapi"],
+        },
+        {
+            "kind": "gta_variable",
+            "label": "GTA Variable",
+            "identity_fields": ["variable_id", "code", "name", "unit"],
+            "filters": [
+                {"name": "country", "type": "string", "required": False, "description": "Country code (ISO)"},
+                {"name": "variable_code", "type": "string", "required": False, "description": "GTA variable code"},
+            ],
+            "returns": ["variable_id", "code", "name", "unit", "country", "year", "value"],
+            "granularity": "yearly",
+            "authorization": "commercial",
+            "source_types": ["gta"],
+        },
+        {
+            "kind": "city_variable",
+            "label": "City Variable",
+            "identity_fields": ["variable_id", "code", "name", "unit"],
+            "filters": [
+                {"name": "city", "type": "string", "required": False, "description": "City name or code"},
+                {"name": "variable_code", "type": "string", "required": False, "description": "Variable code"},
+            ],
+            "returns": ["variable_id", "code", "name", "unit", "city", "year", "value"],
+            "granularity": "yearly",
+            "authorization": "commercial",
+            "source_types": ["cn_gov"],
+        },
+        {
+            "kind": "restaurant",
+            "label": "Restaurant Data",
+            "identity_fields": ["entity_id", "code", "name"],
+            "filters": [
+                {"name": "entity_type", "type": "string", "required": False, "enum": ["chain", "brand", "store"]},
+                {"name": "code", "type": "string", "required": False},
+                {"name": "name", "type": "string", "required": False},
+            ],
+            "returns": ["entity_id", "code", "name", "entity_type", "metadata"],
+            "granularity": "point",
+            "authorization": "commercial",
+            "source_types": ["cn_report"],
+        },
+        {
+            "kind": "hotel",
+            "label": "Hotel Data",
+            "identity_fields": ["entity_id", "code", "name"],
+            "filters": [
+                {"name": "entity_type", "type": "string", "required": False, "enum": ["chain", "brand", "store"]},
+                {"name": "code", "type": "string", "required": False},
+                {"name": "name", "type": "string", "required": False},
+            ],
+            "returns": ["entity_id", "code", "name", "entity_type", "metadata"],
+            "granularity": "point",
+            "authorization": "commercial",
+            "source_types": ["cn_report"],
+        },
+        {
+            "kind": "flower",
+            "label": "Flower Data",
+            "identity_fields": ["entity_id", "code", "name"],
+            "filters": [
+                {"name": "entity_type", "type": "string", "required": False, "enum": ["auction", "variety", "company"]},
+                {"name": "code", "type": "string", "required": False},
+                {"name": "name", "type": "string", "required": False},
+            ],
+            "returns": ["entity_id", "code", "name", "entity_type", "metadata"],
+            "granularity": "point",
+            "authorization": "commercial",
+            "source_types": ["cn_report"],
+        },
+    ]
+
+    # Filter by caller's authorization
+    visible_kinds = [k for k in all_kinds if _auth_allows(caller_auth, k["authorization"])]
+
+    from fd_open_data_mcp.tool_migrations import retired_tool_names
+
+    return {"kinds": visible_kinds, "migration_map": retired_tool_names()}
+
+
+def _auth_allows(caller: str, required: str) -> bool:
+    """Check if caller's auth tier satisfies required tier."""
+    order = {"public": 0, "commercial": 1, "internal": 2}
+    return order.get(caller, 0) >= order.get(required, 2)
+
+
+@mcp.tool(annotations=annotations_for("discover"))
+def discover(
+    query: str,
+    kind: str | None = None,
+    limit: int = 20,
+    scope: str | None = None,
+) -> dict:
+    """Discover candidate kinds and entities by natural-language query.
+
+    Args:
+        query: Natural language query (e.g., "茅台 close price", "GDP of China")
+        kind: Optional kind filter (e.g., "concept", "entity", "observation", "yearbook_indicator")
+        limit: Maximum results (default 20)
+        scope: Caller's token scope for authorization filtering
+
+    Returns:
+        {
+            "matches": [
+                {"kind": "concept", "identity": {"concept_id": 123, "code": "price.close", ...}, "score": 0.95},
+                {"kind": "entity", "identity": {"entity_type": "stock", "entity_id": 456, "code": "600519"}, "score": 0.92},
+            ]
+        }
+    """
+    from fd_open_data_mcp import ai_search as _ai_search_mod
+
+    s = _session()
+    try:
+        # Authorized kinds come from the same catalog `capabilities` publishes
+        # (`unified_surface.capabilities_kinds` delegates here too). Reading the
+        # catalog through one function is what keeps the two tools agreeing.
+        allowed = {k["kind"] for k in capabilities(scope)["kinds"]}
+        try:
+            hits = _ai_search_mod.ai_search(
+                query=query, entity_type=None, limit=limit, include_values=False,
+            )
+        except RuntimeError as exc:
+            # The semantic layer rides the optional [search] extra. A tool must
+            # answer with an envelope — raising here surfaces as a transport
+            # error to the MCP client instead of a usable diagnosis.
+            return {"query": query, "kind_filter": kind, "matches": [],
+                    "error": "semantic_search_unavailable", "detail": str(exc)}
+        if isinstance(hits, dict) and hits.get("error"):
+            return {"query": query, "kind_filter": kind, "matches": [], "error": hits["error"]}
+
+        matches = []
+        # concepts from ai_search -> kind=concept
+        for r in (hits.get("concepts", []) if isinstance(hits, dict) else []):
+            if "concept" not in allowed or (kind and kind != "concept"):
+                continue
+            matches.append({
+                "kind": "concept",
+                "identity": {kk: r[kk] for kk in ("concept_id", "code", "entity_type", "unit", "frequency") if kk in r},
+                "score": r.get("score", 0.0),
+                "label": r.get("label", r.get("name_zh", r.get("name_en", ""))),
+            })
+        # entities from ai_search -> kind=entity
+        for r in (hits.get("entities", []) if isinstance(hits, dict) else []):
+            if "entity" not in allowed or (kind and kind != "entity"):
+                continue
+            matches.append({
+                "kind": "entity",
+                "identity": {kk: r[kk] for kk in ("entity_type", "entity_id", "code") if kk in r},
+                "score": r.get("score", 0.0),
+                "label": r.get("label", r.get("name_zh", r.get("name_en", ""))),
+            })
+        return {"query": query, "kind_filter": kind, "matches": matches[:limit]}
+    finally:
+        s.close()
+
+
+@mcp.tool(name="list", annotations=annotations_for("list"))
+def unified_list(
+    kind: str,
+    filters: dict | None = None,
+    limit: int = 100,
+    cursor: str | None = None,
+    scope: str | None = None,
+) -> dict:
+    """List entities/concepts/indicators of a given kind with filters.
+
+    Args:
+        kind: One of the kinds from capabilities (e.g., "concept", "entity", "yearbook_indicator", "city_wage", "wb_indicator", "gta_variable", "city_variable", "restaurant", "hotel", "flower")
+        filters: Dict of filter_name -> value (validated against capabilities for this kind)
+        limit: Page size (default 100)
+        cursor: Pagination cursor (opaque string from previous response)
+        scope: Caller's token scope for authorization filtering
+
+    Returns:
+        {
+            "kind": "concept",
+            "items": [...],
+            "next_cursor": "opaque" | null,
+            "total": 1234
+        }
+    """
+    # Validate kind exists
+    caps = capabilities(scope)
+    kind_def = next((k for k in caps["kinds"] if k["kind"] == kind), None)
+    if kind_def is None:
+        return {
+            "error": "unknown_kind",
+            "kind": kind,
+            "available_kinds": [k["kind"] for k in caps["kinds"]],
+        }
+
+    # Validate filters
+    if filters:
+        allowed = {f["name"] for f in kind_def["filters"]}
+        invalid = set(filters.keys()) - allowed
+        if invalid:
+            return {
+                "error": "invalid_filter",
+                "kind": kind,
+                "invalid_filters": sorted(invalid),
+                "allowed_filters": sorted(allowed),
+            }
+
+    s = _session()
+    try:
+        from fd_open_data_mcp.models import Concept, Entity, SemanticObservation
+        from fd_open_data_mcp.unified_surface import KIND_CONCEPTS
+
+        offset = int(cursor or 0)
+        if kind == "concept":
+            q = s.query(Concept).filter(Concept.deprecated.is_(False))
+            if filters and filters.get("code"):
+                q = q.filter(Concept.code.like(f"%{filters['code']}%"))
+            if filters and filters.get("entity_type"):
+                q = q.filter(Concept.entity_type == filters["entity_type"])
+            rows = q.order_by(Concept.id).offset(offset).limit(limit + 1).all()
+            items = [{"concept_id": c.id, "code": c.code, "entity_type": c.entity_type,
+                      "name_en": c.name_en, "name_zh": c.name_zh, "unit": c.unit,
+                      "frequency": c.frequency, "deprecated": c.deprecated} for c in rows[:limit]]
+        elif kind == "entity":
+            q = s.query(Entity)
+            if filters and filters.get("entity_type"):
+                q = q.filter(Entity.entity_type == filters["entity_type"])
+            if filters and filters.get("code"):
+                q = q.filter(Entity.code == filters["code"])
+            if filters and filters.get("name"):
+                q = q.filter(Entity.name_zh.like(f"%{filters['name']}%"))
+            rows = q.order_by(Entity.id).offset(offset).limit(limit + 1).all()
+            items = [{"entity_type": e.entity_type, "entity_id": e.id, "code": e.code,
+                      "name_en": e.name_en, "name_zh": e.name_zh} for e in rows[:limit]]
+        else:
+            if kind == "observation":
+                # `read` returns observation VALUES; `list` enumerates which
+                # series are readable (concept × entity) so a caller can pick an
+                # identity before asking for points. (S70 defect ②: this kind
+                # used to fall through to `KIND_CONCEPTS[kind]` → KeyError.)
+                from sqlalchemy import func as _sa_func
+
+                q = (s.query(
+                        SemanticObservation.concept_id,
+                        SemanticObservation.entity_type,
+                        SemanticObservation.entity_id,
+                        _sa_func.count(SemanticObservation.id).label("row_count"),
+                        _sa_func.min(SemanticObservation.date).label("first_date"),
+                        _sa_func.max(SemanticObservation.date).label("last_date"),
+                     )
+                     .group_by(SemanticObservation.concept_id,
+                               SemanticObservation.entity_type,
+                               SemanticObservation.entity_id))
+                if filters:
+                    if filters.get("concept_id") is not None:
+                        q = q.filter(SemanticObservation.concept_id == filters["concept_id"])
+                    if filters.get("entity_type"):
+                        q = q.filter(SemanticObservation.entity_type == filters["entity_type"])
+                    if filters.get("entity_id") is not None:
+                        q = q.filter(SemanticObservation.entity_id == filters["entity_id"])
+                    if filters.get("source"):
+                        q = q.filter(SemanticObservation.source_used == filters["source"])
+                    if filters.get("start"):
+                        q = q.filter(SemanticObservation.date >= filters["start"])
+                    if filters.get("end"):
+                        q = q.filter(SemanticObservation.date <= filters["end"])
+                rows = (q.order_by(SemanticObservation.concept_id,
+                                   SemanticObservation.entity_type,
+                                   SemanticObservation.entity_id)
+                        .offset(offset).limit(limit + 1).all())
+                items = [{"concept_id": r.concept_id, "entity_type": r.entity_type,
+                          "entity_id": r.entity_id, "row_count": r.row_count,
+                          "first_date": r.first_date, "last_date": r.last_date}
+                         for r in rows[:limit]]
+            elif kind in KIND_CONCEPTS:
+                prefix = KIND_CONCEPTS[kind][0]
+                q = s.query(Concept).filter(Concept.deprecated.is_(False),
+                                            Concept.code.like(prefix + "%"))
+                rows = q.order_by(Concept.id).offset(offset).limit(limit + 1).all()
+                items = [{"concept_id": c.id, "concept_code": c.code,
+                          "entity_type": c.entity_type, "unit": c.unit,
+                          "frequency": c.frequency} for c in rows[:limit]]
+            else:
+                return {"error": "unknown_kind", "kind": kind,
+                        "available_kinds": [k["kind"] for k in caps["kinds"]]}
+        truncated = len(rows) > limit
+        return {"kind": kind, "items": items,
+                "next_cursor": str(offset + limit) if truncated else None, "total": len(items)}
+    finally:
+        s.close()
+
+
+@mcp.tool(name="get", annotations=annotations_for("get"))
+def unified_get(
+    kind: str,
+    identity: dict,
+    scope: str | None = None,
+) -> dict:
+    """Get a single entity/concept/indicator by its identity fields.
+
+    Args:
+        kind: One of the kinds from capabilities
+        identity: Dict with the identity_fields for this kind (e.g., {"concept_id": 123} or {"entity_type": "stock", "code": "600519"})
+        scope: Caller's token scope for authorization filtering
+
+    Returns:
+        The full record for the identified item, or error if not found.
+    """
+    caps = capabilities(scope)
+    kind_def = next((k for k in caps["kinds"] if k["kind"] == kind), None)
+    if kind_def is None:
+        return {"error": "unknown_kind", "kind": kind}
+
+    identity = identity or {}
+    # `identity_fields` are plain field names ("any one of these names a
+    # record"), so they must not be treated as dicts — doing so raised
+    # AttributeError on every kind (S70 defect ②). Kinds that need a specific
+    # combination are listed in KIND_IDENTITY_REQUIRED (observation).
+    from fd_open_data_mcp.unified_surface import required_identity_fields
+
+    declared = list(kind_def.get("identity_fields") or [])
+    fixed = required_identity_fields(kind_def)
+    if fixed:
+        missing = [f for f in fixed if identity.get(f) is None]
+        if missing:
+            return {"error": "missing_identity_field", "kind": kind,
+                    "missing": missing, "required": fixed}
+    elif not any(identity.get(f) is not None for f in declared):
+        return {"error": "missing_identity_field", "kind": kind,
+                "missing": declared, "required": [],
+                "hint": f"pass at least one of {declared}"}
+
+    s = _session()
+    try:
+        from fd_open_data_mcp.models import Concept, Entity
+        from fd_open_data_mcp.unified_surface import KIND_CONCEPTS
+
+        if kind == "concept":
+            cid = identity.get("concept_id")
+            row = s.get(Concept, cid) if cid else None
+            if row is None:
+                return {"error": "not_found", "kind": kind, "identity": identity}
+            return {"kind": kind, "identity": identity,
+                    "data": {"concept_id": row.id, "code": row.code,
+                             "entity_type": row.entity_type, "name_en": row.name_en,
+                             "name_zh": row.name_zh, "unit": row.unit,
+                             "frequency": row.frequency, "deprecated": row.deprecated}}
+        if kind == "entity":
+            eid = identity.get("entity_id")
+            row = s.get(Entity, eid) if eid else None
+            if row is None:
+                return {"error": "not_found", "kind": kind, "identity": identity}
+            return {"kind": kind, "identity": identity,
+                    "data": {"entity_type": row.entity_type, "entity_id": row.id,
+                             "code": row.code, "name_en": row.name_en,
+                             "name_zh": row.name_zh,
+                             "metadata": getattr(row, "metadata_json", None)}}
+        if kind == "observation":
+            # Detail of ONE readable series (concept × entity): what `read` would
+            # return values for, and what `coverage` would report ranges for.
+            from fd_open_data_mcp.models import SemanticObservation
+
+            cid = identity.get("concept_id")
+            et = identity.get("entity_type")
+            eid = identity.get("entity_id")
+            rows = (s.query(SemanticObservation)
+                    .filter(SemanticObservation.concept_id == cid,
+                            SemanticObservation.entity_type == et,
+                            SemanticObservation.entity_id == eid)
+                    .all())
+            if not rows:
+                return {"error": "not_found", "kind": kind, "identity": identity}
+            concept = s.get(Concept, cid)
+            dates = sorted(r.date for r in rows if r.date)
+            return {"kind": kind, "identity": identity,
+                    "data": {"concept_id": cid,
+                             "concept_code": getattr(concept, "code", None),
+                             "entity_type": et, "entity_id": eid,
+                             "row_count": len(rows),
+                             "first_date": dates[0] if dates else None,
+                             "last_date": dates[-1] if dates else None,
+                             "unit": next((r.unit for r in rows if r.unit), None),
+                             "granularities": sorted({r.granularity for r in rows if r.granularity}),
+                             "sources": sorted({r.source_used for r in rows if r.source_used})}}
+        if kind not in KIND_CONCEPTS:
+            return {"error": "unknown_kind", "kind": kind}
+        prefix = KIND_CONCEPTS[kind][0]
+        code = identity.get("concept_code") or identity.get("code")
+        q = s.query(Concept).filter(Concept.deprecated.is_(False), Concept.code.like(prefix + "%"))
+        if code:
+            full = code if code.startswith(prefix) else prefix + code
+            q = q.filter(Concept.code == full)
+        row = q.first()
+        if row is None:
+            return {"error": "not_found", "kind": kind, "identity": identity}
+        return {"kind": kind, "identity": identity,
+                "data": {"concept_id": row.id, "concept_code": row.code,
+                         "entity_type": row.entity_type, "unit": row.unit,
+                         "frequency": row.frequency}}
+    finally:
+        s.close()
+
+
+@mcp.tool(name="read", annotations=annotations_for("read"))
+def unified_read(
+    kind: str,
+    identity: dict,
+    filters: dict | None = None,
+    scope: str | None = None,
+) -> dict:
+    """Read data observations for a given kind and identity.
+
+    This is the MAIN data retrieval tool. All vertical read tools (flower_*,
+    hotel_*, restaurant_*, yearbook_*, wb_*, gta_*, city_*, etc.) route here.
+
+    Args:
+        kind: One of the kinds from capabilities (must support granularity "series")
+        identity: Identity fields for the kind (e.g., {"concept_id": 123, "entity_type": "stock", "entity_id": 456})
+        filters: Additional filters (e.g., {"start": "2024-01-01", "end": "2024-12-31", "source": "akshare", "fill_gaps": true})
+        scope: Caller's token scope for authorization filtering
+
+    Returns:
+        Unified data-fetch-plane envelope:
+        {
+            "provider": "akshare" | "mixed" | ...,
+            "warnings": [{"code": "fell_back_from_ranked", "from": "akshare", "to": "yfinance", ...}],
+            "metadata": {"as_of": "...", "coverage_gaps": [...]},
+            "concept_id": ..., "entity_type": ..., "entity_id": ...,
+            "points": [{"date": "2024-01-01", "value": 123.45, "unit": "CNY", "source_used": "akshare", "granularity": "daily"}]
+        }
+    """
+    caps = capabilities(scope)
+    kind_def = next((k for k in caps["kinds"] if k["kind"] == kind), None)
+    if kind_def is None:
+        return {"error": "unknown_kind", "kind": kind}
+
+    # Imported here (not inside a branch) so every branch below shares one
+    # binding — a later import would make `_num`/`KIND_CONCEPTS` local to the
+    # whole function and unbind them for the branches above it.
+    from fd_open_data_mcp.unified_surface import KIND_CONCEPTS, resolve_kind_identity, _num
+
+    # For observation kind, delegate to the core read implementation
+    if kind == "observation":
+        from fd_open_data_mcp.db import get_database
+
+        s = get_database().get_session()
+        try:
+            concept_id = identity.get("concept_id")
+            entity_type = identity.get("entity_type")
+            entity_id = identity.get("entity_id")
+            f = filters or {}
+            start = f.get("start")
+            end = f.get("end")
+            source = f.get("source")
+            fill_gaps = f.get("fill_gaps", True)
+
+            if not all([concept_id, entity_type, entity_id]):
+                return {"error": "missing_identity_field", "kind": kind,
+                        "required": ["concept_id", "entity_type", "entity_id"]}
+            if not (start and end):
+                from datetime import date as _date, timedelta
+                today = _date.today()
+                start = start or (today - timedelta(days=365)).isoformat()
+                end = end or today.isoformat()
+
+            # `fill_gaps` = read-through: stale or cold windows trigger one
+            # ranked upstream fetch. Off (or a pinned source) reads cache only —
+            # the offline/reproducible path. (S70 defect ②: this call passed
+            # `start`/`end` as positional `dates`/`requested_date` and a
+            # nonexistent `fill_gaps=` kwarg into `dispatch.read`.)
+            if fill_gaps and not source:
+                from fd_open_data_mcp.fetch.dispatch import read_range
+                points = read_range(s, [concept_id], entity_type, entity_id,
+                                    start, end)[concept_id]
+            else:
+                from fd_open_data_mcp.fetch.cache import read_cache_range
+                rows = read_cache_range(s, concept_id, entity_type, entity_id,
+                                        start, end, source=source)
+                points = [{"date": r.date, "value": _num(r.value), "unit": r.unit,
+                           "source_used": r.source_used,
+                           "granularity": getattr(r, "granularity", None)}
+                          for r in rows]
+            sources = sorted({p["source_used"] for p in points if p.get("source_used")})
+            return {"kind": kind, "identity": identity, "filters": filters,
+                    "concept_id": concept_id, "entity_type": entity_type,
+                    "entity_id": entity_id,
+                    "points": points,
+                    "provider": sources[0] if len(sources) == 1 else ("mixed" if sources else None),
+                    "warnings": [] if points else [{"code": "empty_window"}],
+                    "metadata": {"as_of": datetime.now(timezone.utc).isoformat(),
+                                 "coverage_gaps": []}}
+        finally:
+            s.close()
+
+    # For vertical kinds, resolve to canonical concepts and use the same
+    # observation store + dispatch path as `observation`.
+    if kind in ("concept", "entity"):
+        # Catalog kinds carry no series: detail goes through `get`.
+        return {"error": "no_series", "kind": kind,
+                "hint": "concept/entity are catalog kinds — use get() for detail; "
+                        "read() returns observation series (kind='observation' or a vertical kind)"}
+
+    s = _session()
+    try:
+        resolved = resolve_kind_identity(s, kind, identity, filters)
+        if "error" in resolved:
+            return {**resolved, "kind": kind}
+        concept_id = resolved["concept_id"]
+        entity_type = resolved["entity_type"]
+        entity_id = resolved["entity_id"]
+
+        dates = []
+        if filters and filters.get("start"):
+            dates.append(filters["start"])
+        if filters and filters.get("end"):
+            dates.append(filters["end"])
+        if not dates:
+            from datetime import date, timedelta
+            today = date.today()
+            dates = [(today - timedelta(days=365)).isoformat(), today.isoformat()]
+
+        from fd_open_data_mcp.fetch.cache import read_cache_range
+        rows = read_cache_range(s, concept_id, entity_type, entity_id, dates[0], dates[-1])
+        points = [{"date": r.date, "value": _num(r.value), "unit": r.unit,
+                   "source_used": r.source_used, "granularity": getattr(r, "granularity", None) or KIND_CONCEPTS[kind][2]}
+                  for r in rows]
+        out = {"kind": kind, "identity": identity, "filters": filters,
+               "count": len(points), "points": points,
+               "provider": points[0]["source_used"] if len(points) == 1 else ("mixed" if points else None),
+               "warnings": [] if points else [{"code": "empty_window"}],
+               "metadata": {"as_of": datetime.now(timezone.utc).isoformat(), "coverage_gaps": []}}
+        return out
+    finally:
+        s.close()
+
+@mcp.tool(annotations=annotations_for("coverage"))
+def coverage(
+    kind: str,
+    identity: dict | None = None,
+    filters: dict | None = None,
+    scope: str | None = None,
+) -> dict:
+    """Return coverage/freshness/source info for a kind.
+
+    Args:
+        kind: One of the kinds from capabilities
+        identity: Optional identity to narrow coverage (e.g., {"concept_id": 123, "entity_type": "stock", "entity_id": 456})
+        filters: Optional filters (e.g., {"start": "2024-01-01", "end": "2024-12-31"})
+        scope: Caller's token scope for authorization filtering
+
+    Returns:
+        {
+            "kind": "observation",
+            "coverage": {
+                "requested": [start, end],
+                "covered": [[start, end], ...],
+                "missing": [[start, end], ...],
+                "complete": false,
+                "latest_date": "2024-11-15",
+                "row_count": 12345,
+                "source_count": 3,
+                "sources": ["akshare", "yfinance", "polygon"]
+            }
+        }
+    """
+    caps = capabilities(scope)
+    kind_def = next((k for k in caps["kinds"] if k["kind"] == kind), None)
+    if kind_def is None:
+        return {"error": "unknown_kind", "kind": kind}
+
+    s = _session()
+    try:
+        from fd_open_data_mcp.models import Concept, Entity, SemanticObservation
+        from fd_open_data_mcp.unified_surface import KIND_CONCEPTS, resolve_kind_identity
+
+        if kind in ("concept", "entity"):
+            # Catalog kinds are point records, not series: coverage/freshness is
+            # an observation-store property. Answer honestly instead of resolving
+            # them as a vertical kind (S70 defect ②: KeyError: 'concept').
+            model = Concept if kind == "concept" else Entity
+            q = s.query(model)
+            f = filters or {}
+            if f.get("code"):
+                q = q.filter(model.code == f["code"] if kind == "entity"
+                             else model.code.like(f"%{f['code']}%"))
+            if f.get("entity_type"):
+                q = q.filter(model.entity_type == f["entity_type"])
+            return {"kind": kind, "identity": identity, "filters": filters,
+                    "coverage": {"applicable": False, "scope": "catalog",
+                                 "row_count": q.count(), "covered": [], "missing": [],
+                                 "complete": True, "latest_date": None,
+                                 "source_count": 0, "sources": [],
+                                 "note": "catalog kind — freshness applies to observations; "
+                                         "call coverage(kind='observation', identity="
+                                         "{concept_id, entity_type, entity_id}) for series coverage"}}
+
+        if kind == "observation":
+            ident = identity or {}
+            fixed = ("concept_id", "entity_type", "entity_id")
+            missing = [k for k in fixed if ident.get(k) is None]
+            if missing:
+                return {"error": "missing_identity_field", "kind": kind,
+                        "missing": missing, "required": list(fixed),
+                        "coverage": {"applicable": True, "complete": False,
+                                     "requested": [(filters or {}).get("start"),
+                                                   (filters or {}).get("end")]}}
+            resolved = {"concept_id": ident["concept_id"],
+                        "entity_type": ident["entity_type"],
+                        "entity_id": ident["entity_id"]}
+        else:
+            resolved = resolve_kind_identity(s, kind, identity, filters)
+            if "error" in resolved:
+                return {**resolved, "kind": kind}
+
+        q = s.query(SemanticObservation).filter(
+            SemanticObservation.concept_id == resolved["concept_id"],
+            SemanticObservation.entity_type == resolved["entity_type"],
+            SemanticObservation.entity_id == resolved["entity_id"],
+        )
+        rows = q.all()
+        dates = sorted(r.date for r in rows if r.date)
+        sources = sorted({r.source_used for r in rows if r.source_used})
+        start = filters.get("start") if filters else None
+        end = filters.get("end") if filters else None
+        return {
+            "kind": kind, "identity": identity, "filters": filters,
+            "coverage": {
+                "requested": [start, end],
+                "covered": [[dates[0], dates[-1]]] if dates else [],
+                "missing": [],
+                "complete": bool(dates),
+                "latest_date": dates[-1] if dates else None,
+                "row_count": len(rows),
+                "source_count": len(sources),
+                "sources": sources,
+            },
+        }
+    finally:
+        s.close()
+
+
+# ─── Helper Functions ─────────────────────────────────────────────────────────
+
+def _real_entity_type(session, entity_id: int) -> str | None:
+    """The entity's own class. Reads compare against this, never against a
+    row's declared type: 351,740 rows declare a class their entity is not
+    (2026-11-08), so a declaration can be wrong while the entity id cannot."""
+    from sqlalchemy import text
+
+    row = session.execute(
+        text("SELECT entity_type FROM entities WHERE id = :i"), {"i": entity_id}
+    ).first()
+    return row[0] if row else None
+
+
+MAX_SERIES_ROWS = 5000
+
+#: Warning codes a read envelope may carry (change: uniform-data-read-envelope).
+WARNING_CODES = frozenset({
+    "fell_back_from_ranked", "partial_coverage", "fill_failed",
+    "vintage_unavailable", "empty_window", "source_override_unknown",
+})
+
+
+def _envelope(session, concept_id, points, *, gaps=None, fill_failed=False,
+              vintage=None, source_pin=None) -> dict:
+    """Top-level read envelope (OpenBB OBBject shape): ``provider`` /
+    ``warnings`` / ``metadata``.
+
+    Every warning is derived from the actual read (aggregated sources, the
+    concept's real ``source_rankings``, the gaps this call found), never
+    hardcoded — a complete read from the top-ranked source carries none.
+    """
+    from fd_open_data_mcp.fetch.cache import _source_order
+
+    points = points or []
+    sources = sorted({p.get("source_used") for p in points if p.get("source_used")})
+    warnings: list[dict] = []
+    # A pinned read is an explicit caller choice, not a ranked fallback.
+    if isinstance(concept_id, int) and not source_pin:
+        order = _source_order(session, concept_id)
+        if order:
+            preferred = min(order, key=order.get)
+            deviated = [s for s in sources if order.get(s, -1) != 0]
+            if deviated:
+                warnings.append({"code": "fell_back_from_ranked",
+                                 "preferred": preferred, "used": deviated})
+    # An empty window is its own fact; don't also call it "partial".
+    if gaps and points:
+        warnings.append({"code": "partial_coverage", "gaps": [g for g in gaps]})
+    if fill_failed:
+        warnings.append({"code": "fill_failed"})
+    if vintage is not None:
+        unavailable = ((vintage.get("batch_unreplayable") or 0)
+                       + (vintage.get("vintage_unavailable") or 0))
+        if unavailable:
+            warnings.append({"code": "vintage_unavailable", "count": unavailable})
+    if not points:
+        warnings.append({"code": "empty_window"})
+    if source_pin and source_pin not in sources:
+        warnings.append({"code": "source_override_unknown", "source": source_pin})
+
+    provider = sources[0] if len(sources) == 1 else ("mixed" if sources else None)
+    out = {
+        "provider": provider,
+        "warnings": warnings,
+        "metadata": {"as_of": datetime.now(timezone.utc).isoformat(),
+                     "coverage_gaps": [g for g in (gaps or [])]},
+    }
+    if len(sources) > 1:
+        out["providers"] = sources
+    if vintage is not None:
+        out["metadata"]["vintage"] = vintage
+    return out
+
+
+def _read_envelope(session, concept_id, rows, *, source=None,
+                   gaps=None, fill_failed=False, vintage=None) -> dict:
+    """The ``read`` result object: existing rows under ``points`` plus the
+    envelope. Successful rows are counted; error rows are kept as points."""
+    out = {"count": sum(1 for r in rows if not r.get("error")), "points": rows}
+    out.update(_envelope(session, concept_id, rows, gaps=gaps,
+                         fill_failed=fill_failed, vintage=vintage,
+                         source_pin=source))
+    return out
 
 class BearerAuthMiddleware:
     """ASGI middleware gating http requests behind a bearer token.
@@ -2368,7 +3151,6 @@ def _merchant_auth_registry() -> dict[str, dict]:
     return data if isinstance(data, dict) else {}
 
 
-@mcp.tool(annotations=annotations_for("crossborder_merchant_status"))
 def crossborder_merchant_status(platform: str = "tiktok_shop") -> dict:
     """Report merchant-authorization status for a cross-border platform connector.
 

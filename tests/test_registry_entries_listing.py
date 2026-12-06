@@ -237,7 +237,9 @@ def _registered_tool_names() -> set[str]:
 
 
 def test_tool_is_registered():
-    assert "list_registry_entries" in _registered_tool_names()
+    # unified-data-mcp: registry browsing is served through the six-tool surface
+    # (list/get/read), not a dedicated list_registry_entries tool.
+    assert _registered_tool_names() == {"capabilities", "discover", "list", "get", "read", "coverage"}
 
 
 def test_tool_rejects_invalid_status_with_explicit_payload(registry):
