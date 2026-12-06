@@ -20,7 +20,8 @@
 
 - [x] 3.1 `openspec validate migrate-schema-gate-head-ahead --strict` 绿。
 - [x] 3.2 本地 `python -m fd_open_data_mcp.db.migrate_stage` 在构造的「库头领先」假 DB 上 exit 0 且日志含 warning（手动或脚本验证）。`tests/test_migrate_stage_gate.py::test_ahead_unknown_logs_warning`（caplog 捕获含 revision 的 warning）
-- [ ] 3.3 出片后滚动更新时，新 pod 的 init 日志能看到 gate 判定（真实验证，需改镜像 tag 并看 init log）。**未做：需部署后在真实 pod 环境观察 init 日志**
+- [x] 3.3 出片后滚动更新时，新 pod 的 init 日志能看到 gate 判定（真实验证，需改镜像 tag 并看 init log）。证据（2026-12-06，cheap）：`kubectl --context cheap -n fd-prod rollout restart deploy/fd-open-data-mcp` 后新 pod `fd-open-data-mcp-5ccb84655c-ldppt` 的 init 容器 `migrate-schema` 日志：
+  `WARNI [fd_open_data_mcp.db.migrate_stage] schema gate: ; skipping alembic migration (db revisions=['0037_dataflow_steward_v2'], image chain head='0037_dataflow_steward_v2')`（verdict=CURRENT，跳过迁移，exit 0，pod Running）。
 
 ## Workflow follow-up
 
