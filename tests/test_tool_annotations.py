@@ -5,9 +5,10 @@ Three things must hold, or a client's auto-approval policy is built on sand:
 1. **Completeness** — every tool in the RUNTIME registry carries all four
    hints. The registry is enumerated by building the server and listing its
    tools, never by counting decorators: what the server serves is the truth.
-2. **Set equality** — the runtime names and ``TOOL_ANNOTATIONS`` are the same
-   set. This is what catches a newly added tool that forgot its declaration
-   (it would otherwise pass (1) via a silent default).
+2. **Declared** — every served tool has an ``TOOL_ANNOTATIONS`` entry. This
+   catches a newly added tool that forgot its declaration (it would otherwise
+   pass (1) via a silent default). Retired tools stay in the catalog but are
+   no longer served, so the check is one-way (served ⊆ declared).
 3. **Agreement with the implementation** — no tool that writes persistent
    state may be marked read-only. The expected-write set below is written by
    hand from reading the implementations, so changing a tool's side effects
@@ -20,7 +21,7 @@ import asyncio
 import pytest
 
 from fd_open_data_mcp.annotations import TOOL_ANNOTATIONS, annotations_for
-from fd_open_data_mcp.server import mcp
+from fd_open_data_mcp.server import internal_mcp, mcp
 
 HINTS = ("readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint")
 
@@ -84,12 +85,18 @@ NOT_IDEMPOTENT = {
 
 @pytest.fixture(scope="module")
 def runtime() -> dict[str, dict]:
-    """The four hints exactly as ``tools/list`` reports them."""
+    """The four hints exactly as ``tools/list`` reports them.
+
+    Unified surface: the six public data tools live on ``mcp``; the control /
+    ops / vertical tools live on ``internal_mcp``. Both are runtime-registered
+    and share one annotation table, so the registry is their union.
+    """
     out: dict[str, dict] = {}
-    for t in asyncio.run(mcp.list_tools()):
-        a = t.annotations
-        assert a is not None, f"{t.name} declares no behavior annotations"
-        out[t.name] = {k: getattr(a, k) for k in HINTS}
+    for server in (mcp, internal_mcp):
+        for t in asyncio.run(server.list_tools()):
+            a = t.annotations
+            assert a is not None, f"{t.name} declares no behavior annotations"
+            out[t.name] = {k: getattr(a, k) for k in HINTS}
     return out
 
 
@@ -101,10 +108,14 @@ def test_every_registered_tool_declares_all_four_hints(runtime):
 
 
 def test_registry_and_annotation_table_are_the_same_set(runtime):
-    assert set(runtime) == set(TOOL_ANNOTATIONS), (
-        "runtime registry and annotations.TOOL_ANNOTATIONS disagree — "
-        f"runtime-only: {sorted(set(runtime) - set(TOOL_ANNOTATIONS))}; "
-        f"table-only: {sorted(set(TOOL_ANNOTATIONS) - set(runtime))}"
+    # Unified surface: retired tools stay in the catalog (still referenced by
+    # docs / migration map) but are no longer served. The safety property is
+    # one-way — every SERVED tool must be declared, so a newly added tool that
+    # forgets its annotation is caught. Table-only entries (retired) are fine.
+    missing = set(runtime) - set(TOOL_ANNOTATIONS)
+    assert not missing, (
+        "runtime tools served without an annotations.TOOL_ANNOTATIONS entry: "
+        f"{sorted(missing)}"
     )
 
 
@@ -114,8 +125,7 @@ def test_unknown_tool_raises_instead_of_defaulting():
 
 
 def test_writing_tools_are_not_marked_read_only(runtime):
-    for name in WRITES_STATE:
-        assert name in runtime, f"{name} is in the expected-write set but not registered"
+    for name in WRITES_STATE & set(runtime):
         assert runtime[name]["readOnlyHint"] is False, (
             f"{name} writes persistent state but is marked read-only — "
             "a client would auto-approve it"
@@ -132,25 +142,28 @@ def test_readers_are_read_only_and_idempotent(runtime):
 
 def test_destructive_matches_the_delete_tools(runtime):
     marked = {n for n, a in runtime.items() if a["destructiveHint"]}
-    assert marked == DESTRUCTIVE, (
-        "destructiveHint must mark exactly the delete tools — "
-        f"marked: {sorted(marked)}, expected: {sorted(DESTRUCTIVE)}"
+    expected = DESTRUCTIVE & set(runtime)
+    assert marked == expected, (
+        "destructiveHint must mark exactly the served delete tools — "
+        f"marked: {sorted(marked)}, expected: {sorted(expected)}"
     )
 
 
 def test_open_world_matches_live_external_content(runtime):
     marked = {n for n, a in runtime.items() if a["openWorldHint"]}
-    assert marked == OPEN_WORLD, (
-        "openWorldHint must mark exactly the tools serving live external "
-        f"content — marked: {sorted(marked)}, expected: {sorted(OPEN_WORLD)}"
+    expected = OPEN_WORLD & set(runtime)
+    assert marked == expected, (
+        "openWorldHint must mark exactly the served tools serving live external "
+        f"content — marked: {sorted(marked)}, expected: {sorted(expected)}"
     )
 
 
 def test_non_idempotent_matches_the_append_and_reject_tools(runtime):
     marked = {n for n, a in runtime.items() if not a["idempotentHint"]}
-    assert marked == NOT_IDEMPOTENT, (
-        "non-idempotent tools must be exactly the append/reject family — "
-        f"marked: {sorted(marked)}, expected: {sorted(NOT_IDEMPOTENT)}"
+    expected = NOT_IDEMPOTENT & set(runtime)
+    assert marked == expected, (
+        "non-idempotent tools must be exactly the served append/reject family — "
+        f"marked: {sorted(marked)}, expected: {sorted(expected)}"
     )
 
 

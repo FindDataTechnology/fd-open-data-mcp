@@ -38,7 +38,18 @@
       "coverage"
     ],
     "internal_tools": [],
-    "note": "仅六个只读工具；所有写/控制/垂类专用工具已撤下，保留于 CLI 与内部 Job。覆盖等价性由 golden query 对照测试保证。"
+    "note": "仅六个只读工具；所有写/控制/垂类专用工具已撤下，保留于 CLI 与内部 Job。覆盖等价性由 golden query 对照测试保证。",
+    "commercial_exemptions": [
+      {
+        "tool": "read",
+        "reason": "unified six-tool read面：read 经透明记忆化缓存取数，对消费者为读语义；缓存 upsert 幂等且不改变用户数据（同旧 read 的豁免理由）"
+      }
+    ],
+    "ceilings": {
+      "commercial_nonreadonly": [
+        "read"
+      ]
+    }
   },
   "tool_annotations": {
     "capabilities": {

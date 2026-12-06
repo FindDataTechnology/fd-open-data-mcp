@@ -64,3 +64,23 @@
 - 5.2 / 5.4：阻塞于上游上产，未做。
 - 本仓 main 上不存在 `MCP-REGISTRY.md`；5.1 的消费者说明改写待六工具面落地后再做。
 - 早前 openspec 侧枝 `openspec/migrate-packs-tool-compat` 已带本 change 文档，但基于脏活线分支、夹带无关 openspec 改动，不能干净合入 main；本说明基于 `origin/main` 重新落地。
+
+## 2026-12-06 B2 复核（上游实现找到可合版本；3.x/5.x 仍阻塞于部署）
+
+### 判决：阻塞对 3.x / 5.x 仍然成立
+- 生产镜像仍是旧 99 工具面：`fd-infra-deploy` 的 `all-services/fd-mcp/values.yaml`（`sha-3c9520f`）与 `all-services/prod/fd-open-data-mcp.yaml`（`sha-198c525`）未指向六工具面；统一面未出片、未部署。
+- `unified-data-mcp` 任务 4.x（承接核对）/5.x（部署收口）仍未完成 ⇒ 3.x 迁移与 5.4 同步窗口都没有可对齐的上产对象。
+
+### 新事实：可跑实的现在 `839f5f8`，不在 design 分支头
+- `design/unified-data-mcp` @ `774b17d` 是 WIP 检查点，**其自带 `tests/test_golden_query_equivalence.py` 是红的**（`list`/`get` 未在模块级注册、`capabilities_kinds` 签名不符）。
+- 其上一提交 `fix/unified-execution-surface` @ `839f5f8`（**本地分支，未推任何远端**）修复了这些：`test_golden_query_equivalence + test_tool_migrations + test_unified_observation_reads` = 35 passed / 12 skipped。
+- 已在 topic 分支 `b2/migrate-packs-unified`（base `github/main` @ `dba5467`）合入 `839f5f8` 的实现（`server.py` / `unified_surface.py` / `tool_migrations.py` / `annotations.py` / `tool-surface.json`），并保留 main 侧无关修复（`db/migrate_stage.py` 的 schema gate、openspec 文档）。
+- 合并后遗留 10 个旧面测试红（花卉/酒店/采集/法务/注解），已按「控制/垂类工具迁到 `internal_mcp`」校正：源文本断言改 `register_*_tools(internal_mcp)`、运行调用改 `internal_mcp.call_tool`、注解契约断言改为「所有**对外服务**的工具必须有注解」（退役工具保留在注解目录、不再服务）。
+- `tool-surface.json` 补 `read` 的 `commercial_exemptions` + `ceilings`（与 main `875ac39` 同一修法），`scripts/selfcheck_surface.py` 绿。
+- 本地全量 `pytest tests/`：2491+ 通过、0 失败（见回执证据）；**CI 未跑**（公开仓 CI 由主窗口合入后触发）。
+
+### 3.2 逐包核对（fleet-packs）——迁移是否安全
+- `wire/securities-industry-watch`：`list_concepts/read_series/resolve_entity/read/list_registry_entries/data_stats/coverage_report` 全部有等价 ⇒ 可就绪迁移，但**必须与部署同轮**（5.4）；提前改会在旧面上断。
+- `wire/corporate-financial-detail`：引用 `fd-cn-report` 的 `list_filings/get_section/get_financial_statements`（`tool_migrations.PAUSED`，无承接）⇒ **结构上不可迁移**，需产品/承接决策。
+- `wire-suites-snapshot`：混有 `yearbook_read`（有等价）与 `get_filing/get_section/extract_section/list_filings`（PAUSED）⇒ 部分不可迁移。
+- 门禁 `check_data_tool_names.py`：扫 448 文件，法规旧名 0，其余待承接旧名 2251，`--self-test` 9/9 绿；`--strict` 留待上产当天切换。

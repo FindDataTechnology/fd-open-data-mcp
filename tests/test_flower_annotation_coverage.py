@@ -117,4 +117,4 @@ def test_flower_tools_are_registered_on_the_server_module():
     src = (Path(__file__).resolve().parents[1]
            / "fd_open_data_mcp" / "server.py").read_text(encoding="utf-8")
     assert "from fd_open_data_mcp.flower_tools import register_flower_tools" in src
-    assert "register_flower_tools(mcp)" in src
+    assert "register_flower_tools(internal_mcp)" in src

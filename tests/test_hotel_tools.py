@@ -39,7 +39,7 @@ def test_hotel_tool_surface_is_registered_on_server():
     src = (Path(__file__).resolve().parents[1] / "fd_open_data_mcp"
            / "server.py").read_text(encoding="utf-8")
     assert "register_hotel_tools" in src
-    assert "register_hotel_tools(mcp)" in src
+    assert "register_hotel_tools(internal_mcp)" in src
     # 酒店工具定义不得直接写进 server.py（与 restaurant/flower 同规矩：模块注册）
     assert "def hotel_universe" not in src
 

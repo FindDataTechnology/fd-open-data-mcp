@@ -81,9 +81,9 @@ def test_crawl_tasks_limit_is_capped(session):
 
 
 def _call_tool(name: str, arguments: dict):
-    from fd_open_data_mcp.server import mcp
+    from fd_open_data_mcp.server import internal_mcp
 
-    return asyncio.run(mcp.call_tool(name, arguments))
+    return asyncio.run(internal_mcp.call_tool(name, arguments))
 
 
 def _payload(result):

@@ -720,10 +720,10 @@ def test_declared_federated_trigger_via_mcp_tool(session):
     _seed_source("disabled-crawl", enabled=False)
 
     import asyncio
-    from fd_open_data_mcp.server import mcp
+    from fd_open_data_mcp.server import internal_mcp
 
     def _call(name, args):
-        r = asyncio.run(mcp.call_tool(name, args))
+        r = asyncio.run(internal_mcp.call_tool(name, args))
         sc = getattr(r, "structured_content", None)
         return sc.get("result", sc) if sc is not None else r
 
