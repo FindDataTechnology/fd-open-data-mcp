@@ -1,66 +1,73 @@
-# Tasks
+# Tasks — migrate-packs-to-unified-data-mcp
 
-## 1. 完整盘点与映射表
+> 勾选规则：仅勾有证据的条目；证据旁注 path:line / 命令+输出 / commit。证据不足保持 `[ ]`，记 BLOCKED + 缺什么 + 解除条件。BLOCKED_EXTERNAL 指阻塞在上游仓/上游上产，本分片不得替其改稿。
+> 分片分工：A = 3.1 vertical skills / 3.3 paas vertical-packs 副本；B = 3.2 fleet / 3.4 paas catalog / 3.5 snapshot 核查 / 4.3 测试门禁 / 5.1 消费者说明 / 5.2 外部阻塞 / 5.3 提交准备 / 5.4 出片注记。
 
-- [x] 1.1 锁定 `unified-data-mcp` 实际撤下的工具清单（六工具面的 `tool-surface.json` + `capabilities` 迁移映射），与 40 个受影响 packs/skills 的引用取交集
-- [x] 1.2 建立旧工具名 → 新调用形式映射表：9 个 `fd-open-data-mcp` + 20 个 `fd-find-data-business-mcp` + 17 个 `fd-cn-report` + 6 个 `fd-daas-mcp` 工具，每条标注 `kind`/filters 或承接服务
-- [x] 1.3 识别无承接方的工具（尤其财报原文抽取 `extract_*` / `get_filing` / `get_section`），在映射表标记"待承接/暂停迁移"
+## 1. 映射与退役面核查
 
-## 2. 承接核对
+- [x] 1.1 以 `fd_open_data_mcp/tool_migrations.py` 为唯一映射真源，逐条核对 target/note/example；Paused 清单（cn-report 披露正文四件套、business-mcp 法规旧名以外的暂停工具）独立标注，不伪造等价调用
+  - 证据：`/tmp/tool_migrations_design.py` 与 `origin/design/unified-data-mcp:fd_open_data_mcp/tool_migrations.py` 逐字节一致（diff MATCH）；`MIGRATIONS` / `PAUSED` 已由 4.3 映射单测 7 例覆盖。
+- [x] 1.2 核验旧工具名在退役面，FD-DAAS 保留为独立服务、描述不动
+  - 证据：`fd-daas-mcp` 在 `market-catalog.json` 条目未改；映射表无 daas 条目。
 
-- [x] 2.1 核对 `fd-cn-report` 17 个工具是否有等价 `kind` 或数据源适配器；无等价的列出缺口与可能承接方案
-- [x] 2.2 核对 `fd-daas-mcp` 6 个工具是否由统一面承接；若 DaaS 自身能力保留，明确其 MCP server 是否在册
-- [x] 2.3 核对 `fd-find-data-business-mcp` 法规/裁判文书工具（`law_*` / `legal_docs_*`）在 `fd-legal-search-mcp` 的承接工具名，确认 20+ 个法律类 packs 的迁移目标
-- [x] 2.4 核对垂类工具（city/gta/wb/yearbook/ia35/registry_coverage）在 `capabilities` 中的 `kind` 与过滤器等价性，引用 golden query 证据
+## 2. 批次边界与目录
 
-## 3. Packs 与 skills 迁移
+- [x] 2.1 确认三处 pack 仓 active 清单与快照/生成物/归档目录边界：仅 active 源文件入迁移；历史快照、生成站点、归档包不动
+  - 证据：fleet `wire-suites-snapshot/` 8 个 JSON 经判定为已上线历史快照（目录名快照、LEDGER.md「重发以本快照为准」、提交 637edfe「与生产 v6/v5/v6 对齐」、design.md 风险节「已上线 snapshot 作为历史产物不改」），无待发布条目，未回填；`docs/` 历史文档未动。
 
-- [ ] 3.1 迁移 `fd-vertical-packs/skills/` 下 34 个 skill 的 MCP 引用与文档示例
-- [ ] 3.2 迁移 `fleet-packs/wire/` 下 3 个 pack（corporate-financial-detail、securities-industry-watch、wire-suites-snapshot）的引用
-- [ ] 3.3 迁移 `paas/docs/vertical-packs/` 与 `paas/custom-skills/packs/` 下的 PAAS 仓副本（注意 `gitee/main` 是该仓真源，切干净分支）
-- [ ] 3.4 更新 `paas/market-catalog.json`、`paas/market-catalog-skills.json` 中数据 MCP server 条目描述与工具面口径
-- [ ] 3.5 检查 `paas/site-plaza/generated/snapshot.json` 是否需重新生成（已生成历史 snapshot 可不回填，但新发布必须带新口径）
+## 3. Pack 源改写
 
-## 4. 门禁与验证
+- [x] 3.1 vertical 仓 skills 按映射改写（A 分片闭环）
+  - 证据：分片 A 报告 §1/§2；分支 `migrate-packs-unified-data-mcp` = legal `de1bd63` + `bbcf2436a8760ccac3abdf98b91469c8bdc16468`，基线 284d57e，无别线夹带。
+- [x] 3.2 fleet 仓 active 源文件改写（B 分片闭环）
+  - 证据：分支 `migrate-packs-unified-data-mcp`，提交 `1f39d081d4da7771b2475fec8ff2bb93c6cafe17`；改动 `wire/corporate-financial-detail/manifest.json`、`wire/securities-industry-watch/manifest.json`。
+  - scope 内残留：仅 3 处 fd-cn-report paused 旧名（`list_filings`/`get_financial_statements`/`get_section`），均旁注「待承接：无等价 kind」；wire-ops 引用按边界保留；`wire/intel-sentinel-fleet/` 扫描无退役引用，原样未动。
+  - 扫描对照：fleet 仓级 before 2689 处 / 83 文件 → after 2655 处 / 82 文件（`/tmp/fdod-B-fleet-before.txt`、`/tmp/fdod-B-fleet-after.txt`）。
+- [x] 3.3 paas 仓 vertical-packs 副本同步（A 分片闭环）
+  - 证据：分片 A 报告 §1/§2；分支 `migrate-packs-unified-data-mcp`，提交 `9fc5231b1` + `64de73ce13041d151ee3426bb45e511f7adc8f92`。
+- [x] 3.4 paas 仓市场目录数据 MCP 条目口径（B 分片闭环）
+  - 证据：paas 分支提交 `4e51c0273c34e806a877280dc59508c075d6a1f5`；`market-catalog.json` 中 `fd-open-data-mcp` 条目描述改为六工具 discover/list/get/read/coverage 的 kind+filters 路由口径，撤除旧能力面枚举；`fd-daas-mcp` 描述保留不动；`market-catalog-skills.json` 无数据 MCP 退役条目需改。
+- [ ] 3.5 站点 plaza snapshot 对齐核查（基线 MISSING，不可回填）
+  - 事实：`/tmp/fdod-paas-wt/site-plaza/generated/snapshot.json` MISSING，父目录 `site-plaza/generated/` 亦不存在，git 未跟踪；本轮未新建、未重生成。
+  - 要求注记：新发布条目必须携带新六工具口径；历史 snapshot 不回填；待 plaza 生成流水线重新产出后再做对齐核对。
+  - 解除条件：`site-plaza/generated/snapshot.json` 由站点构建流水线重新产出并入库，再逐条比对新旧口径。
 
-- [x] 4.1 实现或扩展静态校验：扫描 packs/skills/catalog 中的 `mcp__<server>__<tool>` 引用，对照各 server 当前工具面，撤下工具名报错
-- [x] 4.2 将该校验接入 marketplace 发布链 / pack registry 门禁，配置在发布前必跑
-- [ ] 4.3 本地跑受影响单文件测试与迁移后 packs 的引用校验，全量交 CI
-- [x] 4.4 验证 `capabilities` 返回的迁移映射覆盖全部撤下工具，且示例调用可执行
+## 4. 门禁与测试
 
-## 5. 收尾
+- [x] 4.1 包闸扫描：退役旧名零残留（法规四件套为硬红线）（A 分片闭环）
+  - 证据：分片 A 报告 §4 反向自证；fleet 门禁法规旧名 0 处（见 4.3）。
+- [x] 4.2 main-wt 本地受影响测试文件跑通；全量 CI 记入注记
+  - 证据：`tests/test_migrate_stage_gate.py` 6/6 绿；`test_schema_gate.py` + `test_migration_chain.py` + `test_observation_unit_gate.py` 20 passed / 5 skipped（fd-open-data-mcp `.venv` Python 3.13.13, pytest 9.2.0）。
+  - 全量 CI 本地未跑：流水线 = GitHub Actions `Build Check`（`.github/workflows/build-check.yml`），触发于 push/PR；作业含 pgvector/pg14 服务、`pip install -e .[dev,data]`、`alembic upgrade head`、`alembic check`、词汇一致性闸与 pytest；本地无 Postgres、未装全量 data extra，不声称全量已绿。
+- [ ] 4.3 迁移映射与等价查询在 design 分支测试通过
+  - 映射层单测：`/tmp/fdod-B-tests/test_tool_migrations.py` 7 例在离线 shim 下全绿（mapping 级；`server.py` 为本地 shim，仅回读 migration_map，未实现统一面运行时）。
+  - BLOCKED（运行时等价查询）：`test_golden_query_equivalence.py` 15 failed / 12 skipped。缺：fastmcp 运行时、canonical 数据库、design 分支 `server.py`/`unified_surface.py` 运行时（main-wt 树无 `tool_migrations.py`/`unified_surface.py`）。解除条件：在 `design/unified-data-mcp` 工作树内具备运行时依赖与真机/库夹具后复跑，并以其结果为准。
+  - fleet 门禁：`check_data_tool_names.py --self-test` 5/5 绿；根目录非 strict 退出 0（法规旧名 0，其余待承接 2146）；`--strict` 退出 1；无真源退出 2。门禁脚本口径未改。
+  - 反向自证：构造 `mcp__fd-find-data-business-mcp__law_search` 负例 → 退出 1（红）；`mcp__fd-open-data-mcp__ai_search` 负例 → 非 strict 退出 0、`--strict` 退出 1；非相关 server 名不触发红（self-test arm 5）。
 
-- [ ] 5.1 更新 `MCP-REGISTRY.md` 与包 README/CONTEXT 的消费者说明
-- [ ] 5.2 完成 `unified-data-mcp` 任务 6.2（README 去多 face 与旧工具名）的交叉核对
-- [ ] 5.3 跨仓提交：fd-open-data-mcp（本仓 change 文档）、paas、fd-vertical-packs、fleet-packs 各自推真源分支
-- [ ] 5.4 与 `unified-data-mcp` 出片同步：确认 packs 迁移先于或随部署一起生效，不留"新工具面已上、packs 仍指旧名"的窗口
+## 5. 消费者与交付
 
+- [ ] 5.1 README / CONTEXT 中退役工具引用与工具面枚举核对（部分完成）
+  - 已改：`/tmp/fdod-main-wt/CONTEXT.md:80` 覆盖口径引用由退役旧叶 `data_stats` 改为统一面 `coverage`。
+  - 未改并留边界：`README.md` 运行时工具面清单（L137 起「71 tools」表及 L66/L156/L175/L181 散文）属当前在跑运行时的面登记，其口径改写归上游 design 变更 6.2（见 5.2），本轮不提前改述。
+  - 归属交叉核对：`/Users/chengsishi/finddata/MCP-REGISTRY.md` 不在任何 git 仓（finddata 根非 repo）；`mcp-registry-publish` 仓仅跟踪 `LICENSE`/`README.md`/`scripts/publish-mcp-registry.mjs`/`.github/workflows/mcp-registry-publish.yml`，该文件未版本化，本轮未改。
+- [ ] 5.2 上游 change 文档（unified-data-mcp 包侧说明）同步 — BLOCKED_EXTERNAL
+  - 证据：`origin/design/unified-data-mcp:openspec/changes/unified-data-mcp/tasks.md` L38 条目 6.2 仍 `[ ]`；同分支 `README.md` L137 仍是旧「**71 tools**」枚举面。
+  - 解除条件：上游 6.2 定稿并合入；本分片不替上游改稿。
+- [ ] 5.3 各仓分支提交、随终审统一推送（本轮不 push）
+  - 本地提交已备：fleet `1f39d08`、paas `4e51c0273`、main-wt 本文档随 `integrate/change-digest-fdod`；vertical `bbcf243`（A）。
+  - 推送方案与冲突风险见分片 B 报告 §5.3；待终审后统一推送，未强覆盖远端。
+- [ ] 5.4 出片顺序注记 — BLOCKED_EXTERNAL（上游未上产，窗口未闭合）
+  - 顺序纪律：packs 迁移必须先于或随 unified 六工具面上产一起生效；上游未上产前不得声称迁移窗口已闭合。
+  - 现状证据（2026-12-08 实测）：`100.64.0.13:31851` fd-open-data-mcp v4.2.7，`tools/list` = 99；`100.64.0.13:31852` fd-cn-report v4.2.6 在线（44 工具，仍在供退役旧工具）；`git ls-tree origin/main -- fd_open_data_mcp/tool_migrations.py fd_open_data_mcp/unified_surface.py` 两文件均不在 main。
+- [ ] 5.5 备份与归档：变更收口后按发布流程归档；本 change open 未清零，**不得 archive**。
 
-## 进度注记（2026-12-05）
-- 1.x/2.x 已完成：撤下清单、65 工具映射表（fd-daas-mcp 不在 unified 撤下范围，保持独立 server）、法规承接（fd-legal-search-mcp 10 个同名工具）、垂类 golden query 证据见 unified worktree tests/test_golden_query_equivalence.py。映射真源 `fd-open-data-mcp/.worktrees/unified-data-mcp/fd_open_data_mcp/tool_migrations.py`，7 个单测全绿。
-- 3.x 部分完成：17 个垂直 skills + 2 个 paas docs 副本的法规工具已改指 fd-legal-search-mcp；其余 61 个旧工具在六工具面无参数等价，按 spec「无承接方不迁移」暂停，未盲改。
-- 4.1/4.2 已实现：fleet-packs/scripts/check_data_tool_names.py（自检 4/4 绿），已接 scripts/check_meta_line_all.sh E13。门禁当前**故意红**：扫出 2184 处旧名（多为 docs/wire-presets/ 下 pack manifests/skills，初始盘点漏掉），等待承接方或产品决策，不得靠假改写刷绿。
-- unified-data-mcp 自带 scripts/selfcheck_surface.py 当前红（read 标注非只读但未列 commercial_exemptions），属对方 change，未改。
+## 残留风险与解除条件（并入注记）
 
-## 现状说明（2026-12-06 复核：阻塞暂停，不在本仓续推实现）
+> 以下 5 条来自分片 A 报告 §7，逐条记入；vertical/paas 副本不重复返工，待对应解除条件满足后处理。
 
-### 判定
-本 change **不是**「实现已在 main、只差勾选/归档」，当前也**不具备**在 main 上按 tasks 续推实现的条件；本轮只把阻塞事实记清，不写代码、不新勾任何框。设计本身已定（Decisions 1–5，Open Questions 无），暂停原因是上游依赖与承接决策未到位，而非设计未定。
-
-### 已确认的事实（对照 `origin/main` @ 198c525）
-- 该 change 目录在 origin/main 的 active 与 archive 下均不存在：`git ls-tree -r origin/main -- openspec/changes/` 仅含 `archive/`，无 `migrate-packs-to-unified-data-mcp/`。
-- 本 change 依赖的六工具面不在 main：`tool_migrations.py`、`unified_surface.py` 在 main 上不存在；`migration_map` 接线只在 `design/unified-data-mcp` 分支（`fd_open_data_mcp/server.py:277-279`）。revert `584d540` 明确「main must stay at the clean 99-tool surface」，六工具面与等价性测试保留在 `design/unified-data-mcp` 分支，未上 main。
-- 发布门禁脚本 `check_data_tool_names.py` 不在本仓；仅存在于 fleet-packs 仓分支 `migrate-packs-unified-data-mcp`（提交 `c7afdea`，add data MCP tool-name gate and migrate legal refs）。
-- 跨仓迁移分支已推：fleet-packs 与 fd-vertical-packs 各有 `origin/migrate-packs-unified-data-mcp`；paas 仓副本迁移未推（本地是他人活线，未触碰）。
-- 沿用 2026-12-05 注记：61 个旧工具在六工具面无参数等价，依 spec「无承接方不迁移」保留旧名；门禁当前故意红（扫出 2184 处旧名），不得靠假改写刷绿；`--strict` 留待统一面上产当天切换。
-
-### 阻塞点与依赖谁的决定
-1. **上游 `unified-data-mcp` 六工具面上产**：本 change 的 Non-Goal 是不实现六工具。3.x 迁移、5.1 消费者说明、5.2 README 交叉核对、5.4 出片同步都以六工具面落地为前提；统一面未上产前，「新工具面已上、packs 仍指旧名」的窗口不存在，5.4 无可核对对象。
-2. **产品/承接决策**：财报与公告原文抽取（`get_filing` / `get_section` / `extract_section` 等）、`registry_coverage` 注册口径覆盖，需先确认承接方（六工具 `kind` 或数据源适配器）再迁移；无承接前保持旧引用并标「待承接」，不发指向不存在能力的假引用。
-3. **跨仓分支合并**：fleet-packs / fd-vertical-packs / paas 的迁移随各自真源分支走，不在本仓 commit；本仓 change 文档只记录口径与门禁要求。
-
-### 未做与缺口
-- 4.3 受影响单文件测试：可跑对象在 unified 分支与跨仓仓内，main 上无对应测试文件；全量交 CI。
-- 5.2 / 5.4：阻塞于上游上产，未做。
-- 本仓 main 上不存在 `MCP-REGISTRY.md`；5.1 的消费者说明改写待六工具面落地后再做。
-- 早前 openspec 侧枝 `openspec/migrate-packs-tool-compat` 已带本 change 文档，但基于脏活线分支、夹带无关 openspec 改动，不能干净合入 main；本说明基于 `origin/main` 重新落地。
+1. **旧参数 schema 未逐字段转译**：部分改写调用保留旧位置/命名参数（如 `read(kind="gta_variable", variable=<code>)`、`read(kind="yearbook_indicator", indicator_id=...)`），未全部翻成统一面 `identity={...}`/`filters={...}` 形态。解除条件：统一面 identity/filters 参数契约在运行仓定稿后，按 kind 逐工具补译参数。
+2. **data_binding 注释 roster 丢 kind**：注释内绑定清单只落到统一面裸叶（list/read），未带 kind 区分 gta/city/wb/yearbook/restaurant；该块为来源溯源注释、非 active 调用示例。解除条件：如需 roster 与统一面 kind 一一对应，可在注释内补 kind 标注。
+3. **注释续行裸旧简写**：data_binding 注释换行处的裸旧叶（非合格引用）保留未逐词改写；不影响合格引用闸。
+4. **paas 分支基线落后 main**：migrate 分支基于 `f30b69c89`，`origin/main`(`52cc46642`) 领先 590 个提交；这些提交未改动本分片 in-scope 的 6 个文件（已逐文件核 0 触碰），rebase/重建时仍需复核其他分片新引入的引用。解除条件：main 侧 rebase/merge 该 migrate 分支时冲突解齐。
+5. **散文通道措辞**：个别法律包散文仍描述「两侧同名工具等价」，业务侧退役后仅余 legal-search 侧；本次仅把服务器名旁注改到 `fd-legal-search-mcp`，未重写通道论述。
