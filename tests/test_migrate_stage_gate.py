@@ -7,8 +7,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from fd_open_data_mcp.db import GateVerdict
-from fd_open_data_mcp.db.migrate_stage import run
+from fd_open_data_mcp.db import GateVerdict, evaluate_schema_gate
+from fd_open_data_mcp.db.migrate_stage import main, run
 
 
 def _chain(chain_rev: list[str]) -> MagicMock:
@@ -49,12 +49,19 @@ def test_ahead_unknown_skips(monkeypatch):
     upgrade.assert_not_called()
 
 
-def test_current_skips(monkeypatch):
+def test_current_skips(caplog, monkeypatch):
     monkeypatch.setenv("FD_OPEN_DATA_MCP_DATABASE_URL", "postgresql://x")
-    stack, upgrade = _enter_all(GateVerdict.CURRENT, "", ["0018_a", "0034_head"], ["0034_head"])
+    msg = "database already at this image's head '0034_head'"
+    stack, upgrade = _enter_all(GateVerdict.CURRENT, msg, ["0018_a", "0034_head"], ["0034_head"])
     with stack:
-        run()
+        with caplog.at_level(logging.WARNING):
+            run()
     upgrade.assert_not_called()
+    messages = [r.message for r in caplog.records]
+    # CURRENT 分支不得再落空串消息（sha-71489e2 修复口径）：
+    # 日志须含链头修订名，且不能出现 "schema gate: ;" 空段。
+    assert any("0034_head" in m for m in messages)
+    assert not any("schema gate: ;" in m for m in messages)
 
 
 def test_behind_runs(monkeypatch):
@@ -83,6 +90,8 @@ def test_gate_failure_fail_closed(monkeypatch):
          patch("fd_open_data_mcp.db.migrate_stage._lock_engine", return_value=engine):
         with pytest.raises(RuntimeError, match="DB unreachable"):
             run()
+        # main() 把异常收敛为非零退出码（fail-closed，initContainer 退出 1）。
+        assert main() == 1
 
 
 def test_ahead_unknown_logs_warning(caplog, monkeypatch):
@@ -92,3 +101,31 @@ def test_ahead_unknown_logs_warning(caplog, monkeypatch):
         with caplog.at_level(logging.WARNING):
             run()
     assert any("0035_new" in r.message and "0034_head" in r.message for r in caplog.records)
+
+
+def test_main_returns_zero_on_skip(monkeypatch):
+    """跳过迁移的分支经 main() 收敛为 exit 0。"""
+    monkeypatch.setenv("FD_OPEN_DATA_MCP_DATABASE_URL", "postgresql://x")
+    stack, _upgrade = _enter_all(
+        GateVerdict.CURRENT, "at head", ["0018_a", "0034_head"], ["0034_head"]
+    )
+    with stack:
+        assert main() == 0
+
+
+def test_gate_pure_verdicts():
+    """纯函数判定口径：CURRENT / AHEAD_UNKNOWN / BEHIND / LEDGER_MISSING 四态。"""
+    chain = ["0018_a", "0033_old", "0034_head"]
+
+    verdict, _ = evaluate_schema_gate(["0034_head"], chain)
+    assert verdict is GateVerdict.CURRENT
+
+    verdict, msg = evaluate_schema_gate(["0035_new"], chain)
+    assert verdict is GateVerdict.AHEAD_UNKNOWN
+    assert "not in the alembic chain" in msg
+
+    verdict, _ = evaluate_schema_gate(["0033_old"], chain)
+    assert verdict is GateVerdict.BEHIND
+
+    verdict, _ = evaluate_schema_gate([], chain)
+    assert verdict is GateVerdict.LEDGER_MISSING

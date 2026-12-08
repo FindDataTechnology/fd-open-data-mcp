@@ -124,7 +124,7 @@ def evaluate_schema_gate(
             "head') before starting. To start anyway against a possibly "
             f"incompatible schema, set {_BYPASS_ENV}=1 (loud, not recommended)"
         )
-    return GateVerdict.CURRENT, ""
+    return GateVerdict.CURRENT, f"database already at this image's head {head!r}"
 
 
 def _resolve_alembic_dir() -> Path:
