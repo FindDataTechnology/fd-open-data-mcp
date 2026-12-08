@@ -40,8 +40,12 @@
   - 证据：`tests/test_migrate_stage_gate.py` 6/6 绿；`test_schema_gate.py` + `test_migration_chain.py` + `test_observation_unit_gate.py` 20 passed / 5 skipped（fd-open-data-mcp `.venv` Python 3.13.13, pytest 9.2.0）。
   - 全量 CI 本地未跑：流水线 = GitHub Actions `Build Check`（`.github/workflows/build-check.yml`），触发于 push/PR；作业含 pgvector/pg14 服务、`pip install -e .[dev,data]`、`alembic upgrade head`、`alembic check`、词汇一致性闸与 pytest；本地无 Postgres、未装全量 data extra，不声称全量已绿。
 - [ ] 4.3 迁移映射与等价查询在 design 分支测试通过
-  - 映射层单测：`/tmp/fdod-B-tests/test_tool_migrations.py` 7 例在离线 shim 下全绿（mapping 级；`server.py` 为本地 shim，仅回读 migration_map，未实现统一面运行时）。
-  - BLOCKED（运行时等价查询）：`test_golden_query_equivalence.py` 15 failed / 12 skipped。缺：fastmcp 运行时、canonical 数据库、design 分支 `server.py`/`unified_surface.py` 运行时（main-wt 树无 `tool_migrations.py`/`unified_surface.py`）。解除条件：在 `design/unified-data-mcp` 工作树内具备运行时依赖与真机/库夹具后复跑，并以其结果为准。
+  - 已验离线子集（隔离环境 `/tmp/odm-43`，独立 venv `.venv-43`；**26 passed / 0 failed / 13 skipped**；完整输出 `evidence/pytest-run.txt`，逐条归因 `evidence/attribution.md`）：
+    - 映射覆盖 / 暂停语义 / 法规路由：`tests/test_tool_migrations.py` 7/7 绿。migration_map == `retired_tool_names()` 且逐 server 集合相等（`tree/fd_open_data_mcp/server.py` `capabilities()`；测试 `tree/tests/test_tool_migrations.py:15`）；paused 条目 `tool/example=None` 且 note 含「暂停」（`:34`）；法规四件套路由 `fd-legal-search-mcp`、tool 名保留（`:43`）。映射真源 = recon 副本 `tree/fd_open_data_mcp/tool_migrations.py`，未改映射内容。
+    - 响应形状夹具子集：`TestGoldenQueryEquivalence` 7/7 + `TestCoverageEquivalence::test_coverage_tool_exists` 1/1 + `TestUnifiedSurfaceReal` 7/7 绿。基于最小 sqlite 夹具 `/tmp/odm-43/canonical.db`（concept/entity/observation 各 1 行，DDL+夹具 `evidence/odm/43-fixtures.sql`）；仅验响应形状与夹具读取路径，**非数据等价**。
+    - chain 离线不变量：`tests/test_migration_chain.py` AST 4/4 绿（revision id ≤64 字符、id 唯一、单 head 且 down_revision 可解析、超 32 字符修订在自身 `upgrade()` 内扩列）；38 修订自 main-wt `alembic/versions/` 拷入，测试只读 AST 不导包。
+  - 可复跑命令：`cd /tmp/odm-43/tree && PYTHONPATH=/tmp/odm-43/tree /tmp/odm-43/.venv-43/bin/python -m pytest tests/test_tool_migrations.py tests/test_golden_query_equivalence.py tests/test_migration_chain.py -v -rs -p no:cacheprovider`（Python 3.12.13 / pytest 9.2.0 / fastmcp 4.2.7；版本摘录 `evidence/pip-freeze.txt`）。
+  - BLOCKED（运行时等价，未验，不计入上述绿）：统一面 ↔ legacy 垂类工具的行 / source / unit 等价（`TestLegacyEquivalence` 10 例 + `TestCoverageEquivalence` 2 例，`RUN_GOLDEN_QUERY` 未设按设计 skip）；PG 空库迁 head 集成 1 例（`127.0.0.1:55432` 不可达按设计 skip）。缺：上游 `design/unified-data-mcp` 六工具运行时真实现、canonical 真机库夹具、临时 PG 实例。解除条件：design 工作树具备运行时依赖与真机/库夹具后复跑，并以其结果为准；**离线 shim 绿不得记作「统一面运行时等价已验」**，映射层结论与运行时等价须分开表述。
   - fleet 门禁：`check_data_tool_names.py --self-test` 5/5 绿；根目录非 strict 退出 0（法规旧名 0，其余待承接 2146）；`--strict` 退出 1；无真源退出 2。门禁脚本口径未改。
   - 反向自证：构造 `mcp__fd-find-data-business-mcp__law_search` 负例 → 退出 1（红）；`mcp__fd-open-data-mcp__ai_search` 负例 → 非 strict 退出 0、`--strict` 退出 1；非相关 server 名不触发红（self-test arm 5）。
 
