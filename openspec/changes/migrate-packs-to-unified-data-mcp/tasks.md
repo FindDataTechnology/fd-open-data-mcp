@@ -54,9 +54,13 @@
 - [ ] 5.2 上游 change 文档（unified-data-mcp 包侧说明）同步 — BLOCKED_EXTERNAL
   - 证据：`origin/design/unified-data-mcp:openspec/changes/unified-data-mcp/tasks.md` L38 条目 6.2 仍 `[ ]`；同分支 `README.md` L137 仍是旧「**71 tools**」枚举面。
   - 解除条件：上游 6.2 定稿并合入；本分片不替上游改稿。
-- [ ] 5.3 各仓分支提交、随终审统一推送（本轮不 push）
-  - 本地提交已备：fleet `1f39d08`、paas `4e51c0273`、main-wt 本文档随 `integrate/change-digest-fdod`；vertical `bbcf243`（A）。
-  - 推送方案与冲突风险见分片 B 报告 §5.3；待终审后统一推送，未强覆盖远端。
+- [x] 5.3 各仓分支提交并推送真源分支（终审快进推送，未强覆盖）
+  - 推送结果（2026-12-08 终审后，`ls-remote` 核对远端 tip）：
+    - fd-vertical-packs → `origin/migrate-packs-unified-data-mcp`：`de1bd63..bbcf243`，远端 tip `bbcf2436a8760ccac3abdf98b91469c8bdc16468`。
+    - fleet-packs → `origin/migrate-packs-unified-data-mcp`：`c7afdea..1f39d08`，远端 tip `1f39d081d4da7771b2475fec8ff2bb93c6cafe17`。
+    - paas → `gitee/migrate-packs-unified-data-mcp`（真源 fd-craw-private）：`9fc5231b1..4e51c0273`，远端 tip `4e51c0273c34e806a877280dc59508c075d6a1f5`；gitee 远端 `check-committed-tree: OK`。
+    - fd-open-data-mcp → `origin/integrate/change-digest-fdod`：新分支，远端 tip `9507b20b5727a99807815707a194276ebb97987c`（含 stub 删除 `d849c09` + 本 change 文档 `9507b20`）；gitee 同名仓 404 不可达，github/origin 为唯一可达远端。
+  - 残留follow-up：paas 分支基线 `f30b69c89` 落后 main `52cc46642` 约 590 提交；in-scope 6 文件 main 侧 0 触碰，后续按 B 报告 §9.2 从 main 重建 + cherry-pick 复核，本轮未强覆盖远端。
 - [ ] 5.4 出片顺序注记 — BLOCKED_EXTERNAL（上游未上产，窗口未闭合）
   - 顺序纪律：packs 迁移必须先于或随 unified 六工具面上产一起生效；上游未上产前不得声称迁移窗口已闭合。
   - 现状证据（2026-12-08 实测）：`100.64.0.13:31851` fd-open-data-mcp v4.2.7，`tools/list` = 99；`100.64.0.13:31852` fd-cn-report v4.2.6 在线（44 工具，仍在供退役旧工具）；`git ls-tree origin/main -- fd_open_data_mcp/tool_migrations.py fd_open_data_mcp/unified_surface.py` 两文件均不在 main。
