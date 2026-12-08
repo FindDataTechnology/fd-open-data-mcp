@@ -53,9 +53,41 @@
 ## 5. 消费者与交付
 
 - [ ] 5.1 README / CONTEXT 中退役工具引用与工具面枚举核对（部分完成）
-  - 已改：`/tmp/fdod-main-wt/CONTEXT.md:80` 覆盖口径引用由退役旧叶 `data_stats` 改为统一面 `coverage`。
-  - 未改并留边界：`README.md` 运行时工具面清单（L137 起「71 tools」表及 L66/L156/L175/L181 散文）属当前在跑运行时的面登记，其口径改写归上游 design 变更 6.2（见 5.2），本轮不提前改述。
-  - 归属交叉核对：`/Users/chengsishi/finddata/MCP-REGISTRY.md` 不在任何 git 仓（finddata 根非 repo）；`mcp-registry-publish` 仓仅跟踪 `LICENSE`/`README.md`/`scripts/publish-mcp-registry.mjs`/`.github/workflows/mcp-registry-publish.yml`，该文件未版本化，本轮未改。
+  - 已改：`CONTEXT.md:80` 覆盖口径引用由退役旧叶 `data_stats` 改为统一面 `coverage`。
+  - 分类口径：`退役待迁` = MIGRATIONS ok 旧名；`暂停` = PAUSED 集合；`法规承接` = 法规四件套；`现行` = main 代码面仍注册且不在退役/暂停集合（`origin/main` 注册面 99 工具，扫描脚本 `/tmp/odm-43/evidence/_surface_scan.py`）；`归属未决` = 上游 design 6.2 定稿范围；`历史记录` = CHANGELOG 版本注记。依据：映射 `/tmp/tool_migrations_design.py`（= recon `tool_migrations.py` 逐字节一致）。
+  - **清点对照表（文档 path:line → 引用 → 分类 → 依据）**：
+    - `README.md`
+      - L66 散文：`semantic_search`（现行，main 注册）；`ai_search`（退役待迁，MIGRATIONS `fd-open-data-mcp` → `discover`）；`graph_search`（本地 NetworkX 图查询，open-data-mcp `server.py` 注册；本 change 的 open-data-mcp 映射未列该名——映射内 `graph_search` 退役属 `fd-find-data-business-mcp` 联邦侧，二者不可混同；本地工具收敛口径归上游六工具面定稿）。
+      - L128 示例：`read`（退役待迁，MIGRATIONS `fd-open-data-mcp` → `read`）。
+      - L137–152「71 tools」工具面表：**归属未决**（上游 design 6.2，见 5.2；本轮不替上游改写清单）。表内逐条：退役待迁 = `list_concepts`/`list_registry_entries`/`resolve_entity`/`list_entities`/`get_entity`/`list_relationships`/`semantic_search_unified`/`ai_search`/`read`/`read_series`/`data_stats`/`coverage_report`；现行 = 其余 `import_catalog`/`register_datasource`/`update_entity`/`update_concept`/`update_binding`/`consume_concepts`/`propose_bindings`/`list_concept_families`/`record_concept_mapping`/`list_concept_mappings`/`import_crosswalks`/`list_bindings`/`review_bindings`/`confirm_binding`/`seed_entity_identifiers`/`add_entity_identifier`/`add_entity`/`add_relationship`/`semantic_search`/`semantic_search_entities`/`re_embed_concept`/`rank_sources`/`fetch`/`scope_*`/`plan_crawl`/`generate_refresh_schedules`/`list_schedules`/`run_schedule`/`list_cnreport_rules`/`enumerate_wbgapi_indicators`/`register_discovered`/`policy_*`/`platform_*`/`crawl_status`/`auth_*`；`graph_search` 为本地 NetworkX 注册工具、本 change 映射未覆盖（归属见 L66 条）。
+      - L156/L171/L181 散文：`list_concepts`、`read`/`fetch`、`ai_search`（同上分类；`fetch` 现行）。
+      - L199：`fd-cn-report` 外部仓链接（外部服务归属，非本仓工具面）。
+      - L83：`daas.db` 为 SQLite 数据库文件名，**不是** `fd-daas-mcp` 服务，不得标记退役。
+    - `README.zh-CN.md`：L60 散文、L114–140 工具面表与 L145 散文，逐条分类同 README.md 对应行；表整体**归属未决**；L77 `daas.db` 同为文件名。
+    - `CONFIG.md`
+      - L318–320 联邦通道：`yearbook_read`/`wb_read`/`gta_read`/`city_read`（退役待迁，MIGRATIONS `fd-find-data-business-mcp`/`fd-cn-report` 侧 → 对应垂类 `read`）。
+      - L331–332 scope 参数消费方：`ai_search`/`semantic_search_unified`/`read`/`read_series`（退役待迁）；`semantic_search`（现行）。
+      - L19：`daas.db` 文件名，非服务。
+    - `CONTEXT.md`
+      - L80：`coverage`（统一面现行工具，已改口径）。
+      - L115：`wenshu` 为联邦源/保留建制名称（现行术语），非 `wenshu_search` 工具，不按退役处理。
+      - 无退役旧叶裸引用、无暂停/法规承接引用。
+    - `docs/SEMANTIC_SEARCH_GUIDE.md`：`semantic_search_entities`（L20/33/36/39/181/208，现行）；`semantic_search_unified`（L59/72/76/199，退役待迁）；`semantic_search`（L190，现行）。
+    - `docs/entity-graph-vector-search-architecture.md`：`ai_search`（L55/115/227/228，退役待迁）；`list_entities`（L98/246，退役待迁）；`get_entity`（L99，退役待迁）；`list_relationships`（L101/249，退役待迁）；`add_entity`（L100，现行）；`add_relationship`（L102，现行）；`semantic_search`（L108，现行）；`re_embed_concept`（L109，现行）。
+    - `docs/NETWORKX_GRAPH_SEARCH_IMPLEMENTATION.md`：`graph_search`（L20/92/106/107/188/191/194，本地 NetworkX 注册工具，本 change 映射未覆盖；非 business-mcp 联邦侧退役条目）；`semantic_search_unified`（L33/118/123/203，退役待迁）；`semantic_search_entities`（L32，现行）。性质：实现阶段 checklist 记录，非现行面登记。
+    - `docs/read-surface-coverage-inventory.md`：`read_series`（L5/24/25/26/46/56，退役待迁）；`read`（L27，退役待迁）；`fetch`（L28，现行）；`flower_price_series`/`restaurant_series`/`restaurant_company_financials`/`flower_company_financials`/`flower_planted_area`/`flower_trade`（L29–32/61/62，本地注册垂类工具，**未在本 change MIGRATIONS 内逐条列名**，收敛口径待上游六工具面定稿；不等同已映射）；`coverage_report`（L33，退役待迁）。性质：另一 change（define-ingest-revision-and-coverage）的盘点记录，非消费者面登记。
+    - `CHANGELOG.md`：全部工具名引用按**历史记录**归类（含 L528 `registry_coverage`，PAUSED 条目；版本注记不逐条改写、不标退役）。
+  - **暂停 / 法规承接引用核对**：上述仓内消费者文档未命中 PAUSED 集合其余工具名，亦未命中 `law_search`/`law_read`/`legal_docs_search`/`legal_docs_read` 法规四件套；法规线承接方为 `fd-legal-search-mcp`（映射见 MIGRATIONS `fd-find-data-business-mcp`）。
+  - **MCP-REGISTRY.md 归属结论**：`/Users/chengsishi/finddata/MCP-REGISTRY.md`（199KB）不属本仓。核实：`fd-mcp-registry` 仓 `ls-files` 不跟踪该 `.md`；`mcp-registry-publish` 仓仅跟踪 `README.md`/`scripts/publish-mcp-registry.mjs`/`.github/workflows/mcp-registry-publish.yml`，脚本拉取 facet `mcp-registry.json` 落 `server.json` 树，**不生成该 `.md`**。归属：registry/infra 台账线（邻接 fd-infra-deploy，红线不碰）；本 change 不复制文件入仓。`proposal.md:13` 表述已改为台账归 registry/infra 线、不在本范围；README/CONTEXT 无指向该 `.md` 的引用。
+  - active `openspec/specs/*` 契约引用（本轮不改 spec 契约，归上游 design 6.2 / spec 迁移）：
+    - `entity-semantic-search/spec.md`：`semantic_search_unified`、`ai_search`（退役待迁）；`semantic_search`/`semantic_search_entities` 现行。
+    - `stats-reporting/spec.md`：`data_stats`、`coverage_report`（退役待迁）。
+    - `observation-reading/spec.md`：`read_series`、`read`（退役待迁）。
+    - `catalog-enumeration/spec.md`：`list_concepts`（退役待迁）。
+    - `stock-source-identity/spec.md`：`resolve_entity`（退役待迁）。
+    - `entity-graph-networkx/spec.md`：`graph_search`（本地 NetworkX 能力；本 change 映射未覆盖，归上游 spec 迁移，不标退役）。
+    - `concept-canonicalization/spec.md`：`read()`（退役待迁；`fetch` 现行）。
+  - 未改并留边界：README/zh-CN 工具面枚举与散文口径改写归上游 design 6.2（见 5.2）；`docs/` 内实现/盘点记录随各自 change 走；active spec 契约随上游 spec 迁移走，本轮不批量改工具名。
 - [ ] 5.2 上游 change 文档（unified-data-mcp 包侧说明）同步 — BLOCKED_EXTERNAL
   - 证据：`origin/design/unified-data-mcp:openspec/changes/unified-data-mcp/tasks.md` L38 条目 6.2 仍 `[ ]`；同分支 `README.md` L137 仍是旧「**71 tools**」枚举面。
   - 解除条件：上游 6.2 定稿并合入；本分片不替上游改稿。
@@ -80,3 +112,4 @@
 3. **注释续行裸旧简写**：data_binding 注释换行处的裸旧叶（非合格引用）保留未逐词改写；不影响合格引用闸。
 4. **paas 分支基线落后 main**：migrate 分支基于 `f30b69c89`，`origin/main`(`52cc46642`) 领先 590 个提交；这些提交未改动本分片 in-scope 的 6 个文件（已逐文件核 0 触碰），rebase/重建时仍需复核其他分片新引入的引用。解除条件：main 侧 rebase/merge 该 migrate 分支时冲突解齐。
 5. **散文通道措辞**：个别法律包散文仍描述「两侧同名工具等价」，业务侧退役后仅余 legal-search 侧；本次仅把服务器名旁注改到 `fd-legal-search-mcp`，未重写通道论述。
+6. **0002 downgrade lossy blocker（迁移链 DB 回滚不完整）**：`alembic/versions/0002_sem_obs_source_aware_key.py` 的 `downgrade()` 在 postgresql 方言下 `raise NotImplementedError`（多旧键行无法共存，回滚有损；手册回滚见 `docs/migrations-archive/007_multi_source_observations.rollback.sql`）。结论：整条迁移链 up/down 往返不安全，**回滚策略 = 重部署旧镜像，不是 DB 回滚**；本轮 scratch PG 验证未跑任何 downgrade（现状审计见 `/tmp/odm-43/evidence/pg-scratch-run.txt`）。上游待给：非 lossy 的 down 实现，或明确书面放弃 down 支持。本分片**不自行实现 down**，0002 现状保持原样。

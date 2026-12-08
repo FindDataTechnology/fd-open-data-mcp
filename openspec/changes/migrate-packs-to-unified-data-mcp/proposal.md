@@ -10,7 +10,7 @@
 - 在 `capabilities` 响应中提供旧工具名 → 新 `kind`/过滤器的迁移映射，供 agent 运行时自修复与人工核对。
 - 新增门禁：pack registry / marketplace 发布前校验所有 `mcp__<server>__<tool>` 引用可被当前工具面解析，旧工具名零容忍。
 - 对撤下服务的专属能力（法规/裁判文书、财报原文抽取）逐类核对承接方；无承接方的迁移项不得发布。
-- 消费者面文档（`MCP-REGISTRY.md`、market catalog 描述）同步为六工具口径。
+- 消费者面文档：market catalog 描述同步为六工具口径；`MCP-REGISTRY.md` 台账同步归 registry/infra 线，不在本 change 范围。
 
 ## Capabilities
 
