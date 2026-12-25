@@ -1,8 +1,12 @@
 """L3 查询面：只读 L2 的 DatasetVersion 与 ConceptBinding，组装 QueryEnvelope。
 
 读取方（MCP 工具 / 看板 / 报告）只认这一份信封：
-  concept / dataset_version / as_of / watermark / freshness / rows
+  concept / dataset_version / as_of / watermark / freshness / trust / rows
 不读 raw、不碰 URL、不知道抓取与解析。
+
+``trust``（ai-native-substrate W2）：该 dataset 最近一次 bench 判定的摘要——取数的人
+（或 agent）不用另调工具就能判「这份数据可不可信」：verdict ∈ pass|fail|inconclusive|
+stale|unverified（stale=判定针对的是旧版本；unverified=还没有判定，不假装可信）。
 """
 from __future__ import annotations
 
@@ -81,5 +85,18 @@ def query_concept(
         "as_of": _as_of(version, raw_store, spec.source_id),
         "watermark": version.watermark,
         "freshness": _freshness(version, spec.freshness_slack_days, today or date.today()),
+        "trust": _trust(b.dataset_id, version.version, dataset_store.root),
         "rows": rows,
     }
+
+
+def _trust(dataset_id: str, version: str, root) -> dict:
+    """bench 判定摘要进信封；账本读不到（缺文件/坏行）也不拖垮查询 → unverified。"""
+    from fd_open_data_mcp.bench.verdict import VerdictLedger, trust_block
+
+    try:
+        return trust_block(dataset_id, version, VerdictLedger(root=root))
+    except Exception:  # noqa: BLE001 - trust is advisory; the data must still be served
+        return {"verdict": "unverified", "evaluated_version": None, "ruler_key": None,
+                "ruler_digest": None, "gate": None, "as_of": None, "criteria": None,
+                "note": "verdict 账本不可读"}

@@ -18,47 +18,20 @@ from datetime import date
 from fastmcp import FastMCP
 
 from fd_open_data_mcp.annotations import annotations_for
-from fd_open_data_mcp.layers.query import _as_of, _freshness, query_concept
+from fd_open_data_mcp.bench.verdict import VerdictLedger, verdict_summary
+from fd_open_data_mcp.layers.health import HEALTH_SCHEMA, dataset_ids, health_one
+from fd_open_data_mcp.layers.query import query_concept
 from fd_open_data_mcp.layers.stores import BindingStore, DatasetStore, RawStore
 
-HEALTH_SCHEMA = "data-layers-health/v0"
+#: 兼容旧名（模块内/旧脚本可能引用过）。
+_dataset_ids = dataset_ids
+_health_one = health_one
 
 
-def _dataset_ids(dataset_store: DatasetStore) -> list[str]:
-    base = dataset_store.root / "datasets"
-    if not base.exists():
-        return []
-    return sorted(p.name for p in base.iterdir() if p.is_dir())
-
-
-def _health_one(dataset_store: DatasetStore, raw_store: RawStore, dataset_id: str, today: date) -> dict:
-    spec = dataset_store.load_spec(dataset_id)
-    latest = dataset_store.get_latest(dataset_id)
-    versions = dataset_store.list_versions(dataset_id)
-    if latest is None:
-        return {
-            "dataset_id": dataset_id,
-            "state": "no_passing_version",
-            "has_spec": spec is not None,
-            "versions_total": len(versions),
-        }
-    slack = spec.freshness_slack_days if spec is not None else 3
-    failed = [c["id"] for c in latest.quality.get("checks", []) if not c.get("ok")]
-    return {
-        "dataset_id": dataset_id,
-        "state": "ok",
-        "parser": spec.parser if spec is not None else None,
-        "version": latest.version,
-        "rows_count": latest.rows_count,
-        "watermark": latest.watermark,
-        "coverage": latest.coverage,
-        "quality": {"ok": bool(latest.quality.get("ok")), "failed": failed},
-        "freshness": _freshness(latest, slack, today),
-        "as_of": _as_of(latest, raw_store, spec.source_id if spec is not None else ""),
-        "built_at": latest.built_at,
-        "versions_total": len(versions),
-        "lineage_captures": len(latest.lineage.get("capture_ids", []) or []),
-    }
+def _with_verdict(row: dict, ledger: VerdictLedger) -> dict:
+    """健康行 + bench 判定摘要（W2）：没有判定 → verdict=None，不假装可信。"""
+    row["verdict"] = verdict_summary(row.get("dataset_id", ""), row.get("version"), ledger)
+    return row
 
 
 def register_layer_tools(mcp: FastMCP) -> None:
@@ -78,8 +51,11 @@ def register_layer_tools(mcp: FastMCP) -> None:
 
         Returns:
             ``{concept, dataset_id, column, unit, source_id, dataset_version,
-            as_of, watermark, freshness{state,lag_days,slack_days}, rows[]}``
-            where each row is ``{period, value, <grain fields>, unit}``.
+            as_of, watermark, freshness{state,lag_days,slack_days},
+            trust{verdict,evaluated_version,ruler_key,ruler_digest,gate,as_of,
+            criteria}, rows[]}``
+            where each row is ``{period, value, <grain fields>, unit}`` and
+            ``trust.verdict`` ∈ pass|fail|inconclusive|stale|unverified.
 
             Raises an explicit error when the concept has no reviewed binding
             or the dataset has no quality-passing version — never an empty
@@ -110,10 +86,15 @@ def register_layer_tools(mcp: FastMCP) -> None:
             ``{schema, today, layers_root, datasets: [{dataset_id, state,
             version, rows_count, watermark, coverage, quality{ok,failed},
             freshness{state,lag_days,slack_days}, as_of, built_at,
-            versions_total, lineage_captures, parser}]}``.
+            versions_total, lineage_captures, parser,
+            verdict{outcome,matches_current_version,evaluated_version,ruler_key,
+            ruler_digest,gate,as_of,criteria}|null}]}``
+            where ``verdict`` is the latest bench ruler verdict (null when the
+            dataset has never been judged — never a fake "pass").
         """
         dataset_store = DatasetStore()
         raw_store = RawStore()
+        ledger = VerdictLedger(root=dataset_store.root)
         today = date.today()
         if dataset_id is not None and dataset_id.strip():
             target = dataset_id.strip()
@@ -121,10 +102,13 @@ def register_layer_tools(mcp: FastMCP) -> None:
                 raise ValueError(f"dataset 不存在：{target}")
             ids = [target]
         else:
-            ids = _dataset_ids(dataset_store)
+            ids = dataset_ids(dataset_store)
         return {
             "schema": HEALTH_SCHEMA,
             "today": today.isoformat(),
             "layers_root": str(dataset_store.root),
-            "datasets": [_health_one(dataset_store, raw_store, did, today) for did in ids],
+            "datasets": [
+                _with_verdict(health_one(dataset_store, raw_store, did, today), ledger)
+                for did in ids
+            ],
         }

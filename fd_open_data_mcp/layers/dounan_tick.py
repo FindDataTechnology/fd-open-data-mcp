@@ -5,7 +5,8 @@
 一次 tick：
   L1  抓列表页 -> 找未抓过的文章 URL -> 只抓新文章（RawCapture 入 raw store）
   L2  用 raw store 里每篇文章「最新 capture」重建 dataset -> 质量门 -> latest
-  L3  query_concept("price.avg") 出信封（freshness 随水位判定）
+  W2  bench 判定：health → ruler → verdict 落本地账本（配了知验台再上报）
+  L3  query_concept("price.avg") 出信封（freshness 随水位判定，trust 带 bench 判定摘要）
 
 幂等：重复 tick 不产生新 capture（除非页面出现新文章），version 不变。
 状态：<root>/state/dounan-flower-price.json
@@ -130,6 +131,14 @@ def tick(
         spec, rows, capture_ids=[c.capture_id for c in used_caps], built_at=run["finished_at"],
     )
 
+    # ---------------- W2: bench 判定（ruler → verdict → 本地账本 / 知验台） ----------------
+    from ..bench.verdict import VerdictLedger, record_verdict
+    from .health import health_one
+
+    health = health_one(ds_store, raw_store, DATASET_ID, today or date.today())
+    vr = record_verdict(health, ledger=VerdictLedger(root=root))
+    verdict = vr["verdict"]
+
     # ---------------- L3: 查询信封 ----------------
     envelope = query_concept(
         "price.avg", dataset_store=ds_store, binding_store=b_store, raw_store=raw_store, today=today,
@@ -158,7 +167,15 @@ def tick(
             "as_of": envelope["as_of"],
             "watermark": envelope["watermark"],
             "freshness": envelope["freshness"],
+            "trust": envelope.get("trust"),
             "rows_total": len(envelope["rows"]),
+        },
+        "verdict": {
+            "outcome": verdict["outcome"],
+            "ruler_key": verdict["ruler_key"],
+            "ruler_digest": verdict["ruler_digest"],
+            "delivery": vr["delivery"],
+            "ledger_path": vr["ledger_path"],
         },
     }
 
@@ -174,6 +191,8 @@ def tick(
         "watermark": version.watermark,
         "quality_ok": version.quality["ok"],
         "freshness": envelope["freshness"],
+        "verdict_outcome": verdict["outcome"],
+        "verdict_ruler": verdict["ruler_key"],
     }
     state_path = _state_path(root)
     _atomic_write(state_path, json.dumps(state, ensure_ascii=False, indent=2).encode("utf-8"))

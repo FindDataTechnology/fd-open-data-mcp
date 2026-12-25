@@ -109,6 +109,9 @@ include = ["fd_open_data_mcp", "fd_open_data_mcp.*"]
     "tool-surface.ops.json",
     "tool-scopes.json",
 ]
+# bench 尺子（ai-native-substrate W2）：运行时 load_rulers() 读包内 rulers.yaml，
+# 未随包发货 → FileNotFoundError（同 price_sources 的坑）。
+"fd_open_data_mcp.bench" = ["*.yaml"]
 
 [project.urls]
 Homepage = "https://github.com/FindDataTechnology/fd-open-data-mcp"
