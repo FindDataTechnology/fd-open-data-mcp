@@ -44,7 +44,9 @@ sources:
     # delivery 缺省 auto（= 按许可种别推演 → 当前判为**不可对外交付**）。
     # 「能不能对客」是执照与合同问题，不是数据出处问题；若业务确认可对客，
     # 这里改成 `delivery: deliverable` 即可，**不必改代码**。改前先确认抓取主体与授权。
-    preferred_for: [price.stock.daily]
+    # price-supply-recovery 2026-12-25：首选权移交 astock_sina_daily（本源的 ASTOCK_DSN
+    #  federation 视图已不可达 + 政策冻结停更）；声明与历史行原样保留。
+    preferred_for: []
     access:
       kind: federated_view
       dsn_env: ASTOCK_DSN
@@ -59,6 +61,31 @@ sources:
       前复权（qfq）。实测最大日期 2026-07-10；价格抓取服务端自 2026-10-07 政策冻结，
       故水位不前移是**真结论**而非故障。与 akshare 同日整差 1.00 元（复权锚点不同），
       因此钉源纪律（一条序列只认一个 source）是必要的，不是洁癖。
+
+  # ---------------------------------------------------------------- A 股个股（新浪 K 线）
+  # 2026-12-25：公共 K 线通道（quotes.sina.cn getKLineData，免 key，只读），写回在
+  # price_sources/equity_sina.py；source_used=astock_sina_daily，实体 entity_type=stock，
+  # 概念族是 stock 的 price.open/high/low/close/volume。**不复权**成交价。
+  # 与 astock_daily（qfq，锚 2026-07-10）是两个口径：不混读，换上游=换 source_id。
+  astock_sina_daily:
+    instrument_types: [stock]
+    markets: [XSHG, XSHE]
+    adjustment: none
+    adjustment_anchor: null
+    factor_source: null
+    frequency: daily
+    license_state: provisional
+    preferred_for: [price.stock.daily]
+    access:
+      kind: sina_kline
+    watermark:
+      entity_type: stock
+      concept_codes: [price.close]
+      reference_basket: ["600000", "600036", "600585", "600900", "601318"]
+      lookback_days: 400
+    notes: >-
+      新浪 quotes.sina.cn CN_MarketDataService.getKLineData（scale=240 日线，免 key）。
+      公网免费行情 → provisional（可内部消费；对外交付须声明来源与"待持牌替换"）。
 
   # ---------------------------------------------------------------- akshare
   # 同族第二个源，只作**对照**用（all_sources 比对），不是首选读数源。
@@ -103,7 +130,8 @@ sources:
     factor_source: null
     frequency: daily
     license_state: legacy
-    preferred_for: [price.us_equity.daily]
+    # 2026-12-25 起首选权移交 us_equity_yfinance_daily（本源停更 2026-08-14 且需 polygon key）。
+    preferred_for: []
     db_source: polygon
     access:
       kind: federated_view
@@ -116,6 +144,32 @@ sources:
     notes: >-
       美股日线来自 polygon，已落部署库；与 A 股分属不同 source_used，故单列一个源。
       实测最大日期 2026-08-14（未继续更新），水位不前移是真结论。
+
+  # ---------------------------------------------------------------- 美股个股（yfinance）
+  # 2026-12-25：直连 Yahoo 403；经 windows-laptop 的 Clash 出口（FD_YF_PROXY）后
+  # yf.download 可日更。写回在 price_sources/us_equity_yf.py，落库 source_used='yfinance'
+  # （= ontology 源名 → db_source 钉 yfinance），实体 entity_type=stock、code 为 ticker，
+  # 价格单位 USD。与 polygon 历史行（source_used='polygon'）分属两个 source_used，不混读。
+  us_equity_yfinance_daily:
+    instrument_types: [stock]
+    markets: [XNAS, XNYS]
+    adjustment: none
+    adjustment_anchor: null
+    factor_source: null
+    frequency: daily
+    license_state: provisional
+    preferred_for: [price.us_equity.daily]
+    db_source: yfinance
+    access:
+      kind: fd_open_data_ontology
+    watermark:
+      entity_type: stock
+      concept_codes: [price.close]
+      reference_basket: ["AAPL", "MSFT", "NVDA", "AMZN", "GOOGL"]
+      lookback_days: 400
+    notes: >-
+      Yahoo Finance 日线（yfinance download_daily，免 key，需海外出口 FD_YF_PROXY）。
+      免费源、无 SLA；缺口如实返回，不合成。要接持牌源时把 preferred_for 移走即可。
 
 
   # ---------------------------------------------------------------- crypto
@@ -230,7 +284,8 @@ sources:
     factor_source: null
     frequency: daily
     license_state: legacy        # 与 akshare 个股源同出身，按种别推演为不可对外交付
-    preferred_for: [price.fund.daily]
+    # 2026-12-25：federation 视图不可达 + 停更，首选权移交 fund_sina_daily。
+    preferred_for: []
     # 物理落点：库里这批行的 source_used 就是 ``akshare``（实测 entity 67/68/66,
     # concept 383-388, 2026-11-13）。
     db_source: akshare
@@ -251,6 +306,31 @@ sources:
       provider 只认 stock/index 实体且源钉死 ``astock_daily``。
       **不含场外基金**（如 007355，subtype=open）：那类只有净值、没有交易所价格，
       按净值估值是另一条口径（无买卖价、T+1 确认），不在本声明内。
+
+  # ---------------------------------------------------------------- 场内基金（新浪 K 线）
+  # 2026-12-25：与 astock_sina_daily 同一公共 K 线通道（quotes.sina.cn getKLineData），
+  # 写回在 price_sources/equity_sina.py（entity_type=fund，source_used=fund_sina_daily）。
+  # 不复权成交价；与 fund_akshare 历史行（source_used='akshare'）分属两个 source_used。
+  fund_sina_daily:
+    instrument_types: [fund]
+    markets: [XSHG, XSHE]
+    adjustment: none
+    adjustment_anchor: null
+    factor_source: null
+    frequency: daily
+    license_state: provisional
+    preferred_for: [price.fund.daily]
+    access:
+      kind: sina_kline
+    watermark:
+      entity_type: fund
+      concept_codes: [price.close]
+      reference_basket: ["510300", "510050", "159915"]
+      lookback_days: 400
+    notes: >-
+      新浪 quotes.sina.cn CN_MarketDataService.getKLineData（scale=240 日线，免 key）。
+      仅场内（交易所成交价）；不含场外净值。公网免费行情 → provisional。
+
   # ---------------------------------------------------------------- 通道 B（DAAS 本地 sqlite）
   # 研究取价走的真实读面：DAAS（fd-daas-mcp）的本地 sqlite，逐表
   # `scraw_<6位>_daily` + 口径台账 `scraw_configs`。**id 必须与读路径实发的

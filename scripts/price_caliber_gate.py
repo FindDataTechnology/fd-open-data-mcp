@@ -492,6 +492,10 @@ def judge_divergence(session, reg, today: dt.date, threshold_pct: float) -> tupl
         ], {}
 
     owner_decl = reg.get(family_owner)
+    # 2026-12-25：us_polygon_daily 让出 price.us_equity.daily 首选权后 preferred_for 为空，
+    # 若只按 instrument_types/preferred_for 筛，它会被拉进 CN stock 的比对名单（同为
+    # adjustment=none/anchor=None 还会被当成"可比源"）。市场不相交的源不是同族备选口径。
+    owner_markets = set(getattr(owner_decl, "markets", ()) or ())
     candidates = [
         d for d in reg.sources.values()
         # Only sources that claim *this* family (or claim none, i.e. pure
@@ -499,7 +503,9 @@ def judge_divergence(session, reg, today: dt.date, threshold_pct: float) -> tupl
         # A source that prefers another family (e.g. us_polygon_daily →
         # price.us_equity.daily) is not an alternate caliber for CN stock.
         if ("stock" in d.instrument_types and d.source_id != family_owner
-                and ("price.stock.daily" in d.preferred_for or not d.preferred_for))
+                and ("price.stock.daily" in d.preferred_for or not d.preferred_for)
+                and (not owner_markets
+                     or set(getattr(d, "markets", ()) or ()) & owner_markets))
     ]
     if not candidates:
         return [], {"note": "only one stock source registered; nothing to cross-check"}

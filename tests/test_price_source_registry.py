@@ -143,24 +143,33 @@ def test_unclaimed_family_refuses_resolution():
 def test_fund_family_resolves_to_its_own_unadjusted_source():
     """基金族有且只有一个首选源，且它的口径**不是**个股的前复权。
 
-    这条是 fund-price-channel 的正面判据：两个族共用物理 source_used（akshare），
-    但必须是两套声明——否则基金行会按 qfq 被读出来。
+    2026-12-25（price-supply-recovery）：federation 视图不可达 + 停更，首选权从
+    fund_akshare 移交 fund_sina_daily（新浪 K 线，不复权）；历史声明
+    fund_akshare 原样保留、只是不再首选（preferred_for == ()）。
     """
     reg = load_registry()
     fund = reg.resolve_for_family("price.fund.daily")
-    assert fund.source_id == "fund_akshare"
+    assert fund.source_id == "fund_sina_daily"
     assert "fund" in fund.instrument_types
-    assert fund.db_source == "akshare"
+    assert fund.db_source == "fund_sina_daily"   # 未钉 db_source 时 = 声明 id 本身（source_used）
+    assert fund.access.kind == "sina_kline"
     assert fund.adjustment not in ("qfq", "hfq")
+    # 旧口径仍可解析、不再争抢
+    legacy = reg.get("fund_akshare")
+    assert legacy.preferred_for == ()
+    assert legacy.db_source == "akshare"
     # 个股族的首选源没被基金族抢走，两族各一个 owner
-    assert reg.resolve_for_family("price.stock.daily").source_id == "astock_daily"
+    assert reg.resolve_for_family("price.stock.daily").source_id == "astock_sina_daily"
 
 
 def test_ackshare_does_not_claim_the_stock_family():
-    """同族第二个源只作对照，不得与首选源争抢（D7）。"""
+    """同族对照源只作对照，不得与首选源争抢（D7）。"""
     reg = load_registry()
     assert reg.get("akshare").preferred_for == ()
-    assert reg.resolve_for_family("price.stock.daily").source_id == "astock_daily"
+    assert reg.get("astock_daily").preferred_for == ()
+    assert reg.resolve_for_family("price.stock.daily").source_id == "astock_sina_daily"
+    assert reg.get("us_polygon_daily").preferred_for == ()
+    assert reg.resolve_for_family("price.us_equity.daily").source_id == "us_equity_yfinance_daily"
 
 
 def test_unregistered_source_is_refused_without_fallback():

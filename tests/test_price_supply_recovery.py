@@ -274,7 +274,7 @@ def test_matrix_marks_fresh_stale_and_no_data_per_source(session):
     fams = {f["family"]: f for f in out["families"]}
     assert fams["price.index.daily"]["preferred_source"] == "index_sina_daily"
     assert fams["price.index.daily"]["is_stale"] is False
-    assert fams["price.stock.daily"]["preferred_source"] == "astock_daily"
+    assert fams["price.stock.daily"]["preferred_source"] == "astock_sina_daily"
     assert fams["price.stock.daily"]["is_stale"] is True
     assert out["summary"]["sources"] == len(by_id)
     assert out["summary"]["fresh"] == 1

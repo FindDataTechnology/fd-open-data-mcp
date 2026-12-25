@@ -39,7 +39,7 @@ def store(session, monkeypatch, tmp_path):
             SemanticObservation(
                 concept_id=c.id, entity_type="stock", entity_id=e.id,
                 date="2026-07-10", granularity="day", value="36.73",
-                source_used="astock_daily",
+                source_used="astock_sina_daily",
             ),
             SemanticObservation(
                 concept_id=c.id, entity_type="stock", entity_id=e.id,
@@ -110,7 +110,8 @@ def test_caliber_divergence_is_red(store, tmp_path):
     """
     decl = _same_anchor_registry(tmp_path, PACK_DECLARATIONS.read_text())
     out = _run(
-        "--trading", "astock_daily", "--research", "astock_daily", "--settle", "astock_daily",
+        "--trading", "astock_sina_daily", "--research", "astock_sina_daily",
+        "--settle", "astock_sina_daily",
         "--declarations", str(decl),
         expect=1,
     )
@@ -121,21 +122,20 @@ def test_caliber_divergence_is_red(store, tmp_path):
 
 
 def _same_anchor_registry(tmp_path, base_yaml):
-    """产出一份"两源同锚"的声明副本。
+    """产出一份"CN stock 各源与首选源同口径"的声明副本。
 
-    生产声明里 akshare 锚 per_fetch、首选源锚 2026-07-10 —— 异锚不可比，
-    判据三会（正确地）报 CROSS_SOURCE_ANCHOR_MISMATCH。下面两条用例要验的是
-    "空比对不等于通过"与"全绿"，前提必须是**可比**，所以这里把 akshare 的锚对齐。
+    2026-12-25（price-supply-recovery）：price.stock.daily 首选源是 astock_sina_daily
+    （不复权 adjustment=none / anchor=None）。其余 CN stock 源（astock_daily qfq@2026-07-10、
+    akshare qfq@per_fetch、daas_akshare_stock_qfq qfq@2026-10-17）与它异口径、异锚，
+    判据三会（正确地）报 CROSS_SOURCE_ANCHOR_MISMATCH。下面几条用例要验的是
+    "空比对不等于通过"与"全绿"，前提必须是**可比**，所以这里把这三源的
+    adjustment/adjustment_anchor 对齐到首选源（none/null）。
     """
     import re
-    # 声明是 **顶层键**（`akshare:` 不是 `source_id: akshare`），只改它的 adjustment_anchor。
-    # 2026-11-15 起登记表还有通道 B（daas_akshare_stock_qfq，锚 2026-10-17）——
-    # 同为 qfq、异锚照样不可比，所以它也要对齐，否则"全绿"用例会被一条
-    # **正确的** ANCHOR_MISMATCH 挡住（那是闸在工作，不是用例要验的东西）。
-    text = re.sub(r"(\n  akshare:[\s\S]*?\n    adjustment_anchor: )per_fetch",
-                  r'\1"2026-07-10"', base_yaml, count=1)
-    text = re.sub(r'(\n  daas_akshare_stock_qfq:[\s\S]*?\n    adjustment_anchor: )"2026-10-17"',
-                  r'\1"2026-07-10"', text, count=1)
+    text = base_yaml
+    for sid in ("astock_daily", "akshare", "daas_akshare_stock_qfq"):
+        text = re.sub(rf"(\n  {sid}:[\s\S]*?\n    adjustment: )\S+", r"\1none", text, count=1)
+        text = re.sub(rf"(\n  {sid}:[\s\S]*?\n    adjustment_anchor: ).+", r"\1null", text, count=1)
     out = tmp_path / "declarations-same-anchor.yaml"
     out.write_text(text)
     return out
@@ -157,7 +157,8 @@ def test_empty_overlap_is_not_a_pass(session, monkeypatch, tmp_path):
     session.commit()
     decl = _same_anchor_registry(tmp_path, PACK_DECLARATIONS.read_text())
     out = _run(
-        "--trading", "astock_daily", "--research", "astock_daily", "--settle", "astock_daily",
+        "--trading", "astock_sina_daily", "--research", "astock_sina_daily",
+        "--settle", "astock_sina_daily",
         "--declarations", str(decl),
         expect=1,
     )
@@ -183,7 +184,7 @@ def test_green_when_everything_converges(session, monkeypatch, tmp_path):
             SemanticObservation(
                 concept_id=c.id, entity_type="stock", entity_id=e.id,
                 date="2026-07-10", granularity="day", value="36.73",
-                source_used="astock_daily",
+                source_used="astock_sina_daily",
             ),
             # 与首选源同日、口径相同 → 差 0，不违规
             SemanticObservation(
@@ -203,7 +204,8 @@ def test_green_when_everything_converges(session, monkeypatch, tmp_path):
     session.commit()
     decl = _same_anchor_registry(tmp_path, PACK_DECLARATIONS.read_text())
     out = _run(
-        "--trading", "astock_daily", "--research", "astock_daily", "--settle", "astock_daily",
+        "--trading", "astock_sina_daily", "--research", "astock_sina_daily",
+        "--settle", "astock_sina_daily",
         "--declarations", str(decl),
         expect=0,
     )
@@ -214,7 +216,8 @@ def test_gate_writes_nothing(store, tmp_path, monkeypatch):
     """spec: Gate writes nothing。跑完前后目录内容必须一致。"""
     before = {p.name for p in tmp_path.iterdir()}
     _run(
-        "--trading", "astock_daily", "--research", "astock_daily", "--settle", "astock_daily",
+        "--trading", "astock_sina_daily", "--research", "astock_sina_daily",
+        "--settle", "astock_sina_daily",
         expect=1,
     )
     after = {p.name for p in tmp_path.iterdir()}
@@ -297,8 +300,9 @@ def test_anchor_mismatch_is_reported_not_compared(store):
     而那 64 条没人能处置——正确结论是"两种口径不可比"。
     """
     out = _run(
-        "--trading", "astock_daily", "--research", "astock_daily", "--settle", "astock_daily",
-        expect=1,   # 用产线真实声明（异锚）
+        "--trading", "astock_sina_daily", "--research", "astock_sina_daily",
+        "--settle", "astock_sina_daily",
+        expect=1,   # 用产线真实声明（异锚/异口径）
     )
     assert "CROSS_SOURCE_ANCHOR_MISMATCH" in out
     assert "per_fetch" in out          # 点名两侧锚点，别只说"不可比"
