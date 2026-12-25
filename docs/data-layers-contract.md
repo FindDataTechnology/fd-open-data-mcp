@@ -150,11 +150,24 @@
 - 存储：`stores.py`（`RawStore` 内容寻址 + `DatasetStore` + `BindingStore`，默认根 `~/.finddata/layers/`）
 - 试点解析器：`flower.py`（dounan 列表页 + 正文页解析，只读 raw HTML）
 - 试点编排：`dounan_pilot.py`（L1 抓取 → L2 build → L3 binding/query）
-- 单测：`tests/test_data_layers.py`（无网络）
+- 增量回路：`dounan_tick.py`（tick 一次：列表页找未抓过的文章 → 抓新文章 → 用每篇最新 capture 重建 dataset → query 信封；状态 `<root>/state/dounan-flower-price.json`）
+- 单测：`tests/test_data_layers.py`（无网络，含 tick 幂等的桩 session 用例）
 - 实跑命令：
   ```bash
   ~/finddata/fd-open-data-mcp/.venv/bin/python -m fd_open_data_mcp.layers.dounan_pilot --pages 2 --articles 6
+  ~/finddata/fd-open-data-mcp/.venv/bin/python -m fd_open_data_mcp.layers.dounan_tick --pages 1
   ```
-- 实跑结果（2026-12-26，真实站点）：2 页列表 + 6 篇文章 = 8 个 `RawCapture`（全 200）→ L2 139 行、6 天（2026-12-18..2026-12-23）、质量 6 项全绿、version `70d0066656d030d5` → L3 `query_concept("price.avg")` 返回 `fresh`（lag_days=3 / slack=4）。从 raw 字节重放 L2 得同一 version。
+- 实跑结果（2026-12-26，真实站点）：
+  - pilot：2 页列表 + 6 篇文章 = 8 个 `RawCapture`（全 200）→ L2 139 行、6 天（2026-12-18..2026-12-23）、质量 6 项全绿、version `70d0066656d030d5` → L3 `query_concept("price.avg")` 返回 `fresh`（lag_days=3 / slack=4）。从 raw 字节重放 L2 得同一 version。
+  - tick #1：首页 7 个候选 → 新抓 1 篇 → 163 行、coverage 2026-12-17..2026-12-23、version `55c8d8abf6cace7e`、`fresh`。
+  - tick #2：新抓 0 篇 → version / 行数 / coverage 不变（幂等）。
 - 重放要点：正文页自身带 `ArticleTitle` / `PubDate` meta（`parse_article_meta`），L2 只读 raw 字节即可解析，不依赖列表页 meta；raw 默认落 `~/.finddata/layers/`，测试用 `tmp_path`。
 - v0 的 `versions/<version>.json` 内嵌 `rows`（小数据集够用）；大数据集后续改列存/外部引用。
+
+## 6. 下一步（本契约下待做）
+
+1. **本地回路调度宿主（未定）**：`dounan_tick.tick()` 已经是调度器无关的单次执行体；宿主二选一待拍板——
+   A. DAAS 自带常驻 runner（目标真源里用户本地 DAAS 安装的 cron 目前被 suppress，需解掉）；
+   B. 复用 FACET work 定时任务。
+2. **拆 `fd-industry-data` manifest**：把 `columns` / `concepts` / `entities` / `data_period_field` 从 L1 manifest 里拆到 L2 spec 与 ConceptBinding（见 §4 表）。
+3. 把 L3 查询信封注册成 MCP 工具（现在 `query_concept()` 已是信封形状，只差工具壳）。

@@ -97,6 +97,15 @@ def parse_list_items(page_html: str) -> list[dict]:
     return items
 
 
+def price_date_of_title(title: str) -> str | None:
+    """标题「...斗南花卉市场YYYY年M月D日花卉价格信息」-> YYYY-MM-DD；无则 None。"""
+    m = _ITEM_TITLE_RE.search(title or "")
+    if m is None:
+        return None
+    y, mo, d = (int(m.group(i)) for i in (1, 2, 3))
+    return f"{y:04d}-{mo:02d}-{d:02d}"
+
+
 def parse_article_meta(page_html: str, url: str | None = None) -> dict:
     """从正文页自身抽 title / publish_date（ArticleTitle、PubDate meta，退回 h3.title / <title>）。
 
@@ -134,11 +143,9 @@ def parse_article(page_html: str, meta: dict | None = None) -> list[dict]:
         if v not in (None, ""):
             merged[k] = v
     meta = merged
-    title_m = _ITEM_TITLE_RE.search(meta.get("title", ""))
-    if title_m is None:
+    price_date = price_date_of_title(meta.get("title", ""))
+    if price_date is None:
         return []
-    year, month, day = (int(title_m.group(i)) for i in (1, 2, 3))
-    price_date = f"{year:04d}-{month:02d}-{day:02d}"
 
     table_m = re.search(r"<table.*?</table>", page_html, re.S)
     if table_m is None:

@@ -314,3 +314,72 @@ def test_query_freshness_stale_and_unknown(tmp_path):
     assert no_raw["as_of"] == ver.built_at
     # 无水位 -> unknown
     assert _freshness(type("V", (), {"watermark": None})(), 4, date(2026, 12, 26))["state"] == "unknown"
+
+
+# --------------------------------------------------------------------------
+# 增量 tick（本地回路单次执行体）：用桩 session 离线验证幂等与水位前进
+# --------------------------------------------------------------------------
+
+class _Resp:
+    def __init__(self, status_code, content):
+        self.status_code = status_code
+        self.content = content
+        self.encoding = "utf-8"
+        self.headers = {"Content-Type": "text/html; charset=utf-8"}
+
+
+class _StubSession:
+    def __init__(self, pages):
+        self.pages = pages
+        self.calls: list[str] = []
+
+    def get(self, url, **kwargs):
+        self.calls.append(url)
+        if url in self.pages:
+            return _Resp(200, self.pages[url])
+        return _Resp(404, b"")
+
+
+TICK_INDEX = """<html><body><ul>
+<li class="clearfix"><a href="/c/2026-12-25/9001.shtml">斗南花卉市场2026年12月24日花卉价格信息</a><span>2026-12-25</span></li>
+</ul></body></html>"""
+
+INDEX_URL = "https://nyncj.km.gov.cn/nygz/jgxq/index.shtml"
+ARTICLE_URL = "https://nyncj.km.gov.cn/c/2026-12-25/9001.shtml"
+
+
+def test_tick_incremental_loop_is_idempotent(tmp_path):
+    from fd_open_data_mcp.layers.dounan_tick import tick
+
+    root = tmp_path / "layers"
+    pages = {INDEX_URL: TICK_INDEX.encode("utf-8"), ARTICLE_URL: SAMPLE_ARTICLE.encode("utf-8")}
+    s1 = _StubSession(pages)
+    r1 = tick(pages=1, root=root, session=s1, today=date(2026, 12, 26))
+    assert r1["status"] == "success"
+    assert r1["L1"]["new_article_captures"] == 1
+    assert r1["L2"]["rows_count"] == 3 and r1["L2"]["watermark"] == "2026-12-24"
+    assert r1["L2"]["quality_ok"] is True
+    assert r1["L3"]["freshness"] == {"state": "fresh", "lag_days": 2, "slack_days": 4}
+    assert s1.calls == [INDEX_URL, ARTICLE_URL]
+    assert (root / "state" / "dounan-flower-price.json").exists()
+
+    # 第二次 tick：没有新文章 -> 只抓列表页，不新抓文章，version 不变
+    s2 = _StubSession(pages)
+    r2 = tick(pages=1, root=root, session=s2, today=date(2026, 12, 26))
+    assert r2["L1"]["new_article_captures"] == 0
+    assert r2["L2"]["version"] == r1["L2"]["version"]
+    assert s2.calls == [INDEX_URL]
+
+    # 上游出现新一天的文章 -> 抓新文章，水位前进，行数累加
+    new_article = SAMPLE_ARTICLE.replace("2026年12月24日", "2026年12月25日").replace(
+        "2026-12-25 10:00", "2026-12-26 10:00")
+    index2 = """<html><body><ul>
+<li class="clearfix"><a href="/c/2026-12-26/9002.shtml">斗南花卉市场2026年12月25日花卉价格信息</a><span>2026-12-26</span></li>
+</ul></body></html>"""
+    new_url = "https://nyncj.km.gov.cn/c/2026-12-26/9002.shtml"
+    s3 = _StubSession({INDEX_URL: index2.encode("utf-8"), new_url: new_article.encode("utf-8")})
+    r3 = tick(pages=1, root=root, session=s3, today=date(2026, 12, 27))
+    assert r3["L1"]["new_article_captures"] == 1
+    assert r3["L2"]["watermark"] == "2026-12-25"
+    assert r3["L2"]["rows_count"] == 6
+    assert r3["L3"]["freshness"]["state"] == "fresh"
