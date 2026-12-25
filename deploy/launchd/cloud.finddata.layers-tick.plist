@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>cloud.finddata.layers-tick</string>
+	<!-- 数据分层回路：dounan-flower-price L1 抓新文章 → L2 dataset（质量门）→ L3 query 信封。
+	     与 cloud.finddata.price-supply-refresh 同构（launchd 用户级常驻，不依赖豆包客户端/DAAS 进程）。
+	     dounan 源 T+1 发布（实测 PubDate 10:00），每天 10:40 / 16:40 / 21:40 各 tick 一次。 -->
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/bash</string>
+		<string>/Users/chengsishi/.config/finddata/bin/fd-layers-tick.sh</string>
+	</array>
+	<key>StartCalendarInterval</key>
+	<array>
+		<dict>
+			<key>Hour</key>
+			<integer>10</integer>
+			<key>Minute</key>
+			<integer>40</integer>
+		</dict>
+		<dict>
+			<key>Hour</key>
+			<integer>16</integer>
+			<key>Minute</key>
+			<integer>40</integer>
+		</dict>
+		<dict>
+			<key>Hour</key>
+			<integer>21</integer>
+			<key>Minute</key>
+			<integer>40</integer>
+		</dict>
+	</array>
+	<key>RunAtLoad</key>
+	<false/>
+	<key>StandardOutPath</key>
+	<string>/Users/chengsishi/.finddata/logs/layers-tick.launchd.out.log</string>
+	<key>StandardErrorPath</key>
+	<string>/Users/chengsishi/.finddata/logs/layers-tick.launchd.err.log</string>
+</dict>
+</plist>
