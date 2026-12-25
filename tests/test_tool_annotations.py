@@ -57,6 +57,8 @@ WRITES_STATE = {
     "crawl_request",
     # self-serve crawler (W3): probe ledger line + CrawlTask row, both live-page
     "source_probe", "source_request",
+    # W4 conventions: appends a convention line (idempotent on identical replay)
+    "convention_record",
     # data-flow steward: create/update/toggle write flow rows; notify pushes
     "data_flow_create", "data_flow_update", "notify",
     # identity pool: status applies the station timeout backstop

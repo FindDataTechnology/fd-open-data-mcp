@@ -7,7 +7,7 @@
     "shared-instance"
   ],
   "visibility": "public",
-  "description": "DaaS 开放数据核心 MCP（主面 104 工具（商业可引用 49））：概念/实体/关系与已核验指标的检索与取数（read/list/semantic/graph/四垂类读数），加上注册、策略、范围、爬取编排等控制写面。主面之外另有公开只读切面 `tool-surface.public.json`（FD_OPEN_DATA_FACE=public，14 工具），两者并存、互不替代。",
+  "description": "DaaS 开放数据核心 MCP（主面 105 工具（商业可引用 49））：概念/实体/关系与已核验指标的检索与取数（read/list/semantic/graph/四垂类读数），加上注册、策略、范围、爬取编排等控制写面。主面之外另有公开只读切面 `tool-surface.public.json`（FD_OPEN_DATA_FACE=public，14 工具），两者并存、互不替代。",
   "naming_convention": {
     "order": "verb_noun",
     "applies_to": "new_tools",
@@ -156,9 +156,10 @@
       "level": "internal",
       "tools": [
         "dataset_health",
-        "dataset_query"
+        "dataset_query",
+        "convention_record"
       ],
-      "notes": "数据分层只读查询（data-layers-contract v0）：concept → QueryEnvelope（dataset_version/as_of/watermark/freshness/rows）+ 数据集健康。只读本地 layers store，不联网不抓取；会暴露 dataset/source 与 lineage 口径，故为 internal。"
+      "notes": "数据分层只读查询（data-layers-contract v0）：concept → QueryEnvelope（dataset_version/as_of/watermark/freshness/rows）+ 数据集健康。只读本地 layers store，不联网不抓取；会暴露 dataset/source 与 lineage 口径，故为 internal。（W4 起含 convention_record：记口径约定，下次 dataset_query 套用并回显在信封 conventions。）"
     }
   ],
   "rules": {
@@ -953,6 +954,12 @@
       "destructiveHint": false,
       "idempotentHint": false,
       "openWorldHint": true
+    },
+    "convention_record": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
     }
   },
   "max_consumer_tools": 49,
@@ -973,6 +980,7 @@
     "auth_status": "data:admin",
     "confirm_binding": "data:admin",
     "consume_concepts": "data:admin",
+    "convention_record": "data:admin",
     "coverage_providers": "data:read",
     "coverage_report": "data:read",
     "crawl_request": "data:crawl:request",

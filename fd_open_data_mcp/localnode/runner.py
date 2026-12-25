@@ -196,6 +196,21 @@ def run_task_local(session, task, *, client=None, proxy_client=None, now=None,
             nxt = None
         record["next_run_utc"] = _iso_z(nxt)
     append_run_record(record, root=root)
+    try:
+        from fd_open_data_mcp.metrics import emit_event
+
+        emit_event(
+            "crawl.run",
+            task_id=task_id,
+            status=record["status"],
+            outcome=record["outcome"],
+            reason=record["reason"],
+            owner_kind=record["owner_kind"],
+            owner_id=record["owner_id"],
+            duration_ms=record["duration_ms"],
+        )
+    except Exception:  # noqa: BLE001 — 事件只是可观测性，永不打断执行
+        pass
     return {**record, "result": result}
 
 

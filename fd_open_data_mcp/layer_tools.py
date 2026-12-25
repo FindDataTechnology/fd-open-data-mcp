@@ -65,11 +65,14 @@ def register_layer_tools(mcp: FastMCP) -> None:
         if not name:
             raise ValueError("concept 不能为空")
         try:
+            from fd_open_data_mcp.conventions import ConventionStore
+
             return query_concept(
                 name,
                 dataset_store=DatasetStore(),
                 binding_store=BindingStore(),
                 raw_store=RawStore(),
+                conventions=ConventionStore(),
             )
         except KeyError as exc:
             raise ValueError(str(exc.args[0]) if exc.args else str(exc)) from exc
@@ -112,3 +115,27 @@ def register_layer_tools(mcp: FastMCP) -> None:
                 for did in ids
             ],
         }
+
+    @mcp.tool(annotations=annotations_for("convention_record"))
+    def convention_record(concept: str, note: str = "", kind: str = "note",
+                          params: dict | None = None,
+                          source_ref: str | None = None,
+                          recorded_by: str | None = None) -> dict:
+        """记一条口径约定（W4）：一次记下，下次 ``dataset_query`` 自动套用。
+
+        kind:
+          - ``prefer_dataset`` + ``params={"dataset_id": "..."}`` — 该 concept 的
+            取数改用这个 dataset 的绑定（没有匹配绑定 → applied=False）；
+          - ``round`` + ``params={"digits": 2}`` — rows 的 value 四舍五入；
+          - ``note``（默认）— 只回显在信封 ``conventions`` 里（advisory）。
+
+        记在本地 ``<layers_root>/conventions.jsonl``（同 concept 取最新）；
+        配置了 fd-memory（``FD_MEMORY_URL/TOKEN``）时镜像一页到永忆。
+        重复同一条调用不追加新行（返回 ``unchanged=True``）。
+        """
+        from fd_open_data_mcp.conventions import ConventionStore
+
+        store = ConventionStore()
+        record = store.record(concept, note, kind=kind, params=params,
+                              source_ref=source_ref, recorded_by=recorded_by)
+        return {"record": record, "conventions": store.list()}

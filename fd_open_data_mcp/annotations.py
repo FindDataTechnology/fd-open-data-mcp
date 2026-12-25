@@ -265,6 +265,9 @@ TOOL_ANNOTATIONS: dict[str, dict[str, Any]] = {
     # 只读本地分层存储（L1 raw → L2 dataset/binding）：不联网、不触发抓取、不写行。
     "dataset_query": dict(READ_ONLY),
     "dataset_health": dict(READ_ONLY),
+    # W4 conventions: appends a convention line per change; an identical replay
+    # converges (unchanged) so it is idempotent. Memory mirror is best-effort.
+    "convention_record": dict(WRITE_IDEMPOTENT),
 }
 
 

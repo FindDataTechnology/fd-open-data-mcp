@@ -18,6 +18,7 @@
     "auth_status": "data:admin",
     "confirm_binding": "data:admin",
     "consume_concepts": "data:admin",
+    "convention_record": "data:admin",
     "coverage_providers": "data:read",
     "coverage_report": "data:read",
     "crawl_request": "data:crawl:request",

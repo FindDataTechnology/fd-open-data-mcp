@@ -441,6 +441,16 @@ def record_verdict(
             delivery = {"reported": False, "reason": "bench_not_configured"}
         else:
             delivery = client.report_verdict(verdict)
+    from fd_open_data_mcp.metrics import emit_event
+
+    emit_event(
+        "bench.verdict",
+        dataset_id=verdict.get("dataset_id"),
+        version=verdict.get("version"),
+        outcome=verdict.get("outcome"),
+        ruler_key=verdict.get("ruler_key"),
+        reported=bool(delivery.get("reported")),
+    )
     return {"verdict": verdict, "delivery": delivery, "ledger_path": str(ledger.path)}
 
 

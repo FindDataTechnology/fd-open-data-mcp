@@ -421,6 +421,8 @@ class AuthzMiddleware(Middleware):
         tool = _tool_name_from_context(context)
         grant = current_request_grant()
         decision = decide(grant, tool)
+        from fd_open_data_mcp import metrics
+
         if not decision.allowed:
             emit_call_event(
                 tool=tool,
@@ -429,27 +431,32 @@ class AuthzMiddleware(Middleware):
                 grant=grant,
                 required_scope=decision.required_scope,
             )
+            metrics.record_tool_call(tool, "denied")
             raise ToolError(f"permission_denied: {decision.code} ({decision.reason})")
 
         started = time.monotonic()
         try:
             result = await call_next(context)
         except Exception:
+            elapsed = time.monotonic() - started
             emit_call_event(
                 tool=tool,
                 outcome="error",
                 code="tool_error",
                 grant=grant,
                 required_scope=decision.required_scope,
-                duration_ms=(time.monotonic() - started) * 1000.0,
+                duration_ms=elapsed * 1000.0,
             )
+            metrics.record_tool_call(tool, "error", duration_s=elapsed)
             raise
+        elapsed = time.monotonic() - started
         emit_call_event(
             tool=tool,
             outcome="ok",
             code="ok",
             grant=grant,
             required_scope=decision.required_scope,
-            duration_ms=(time.monotonic() - started) * 1000.0,
+            duration_ms=elapsed * 1000.0,
         )
+        metrics.record_tool_call(tool, "ok", duration_s=elapsed)
         return result

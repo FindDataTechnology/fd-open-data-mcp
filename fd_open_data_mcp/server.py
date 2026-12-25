@@ -51,7 +51,12 @@ mcp.add_middleware(AuthzMiddleware())
 wellknown.register(mcp)
 
 #: 共享令牌门必须放行的精确路径。**不含 /mcp**——门本身没有被这条豁免削弱。
-EXEMPT_PATHS = (wellknown.WELL_KNOWN_PATH,)
+#: W4：/metrics 同 /.well-known 一样免鉴权——只暴露聚合计数（工具名 + outcome +
+#: 耗时），没有入参、没有数据内容；给 Prometheus 抓取用。
+from fd_open_data_mcp.metrics import METRICS_PATH, register_metrics_route
+
+register_metrics_route(mcp)
+EXEMPT_PATHS = (wellknown.WELL_KNOWN_PATH, METRICS_PATH)
 
 # Attach the crawl-policy control-plane tools (add-fund-crawl-control-center).
 from fd_open_data_mcp.policy_tools import register_policy_tools

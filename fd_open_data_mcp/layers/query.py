@@ -50,12 +50,31 @@ def query_concept(
     binding_store: BindingStore,
     raw_store: RawStore | None = None,
     today: date | None = None,
+    conventions=None,
 ) -> dict:
-    """一行概念 → QueryEnvelope。没有已 review 的绑定 / 没有通过的版本 → KeyError。"""
+    """一行概念 → QueryEnvelope。没有已 review 的绑定 / 没有通过的版本 → KeyError。
+
+    ``conventions``（W4）：给一个 ``ConventionStore`` 时，把该 concept 的口径约定
+    套进信封——``prefer_dataset`` 选绑定、``round`` 把 value 四舍五入、``note``
+    只回显；信封 ``conventions`` 列出套用结果（applied / reason）。没传就不套。
+    """
     bindings = binding_store.list(concept, reviewed_only=True)
     if not bindings:
         raise KeyError(f"没有已 review 的 ConceptBinding: {concept}")
-    b = bindings[0]
+    convention = None
+    if conventions is not None:
+        try:
+            convention = conventions.get(concept)
+        except Exception:  # noqa: BLE001 — 约定读不到不拦取数
+            convention = None
+    from fd_open_data_mcp.conventions import (
+        apply_rows,
+        convention_summary,
+        select_binding,
+    )
+
+    bidx, applied_binding, reason_binding = select_binding(convention, bindings)
+    b = bindings[bidx]
     spec = dataset_store.load_spec(b.dataset_id)
     if spec is None:
         raise KeyError(f"dataset spec 不存在: {b.dataset_id}")
@@ -75,6 +94,18 @@ def query_concept(
         row["unit"] = (r.get("unit") if has_unit_col else None) or b.unit or (spec.column(b.column) or {}).get("unit")
         rows.append(row)
 
+    rows, applied_rows, reason_rows = apply_rows(convention, rows)
+    conventions_out: list[dict] = []
+    if convention:
+        kind = convention.get("kind")
+        if kind == "prefer_dataset":
+            applied, reason = applied_binding, reason_binding
+        elif kind == "round":
+            applied, reason = applied_rows, reason_rows
+        else:  # note / 未知 kind：advisory
+            applied, reason = False, "advisory"
+        conventions_out.append(convention_summary(convention, applied=applied, reason=reason))
+
     return {
         "concept": concept,
         "dataset_id": b.dataset_id,
@@ -86,6 +117,7 @@ def query_concept(
         "watermark": version.watermark,
         "freshness": _freshness(version, spec.freshness_slack_days, today or date.today()),
         "trust": _trust(b.dataset_id, version.version, dataset_store.root),
+        "conventions": conventions_out,
         "rows": rows,
     }
 
