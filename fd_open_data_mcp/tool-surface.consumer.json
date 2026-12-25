@@ -40,6 +40,16 @@
       "why": "self-serve-crawl-intake：owner 作用域提交/查看自己的抓取任务；写只落调用者自己的 custody，目标过安全闸，被拒零请求，不写 canonical。执行在 internal 运行面。"
     },
     {
+      "name": "source_probe",
+      "group": "crawl_intake",
+      "why": "self-serve-crawl-intake：source_probe 对一个 URL 做安全闸+robots+抓一页的结构侦查（title/表格/字段候选，写 probe 台账）；source_request 按侦查结果或显式字段落一条归属调用者自己的 crawl_tasks 行，排期 UTC cron；不写 canonical。"
+    },
+    {
+      "name": "source_request",
+      "group": "crawl_intake",
+      "why": "self-serve-crawl-intake：source_probe 对一个 URL 做安全闸+robots+抓一页的结构侦查（title/表格/字段候选，写 probe 台账）；source_request 按侦查结果或显式字段落一条归属调用者自己的 crawl_tasks 行，排期 UTC cron；不写 canonical。"
+    },
+    {
       "name": "crossborder_merchant_status",
       "group": "read",
       "why": "检索与取数：list_*/semantic_*/graph_search/read/read_series/resolve_entity/四垂类读数/coverage 等。"

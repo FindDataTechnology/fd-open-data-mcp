@@ -73,6 +73,14 @@ from fd_open_data_mcp.intake_tools import register_crawl_intake_tools
 
 register_crawl_intake_tools(mcp)
 
+# Attach the self-serve crawler tools (ai-native-substrate W3): source_probe
+# (one page → structural evidence + suggested extraction spec) and
+# source_request (URL → CrawlTask, cadence as UTC cron). Same commercial owner
+# boundary as crawl_intake; execution happens on the local node (localnode).
+from fd_open_data_mcp.source_tools import register_source_tools
+
+register_source_tools(mcp)
+
 # Attach the data-flow steward + notify tools (data-flow-steward-pack): owner-scoped
 # create/update/list/get of long-lived monitored flows + a commercial notify
 # surface (IM/webhook/email). Commercial, safe by construction (owner-scoped).

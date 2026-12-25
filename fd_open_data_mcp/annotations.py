@@ -198,6 +198,11 @@ TOOL_ANNOTATIONS: dict[str, dict[str, Any]] = {
     "crawl_tasks": dict(READ_ONLY),
     "crawl_task": dict(READ_ONLY),
     "crawl_result": dict(READ_ONLY),
+    # ai-native-substrate W3 self-serve crawler: both fetch a LIVE page (open
+    # world) and append state — source_probe a probe-ledger line, source_request
+    # a CrawlTask row — so neither is read-only nor replay-safe.
+    "source_probe": dict(WRITE_OPEN_WORLD_NOT_IDEMPOTENT),
+    "source_request": dict(WRITE_OPEN_WORLD_NOT_IDEMPOTENT),
     # data-flow steward: create inserts a flow row; update converges (idempotent);
     # list/get read; notify pushes to declared channels (not replay-safe).
     "data_flow_create": dict(WRITE_NOT_IDEMPOTENT),

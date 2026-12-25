@@ -107,6 +107,8 @@
     "semantic_search": "data:read",
     "semantic_search_entities": "data:read",
     "semantic_search_unified": "data:read",
+    "source_probe": "data:crawl:request",
+    "source_request": "data:crawl:request",
     "update_binding": "data:admin",
     "update_concept": "data:admin",
     "update_entity": "data:admin"
