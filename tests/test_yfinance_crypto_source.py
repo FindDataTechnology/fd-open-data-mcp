@@ -62,6 +62,23 @@ def test_adapter_extracts_from_yfinance_multiindex_columns():
     assert adapter.extract_value(df, "Close", "2026-08-14") == 2.0
 
 
+def test_adapter_extracts_a_multiindex_series_for_read_range():
+    """read_range calls extract_series on a range download; yfinance's
+    MultiIndex (Price, Ticker) columns used to collapse it to {} and the range
+    read wrote nothing."""
+    from fd_open_data_mcp.adapters import adapter_for
+
+    adapter = adapter_for("yfinance", "download_daily")
+    cols = pd.MultiIndex.from_product([["Open", "Close"], ["BTC-USD"]])
+    df = pd.DataFrame(
+        [[1.0, 1.5], [2.0, 2.5], [3.0, float("nan")]],
+        index=pd.to_datetime(["2026-12-22", "2026-12-23", "2026-12-24"]),
+        columns=cols,
+    )
+    out = adapter.extract_series(df, "Close", "2026-12-23", "2026-12-25")
+    assert out == {"2026-12-23": 2.5}  # range-filtered, NaN dropped, date-keyed
+
+
 def test_registry_carries_the_crypto_source():
     from fd_open_data_mcp.price_sources import load_registry
 
@@ -70,3 +87,6 @@ def test_registry_carries_the_crypto_source():
     assert decl.access.kind == "fd_open_data_ontology"
     assert decl.preferred_for == ("price.crypto.daily",)
     assert decl.instrument_types == ("crypto",)
+    # 落库 source_used 是 ontology 源名 yfinance；水位探针按 db_source 过滤，
+    # 少了这一钉：54 天 BTC/ETH 已入库，矩阵仍报 no_data。
+    assert decl.db_source == "yfinance"

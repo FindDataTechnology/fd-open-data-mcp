@@ -119,8 +119,10 @@ sources:
 
 
   # ---------------------------------------------------------------- crypto
-  # 部署库里 crypto 目前零观测（实测 2026-12-01）。本声明是**供给口**：数据由
-  # yfinance runner 的 `download_daily` 取，经本体读面（read_range）按需补数后缓存。
+  # 2026-12-01 实测部署库 crypto 零观测；2026-12-25 起经海外出口（windows-laptop
+  # Clash 代理）跑 yfinance download_daily + read_range 补数：BTC/ETH 各 54 天 ×
+  # CRYPTO_* 五概念落库。本声明是**供给口**：数据由 yfinance runner 的
+  # `download_daily` 取，经本体读面（read_range）按需补数后缓存。
   # 免费源、无需交易所 key；license_state=provisional（可内部消费，对外交付须声明
   # 来源与待替换）。
   crypto_yfinance_daily:
@@ -132,6 +134,10 @@ sources:
     frequency: daily
     license_state: provisional
     preferred_for: [price.crypto.daily]
+    # 物理落点：read_range → yfinance download_daily 写的行 source_used 是
+    # ``yfinance``（ontology 源名），不是注册表 key。水位探针按 db_source 过滤，
+    # 不钉死就永远 no_data（2026-12-25 实测：54 天已落库，矩阵仍报 no_data）。
+    db_source: yfinance
     access:
       kind: fd_open_data_ontology
       dsn_env: FD_OPEN_DATA_MCP_DATABASE_URL

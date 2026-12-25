@@ -110,6 +110,42 @@ class YFinanceDownloadDailyAdapter:
             return None
         return None
 
+    def extract_series(self, result: Any, column_name: str, start: str, end: str) -> dict:
+        """Pull every ``(date, column_name)`` cell with ``start <= date <= end``.
+
+        Batch form of ``extract_value`` used by ``read_range``. Needs its own
+        method because modern yfinance returns MultiIndex ``(Price, Ticker)``
+        columns even for one ticker: the generic extractor in
+        ``fetch.dispatch`` does ``result[column_name]`` (a DataFrame there, not
+        a Series) and drops the whole range. ``_flat_columns`` resolves the
+        price field to the real tuple key first.
+        """
+        if result is None or getattr(result, "empty", True):
+            return {}
+        col = _flat_columns(result).get(column_name.strip().lower())
+        if col is None:
+            return {}
+        try:
+            import pandas as pd
+        except Exception:  # noqa: BLE001 - NaN checks are best-effort
+            pd = None
+        out: dict[str, float] = {}
+        try:
+            values = result[col].tolist()
+            for idx, value in zip(result.index.tolist(), values):
+                day = _as_date(idx)
+                if day is None:
+                    continue
+                key = day.isoformat()
+                if not (start <= key <= end) or value is None:
+                    continue
+                if pd is not None and pd.isna(value):
+                    continue
+                out[key] = float(value)
+        except Exception:  # noqa: BLE001 - a malformed frame is a gap
+            return {}
+        return out
+
 
 def register_all() -> None:
     """Register all built-in yfinance adapters (idempotent).
