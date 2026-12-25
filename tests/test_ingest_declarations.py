@@ -202,3 +202,14 @@ def test_classify_paths_counts_match_inputs(tmp_path):
     assert cls["counts"]["price_like"] == 1
     assert cls["counts"]["period_series"] == 1
     assert cls["counts"]["undetermined"] == 1
+
+
+def test_classify_paths_reads_concepts_from_bindings_yaml(tmp_path):
+    """L2 分层（数据分层契约 v0 §4）：concepts 拆到 bindings.yaml，manifest 不再内联。"""
+    p = _manifest(tmp_path, "px2", "data_period: day\n")
+    (p.parent / "bindings.yaml").write_text(
+        "version: '1'\nsource_id: px2\nbindings:\n"
+        "  - column: close\n    concept: price.close\n", encoding="utf-8")
+    cls = classify_paths(glob_manifests(tmp_path))
+    assert cls["total"] == 1
+    assert cls["counts"]["price_like"] == 1

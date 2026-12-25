@@ -267,7 +267,25 @@ def probe_coverage_consistency(    read_fn: Callable[..., dict],
 BUCKETS = ("price_like", "period_series", "undetermined")
 
 
-def classify_manifest(data: dict[str, Any]) -> dict[str, Any]:
+def _bindings_next_to(manifest_path: Path) -> list[dict[str, Any]]:
+    """L2 分层（数据分层契约 v0 §4）：concepts 拆在同目录 bindings.yaml。
+
+    L1 manifest 不再内联 concepts；语义绑定在 ``bindings.yaml`` 的 ``bindings``。读不到
+    就返回空列表（旧式内联 manifest 走调用方自己的 data["concepts"]）。
+    """
+    bpath = manifest_path.parent / "bindings.yaml"
+    if not bpath.is_file():
+        return []
+    try:
+        doc = _load_yaml(bpath)
+    except Exception:  # noqa: BLE001 - 坏 bindings 不该挡住分桶
+        return []
+    raw = doc.get("bindings")
+    return [b for b in raw if isinstance(b, dict)] if isinstance(raw, list) else []
+
+
+def classify_manifest(data: dict[str, Any], *,
+                      concepts: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """按 manifest 里的事实给一个桶 + 建议声明值（**不写回**）。
 
     判据只用可观测信号，不做语义猜测：
@@ -278,10 +296,13 @@ def classify_manifest(data: dict[str, Any]) -> dict[str, Any]:
                          → 建议 `overwrite_with_history`
       * `undetermined`   两者都没有 → **不给建议**，列进待人工读的清单
 
+    ``concepts`` 可显式传入（bindings.yaml 里的绑定）；省略时读旧式内联
+    ``data["concepts"]``。
+
     覆盖能力一律建议 `gaps_only`：只有真的实现了区间缺口返回的源才该声明 `full`，
     而这一点必须由 `probe_coverage_consistency` 验证，不能靠分桶推断。
     """
-    concepts = data.get("concepts") or []
+    concepts = concepts if concepts is not None else (data.get("concepts") or [])
     codes = [str(c.get("concept") or "") for c in concepts if isinstance(c, dict)]
     price_like = any(("price" in c) or ("close" in c) for c in codes)
     has_period = bool(data.get("data_period"))
@@ -315,8 +336,11 @@ def classify_paths(paths: Iterable[str | Path]) -> dict[str, Any]:
     """分桶汇总；每个桶给出计数与前若干个源名，供人工复核。"""
     buckets: dict[str, list[dict[str, Any]]] = {b: [] for b in BUCKETS}
     for p in paths:
-        data = _load_yaml(Path(p))
-        info = classify_manifest(data)
+        path = Path(p)
+        data = _load_yaml(path)
+        # 先看旧式内联 concepts；没有则读 L2 bindings.yaml
+        concepts = data.get("concepts") or _bindings_next_to(path)
+        info = classify_manifest(data, concepts=concepts)
         buckets[info["bucket"]].append({
             "name": str(data.get("name") or Path(p).parent.name),
             "path": str(p),

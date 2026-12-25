@@ -144,6 +144,19 @@
 
 拆完后 L1 manifest 只剩：`source_url / schedule(UTC) / auth_profile / requires_env / limit_kind / site / 出口`。
 
+**2026-12-26 已拆**（`fd-industry-data` 仓 `feat/data-layers-manifest`）：
+
+- `spiders/<src>/manifest.yaml` = L1 采集面；`spiders/<src>/dataset.yaml` = L2 DatasetSpec
+  （`datasets[].{command, dataset_id, columns, period_field, grain?, quality?}`）；
+  `spiders/<src>/bindings.yaml` = L2 语义面（`bindings[]` + `entities[]`）。
+- 访问器 `fd_industry_data.manifest_layers`（`columns_for_command` / `period_field_for` /
+  `bindings_for` / `entities_for`）先读新文件、回退旧 manifest 内联字段；
+  `validate_manifests.py` 把残留 L2 字段判违规，`scripts/split_manifest_layers.py` 幂等迁移
+  （168 源：162 拆分 / 6 旧式无 L2）。落地说明见
+  `fd-industry-data/docs/data-layers-manifest-split.md`。
+- 下表里 `crawl_policies.concept_ids`、`refresh/runner.refresh_concept`、`fd-scraw-harness`
+  三行仍待做（不属于 manifest 拆分）。
+
 ## 5. 试点（本仓 `fd_open_data_mcp/layers/`）
 
 - 契约实现：`contracts.py`（RawCapture / DatasetSpec / DatasetVersion / ConceptBinding / QueryEnvelope）
