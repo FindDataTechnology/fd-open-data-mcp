@@ -144,6 +144,38 @@ sources:
       Yahoo Finance 日线（BTC-USD / ETH-USD）。概念族 CRYPTO_*（entity_type=crypto）。
       免费源，无 SLA；缺口如实返回，不合成。要接持牌行情时把 preferred_for 移走即可。
 
+  # ---------------------------------------------------------------- 指数（基准）现役上游
+  # price-supply-recovery：`index-seed` 实测零观测、`daas_akshare_index_none` 冻在
+  # 2026-11-06 之前，于是 `price.index.daily` 的首选源换成这条公网日线通道
+  # （新浪 K 线 JSON，免 key，只读）。抓取与写回在 `price_sources/index_sina.py`：
+  # 行由 `import_index_seed` 原样落库，`source_used='index_sina_daily'`，
+  # 4 条基准 000300 / 000905 / 000001 / 399001（修复后按日刷新）。
+  #
+  # 许可：公网免费行情 → provisional（可内部消费；对外交付必须带来源与"待持牌源
+  # 替换"声明，闸门见 price_sources.delivery）。持牌源到位后把 preferred_for 移走即可。
+  # 锚点：指数不复权 → adjustment=not_applicable（空值 ≠ 不适用）。
+  index_sina_daily:
+    instrument_types: [index]
+    markets: [XSHG, XSHE]
+    adjustment: not_applicable
+    adjustment_anchor: null
+    factor_source: null
+    frequency: daily
+    license_state: provisional
+    preferred_for: [price.index.daily]
+    access:
+      kind: sina_kline
+    watermark:
+      entity_type: index
+      concept_codes: [price.close]
+      # 与 index-seed / 结算基准映射同一组 4 条宽基与综指。
+      reference_basket: ["000300", "000905", "000001", "399001"]
+      lookback_days: 400
+    notes: >-
+      新浪 quotes.sina.cn CN_MarketDataService.getKLineData（scale=240 日线，免 key）。
+      换上游=换 source_id：本条是新口径，不改写 index-seed 的历史行与声明。
+      水位仍由 semantic_observations 派生（参照篮下界），声明里不写水位。
+
   # ---------------------------------------------------------------- 指数（基准）
   # 指数实体与 index 概念族已注册，但**全库零观测**（实测）。本口径为一次性种子导入
   # 预留：source_id 与许可状态先立起来，数据落库后同一 id 直接可用。
@@ -158,7 +190,9 @@ sources:
     factor_source: null
     frequency: daily
     license_state: provisional
-    preferred_for: [price.index.daily]
+    # price-supply-recovery 起不再首选：零观测，首选权移交 index_sina_daily。
+    # 声明与历史行原样保留（一次性种子通道，仍是可解析的合法口径）。
+    preferred_for: []
     access:
       kind: federated_view
       dsn_env: ASTOCK_DSN
@@ -259,7 +293,7 @@ sources:
     factor_source: null
     frequency: daily
     license_state: legacy
-    preferred_for: []   # price.index.daily 首选源仍是 index-seed
+    preferred_for: []   # price.index.daily 首选源是 index_sina_daily（price-supply-recovery 起）
     access:
       kind: daas_local_sqlite
       sqlite_path: /app/fd-daas-mcp/data/daas.db

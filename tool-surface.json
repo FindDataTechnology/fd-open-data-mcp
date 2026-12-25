@@ -7,7 +7,7 @@
     "shared-instance"
   ],
   "visibility": "public",
-  "description": "DaaS 开放数据核心 MCP（主面 99 工具（商业可引用 47））：概念/实体/关系与已核验指标的检索与取数（read/list/semantic/graph/四垂类读数），加上注册、策略、范围、爬取编排等控制写面。主面之外另有公开只读切面 `tool-surface.public.json`（FD_OPEN_DATA_FACE=public，14 工具），两者并存、互不替代。",
+  "description": "DaaS 开放数据核心 MCP（主面 100 工具（商业可引用 47））：概念/实体/关系与已核验指标的检索与取数（read/list/semantic/graph/四垂类读数），加上注册、策略、范围、爬取编排等控制写面。主面之外另有公开只读切面 `tool-surface.public.json`（FD_OPEN_DATA_FACE=public，14 工具），两者并存、互不替代。",
   "naming_convention": {
     "order": "verb_noun",
     "applies_to": "new_tools",
@@ -140,6 +140,14 @@
         "update_entity"
       ],
       "notes": "控制写面：实体新增/更新、注册数据源、导入、策略与 scope 增删改、爬取编排与触发、绑定评审。这些会改注册表或触发抓取，不进商业可引用集。"
+    },
+    {
+      "group": "price_supply",
+      "level": "internal",
+      "tools": [
+        "price_supply_matrix"
+      ],
+      "notes": "行情源供给与新鲜度矩阵（price-supply-recovery）：只读，但会暴露 license_state/source_id 与内部水位口径，故为 internal，不进商业/公开面。"
     }
   ],
   "rules": {
@@ -892,6 +900,12 @@
       "destructiveHint": false,
       "idempotentHint": true,
       "openWorldHint": true
+    },
+    "price_supply_matrix": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
     }
   },
   "max_consumer_tools": 47

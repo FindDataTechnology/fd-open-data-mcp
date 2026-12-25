@@ -62,3 +62,24 @@ from fd_open_data_mcp.price_sources.delivery import (  # noqa: F401
     required_attribution,
     resolve_licensed_adapter,
 )
+
+from fd_open_data_mcp.price_sources.index_sina import (  # noqa: F401
+    BENCHMARK_NAMES,
+    DEFAULT_BENCHMARK_CODES,
+    SINA_KLINE_URL,
+    SinaIndexError,
+    SinaIndexFetch,
+    fetch_sina_index_daily,
+    ingest_index_sina,
+    parse_sina_kline,
+    sina_symbol,
+)
+from fd_open_data_mcp.price_sources.supply_matrix import (  # noqa: F401
+    CALENDAR_WEEKDAY_APPROX,
+    DEFAULT_STALE_AFTER_TRADING_DAYS,
+    SCHEMA as SUPPLY_MATRIX_SCHEMA,
+    build_supply_matrix,
+    business_days_between,
+    staleness,
+    unreachable_watermarks,
+)

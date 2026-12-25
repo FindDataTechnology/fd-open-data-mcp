@@ -85,6 +85,13 @@ from fd_open_data_mcp.coverage_tools import register_coverage_tools
 
 register_coverage_tools(mcp)
 
+# Attach the price-supply freshness matrix (price-supply-recovery): one
+# read-only table of every declared price source — markets, frequency,
+# watermark, license_state, is_stale — plus one row per price family.
+from fd_open_data_mcp.price_supply_tools import register_price_supply_tools
+
+register_price_supply_tools(mcp)
+
 # Attach the authenticated-crawling identity-pool tools (session-pool 4.2):
 # pool overview / event stream / login-required registration. Reads share the
 # aggregations the Console auth panel renders; the write only records rows —

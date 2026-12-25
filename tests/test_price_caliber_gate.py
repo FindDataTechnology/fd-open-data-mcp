@@ -191,10 +191,12 @@ def test_green_when_everything_converges(session, monkeypatch, tmp_path):
                 date="2026-07-10", granularity="day", value="36.73",
                 source_used="akshare",
             ),
+            # 指数首选源自 price-supply-recovery 起是 index_sina_daily
+            # （index-seed 零观测已让出首选权）→ 夹具跟着首选源走
             SemanticObservation(
                 concept_id=ci.id, entity_type="index", entity_id=idx.id,
                 date="2026-07-10", granularity="day", value="3980.1",
-                source_used="index-seed",
+                source_used="index_sina_daily",
             ),
         ]
     )

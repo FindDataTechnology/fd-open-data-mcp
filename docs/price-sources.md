@@ -34,7 +34,7 @@ list_price_sources()  ← 消费方唯一出口，不缓存水位
     license_state: licensed            # self_crawl|licensed|byok|legacy|provisional|seed
     preferred_for: []                  # 只有"首选源"才填（见二）
     access:                            # 取数方式：按协议，不按源名
-      kind: federated_view             # federated_view|fd_open_data_ontology|polygon|simulated
+      kind: federated_view             # federated_view|fd_open_data_ontology|polygon|simulated|daas_local_sqlite|sina_kline
       dsn_env: ASTOCK_DSN              # federated_view 必填
     watermark:
       entity_type: stock
@@ -100,8 +100,21 @@ cd fd-open-data-mcp
 
 ## 四、指数（基准）从哪来
 
-指数族（`price.index.daily`）实测**全库零观测**，而价格抓取自 2026-10-07 冻结，不能靠重抓补。
-所以走一次性种子通道：
+`price.index.daily` 的**首选源**自 price-supply-recovery 起是 `index_sina_daily`：新浪公网 K 线
+JSON（`quotes.sina.cn` `CN_MarketDataService.getKLineData`，scale=240 日线，免 key），
+覆盖 4 条基准 `000300 / 000905 / 000001 / 399001`，实现在
+`fd_open_data_mcp/price_sources/index_sina.py`：
+
+```python
+from fd_open_data_mcp.price_sources import ingest_index_sina
+out = ingest_index_sina(session, datalen=1023)   # 抓取 → import_index_seed 原样落库 → 当场派生水位
+# out["state"]: ok | partial（部分指数抓取失败，其余照导）| fetch_failed（全失败，不写一行）
+```
+
+- 落 `source_used='index_sina_daily'`、`license_state=provisional`（对外须声明来源与"待替换"）。
+- 幂等：`ON CONFLICT DO NOTHING`，重跑不产生重复行；没有值的格子**不落行**。
+- 换上游 = **换 source_id**：`index-seed` 的声明与历史行原样保留（`preferred_for: []`，退为对照）。
+- 上一代一次性种子通道（`scripts/import_index_seed.py seed.csv` → `index-seed`）仍在，规则不变：
 
 ```bash
 # CSV: date,symbol,open,high,low,close,volume,amount,name
@@ -109,13 +122,21 @@ cd fd-open-data-mcp
 .venv/bin/python scripts/import_index_seed.py seed.csv
 ```
 
-- 落 `source_used='index-seed'`、`license_state=provisional`（对外须声明）。
-- 幂等：重跑同一份 CSV 不会产生重复行。
-- 空值**不落行**（"没有"不是"零"）；坏行进 rejected 并给原因，其余照写。
 - 指数与个股同码（`000300` 既是沪深300也是厦门港务）按 `entity_type` 区分，永不按裸码解析。
+- 持牌源到位后：登记新源 → 把 `preferred_for: [price.index.daily]` 移过去 → `index_sina_daily` 退为对照。
 
-持牌源到位后：登记新源 → 把 `preferred_for: [price.index.daily]` 移过去 → `index-seed` 退为
-对照源。**不需要删数据**。
+### 覆盖与新鲜度矩阵（`price_supply_matrix`）
+
+单一只读的「市场 × 资产 × 频率 × source_id × watermark × license_state × is_stale」总表：
+MCP 工具 `price_supply_matrix`（`fd_open_data_mcp/price_supply_tools.py`），计算在
+`price_sources/supply_matrix.py`（工具/CLI/看板共用同一函数）。
+
+- `is_stale` 按**工作日**滞后判定（`lag_trading_days > stale_after_trading_days`，默认 2）：
+  `calendar="weekday_approximation"`——库里还没有交易所日历，节假日会被算作交易日 →
+  高估滞后 → 更早报 stale（安全方向）。
+- `watermark.status='unreachable'` → `is_stale=None`（判不出，绝不写 True/False）；
+  `status='no_data'` → `is_stale=True`（零观测就是陈旧）。
+- 另给 `families[]`：每个价格族指向它的首选源与 stale 状态。
 
 ## 五、常见误判
 

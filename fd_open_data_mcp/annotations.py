@@ -214,6 +214,10 @@ TOOL_ANNOTATIONS: dict[str, dict[str, Any]] = {
     "coverage_report": dict(READ_ONLY),
     "coverage_providers": dict(READ_ONLY),
 
+    # ── price-supply freshness matrix (price_supply_tools.py) ──────────────
+    # Pure read: declarations (static YAML) + watermarks derived by SELECT only.
+    "price_supply_matrix": dict(READ_ONLY),
+
     # ── identity pool (auth_tools.py) ──────────────────────────────────────
     # auth_status applies the station deadline backstop: expired stations are
     # closed and evented, so it can write even though it is a status read.

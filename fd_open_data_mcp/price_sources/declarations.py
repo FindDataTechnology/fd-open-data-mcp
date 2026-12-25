@@ -47,6 +47,10 @@ ACCESS_KINDS = (
     "daas_local_sqlite",       # DAAS 服务本地 sqlite（scraw_<code>_daily）；
                                # 文件只在 fd-daas-mcp 的 pod 里，消费方按声明知悉
                                # 可达边界，水位探针试开、开不到就如实判不出。
+    "sina_kline",              # 新浪公网 K 线 JSON（免 key，只读）；指数日线的
+                               # 现役上游（price-supply-recovery）。抓取实现
+                               # 在 price_sources/index_sina.py，写回后水位照常由
+                               # semantic_observations 派生。
 )
 
 #: 对外交付允许的许可状态。``seed``/``provisional`` 不在其中——它们只能内部消费。
