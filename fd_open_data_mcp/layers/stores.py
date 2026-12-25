@@ -29,6 +29,12 @@ from .contracts import (
 )
 
 DEFAULT_ROOT = "~/.finddata/layers"
+ENV_ROOT = "FD_LAYERS_ROOT"
+
+
+def layers_root() -> Path:
+    """layers 存储根：`FD_LAYERS_ROOT` 覆盖默认 `~/.finddata/layers`（MCP 服务/测试用）。"""
+    return Path(os.environ.get(ENV_ROOT) or DEFAULT_ROOT).expanduser()
 
 
 def _atomic_write(path: Path, data: bytes) -> None:
@@ -50,8 +56,8 @@ def _loads(path: Path):
 class RawStore:
     """L1 存储：字节内容寻址 + capture 元数据 + run 账。"""
 
-    def __init__(self, root: str | os.PathLike = DEFAULT_ROOT):
-        self.root = Path(root).expanduser()
+    def __init__(self, root: str | os.PathLike | None = None):
+        self.root = Path(root).expanduser() if root is not None else layers_root()
 
     # -- bytes ---------------------------------------------------------
     def put_bytes(self, raw: bytes) -> str:
@@ -101,8 +107,8 @@ class RawStore:
 class DatasetStore:
     """L2 存储：spec + version + latest（只指向通过质量门的版本）。"""
 
-    def __init__(self, root: str | os.PathLike = DEFAULT_ROOT):
-        self.root = Path(root).expanduser()
+    def __init__(self, root: str | os.PathLike | None = None):
+        self.root = Path(root).expanduser() if root is not None else layers_root()
 
     def _dir(self, dataset_id: str) -> Path:
         return self.root / "datasets" / dataset_id
@@ -171,8 +177,8 @@ class DatasetStore:
 class BindingStore:
     """L2 语义子层：concept -> (dataset_id, column)。"""
 
-    def __init__(self, root: str | os.PathLike = DEFAULT_ROOT):
-        self.root = Path(root).expanduser()
+    def __init__(self, root: str | os.PathLike | None = None):
+        self.root = Path(root).expanduser() if root is not None else layers_root()
 
     def _path(self, concept: str) -> Path:
         return self.root / "bindings" / f"{concept}.json"

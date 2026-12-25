@@ -7,7 +7,7 @@
     "shared-instance"
   ],
   "visibility": "public",
-  "description": "DaaS 开放数据核心 MCP（主面 100 工具（商业可引用 47））：概念/实体/关系与已核验指标的检索与取数（read/list/semantic/graph/四垂类读数），加上注册、策略、范围、爬取编排等控制写面。主面之外另有公开只读切面 `tool-surface.public.json`（FD_OPEN_DATA_FACE=public，14 工具），两者并存、互不替代。",
+  "description": "DaaS 开放数据核心 MCP（主面 102 工具（商业可引用 47））：概念/实体/关系与已核验指标的检索与取数（read/list/semantic/graph/四垂类读数），加上注册、策略、范围、爬取编排等控制写面。主面之外另有公开只读切面 `tool-surface.public.json`（FD_OPEN_DATA_FACE=public，14 工具），两者并存、互不替代。",
   "naming_convention": {
     "order": "verb_noun",
     "applies_to": "new_tools",
@@ -148,6 +148,15 @@
         "price_supply_matrix"
       ],
       "notes": "行情源供给与新鲜度矩阵（price-supply-recovery）：只读，但会暴露 license_state/source_id 与内部水位口径，故为 internal，不进商业/公开面。"
+    },
+    {
+      "group": "layers",
+      "level": "internal",
+      "tools": [
+        "dataset_health",
+        "dataset_query"
+      ],
+      "notes": "数据分层只读查询（data-layers-contract v0）：concept → QueryEnvelope（dataset_version/as_of/watermark/freshness/rows）+ 数据集健康。只读本地 layers store，不联网不抓取；会暴露 dataset/source 与 lineage 口径，故为 internal。"
     }
   ],
   "rules": {
@@ -252,7 +261,9 @@
       "seed_entity_identifiers",
       "update_binding",
       "update_concept",
-      "update_entity"
+      "update_entity",
+      "dataset_query",
+      "dataset_health"
     ],
     "note": "判据=是否只读。只读检索/取数进 commercial；任何改注册表或触发抓取的进 internal。公开只读切面见 tool-surface.public.json。",
     "commercial_exemptions": [
@@ -902,6 +913,18 @@
       "openWorldHint": true
     },
     "price_supply_matrix": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "dataset_query": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "dataset_health": {
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,

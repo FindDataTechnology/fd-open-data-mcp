@@ -116,6 +116,13 @@ register_restaurant_tools(mcp)
 register_hotel_tools(mcp)
 register_flower_tools(mcp)
 
+# Attach the data-layers read tools (data-layers-contract v0): concept → QueryEnvelope
+# (dataset_version / as_of / watermark / freshness / rows) + dataset health. Reads the
+# local layered store only (L1 raw → L2 dataset/binding); no network, no crawl trigger.
+from fd_open_data_mcp.layer_tools import register_layer_tools
+
+register_layer_tools(mcp)
+
 
 def _session():
     return get_database().get_session()

@@ -255,6 +255,11 @@ TOOL_ANNOTATIONS: dict[str, dict[str, Any]] = {
     "flower_planted_area": dict(READ_ONLY),
     "flower_company_financials": dict(READ_ONLY),
     "flower_trade": dict(READ_ONLY),
+
+    # ── data layers (layer_tools.py) ───────────────────────────────────────
+    # 只读本地分层存储（L1 raw → L2 dataset/binding）：不联网、不触发抓取、不写行。
+    "dataset_query": dict(READ_ONLY),
+    "dataset_health": dict(READ_ONLY),
 }
 
 
