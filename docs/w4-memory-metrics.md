@@ -96,8 +96,9 @@ fd_open_data_mcp_tool_duration_seconds_count{tool="dataset_query"} 3
   Authorization（只带 `server.headers`），所以后端靠静态 bearer（共享 bearer = service principal，全 scope）。
   `/metrics` 与 `/.well-known/line-manifest.json` 在 `EXEMPT_PATHS` 免鉴权。
 - **镜像与部署**：`ccr.ccs.tencentyun.com/finddata/fd-open-data-mcp:sha-51372ac`（= main merge PR #7，
-  digest `sha256:b064f989…`；GitHub `image` workflow 只推 hkccr 并铸 sha tag，ccr 由本机
-  `~/.config/finddata/bin/tcr-sync.sh` 回灌）。真源是 `fd-infra-deploy` gitee/main
+  digest `sha256:b064f989…`；GitHub `image` workflow 按设计只推 hkccr 并铸 sha tag（无 ccr 凭据需求），
+  ccr 由 cheap9 的 tcr-relay 自动回灌——实测 16:21 自动同步 `sha-51372ac`；大镜像上行偶发超时重试，
+  急用可本机 `~/.config/finddata/bin/tcr-sync.sh <image:tag>` 即时回灌）。真源是 `fd-infra-deploy` gitee/main
   `all-services/prod/fd-open-data-mcp.yaml`（ArgoCD app `all-services-prod`，selfHeal，别再直接 kubectl
   apply——会被 Argo 回滚）；该清单 `envFrom` 已加 `secretRef: fd-open-data-bench`。
 - **实测（2026-12-26）**：直连 pod：无 Authorization → 401；带 bearer → `tools/list` 100（全量）且
@@ -128,5 +129,8 @@ fd_open_data_mcp_tool_duration_seconds_count{tool="dataset_query"} 3
 - **知验台上报**：已接通（见 `docs/bench-verdict.md` §4.1：域 `fd-observatory` id 8、rubric 93/94、
   consumer 16、verdict `run_id=31`），旧「422」描述仅作历史。
 - **facet work tool executor**：已接（见 `docs/local-node.md`：paas-tide gitee/main `a92df02905`）。
-- **公网入口**：`https://mcp.finddatatech.cloud/health` 2026-12-26 实测 502（该域 ingress 另查）；
-  当前网关经集群内 svc / NodePort 访问已可用。
+- **公网入口**：`https://mcp.finddatatech.cloud` 由 cheap-1 Caddy → `edge/routes/mcp-gateway.caddy` →
+  `fd-prod/fd-mcp-gateway`（NodePort 31930）。2026-12-26 修掉 edge 只收 `/mcp/*` 漏精确 `/health`、`/mcp`
+  而落进旧 18080 兜底导致的 502（`fd-infra-deploy` `5f7b3896`）。实测：`/health` 200、`/healthz` 200、
+  `POST /mcp` 与 `/mcp/bundle/open-data` 401、`/fd-open-data-mcp/.well-known/line-manifest.json` 200；
+  `wire`/`lex` 的 `/mcp` 也同步从 502 恢复 401。
