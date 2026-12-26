@@ -23,6 +23,8 @@ def _allow_owner(monkeypatch, tmp_path):
     monkeypatch.setenv("FD_INTAKE_OWNER_IDS", "internal:team-a,internal:team-b")
     monkeypatch.setenv("FD_TEAM_STORE_DIR", str(tmp_path))
     monkeypatch.setenv("FD_LOCAL_NODE_ROOT", str(tmp_path / "node"))
+    # 其它测试文件曾直接写 os.environ 留下 token，会让 /local/rpc 401；这里显式清干净
+    monkeypatch.delenv("MCP_BEARER_TOKEN", raising=False)
 
 
 def _fake_run_crawl(calls=None):

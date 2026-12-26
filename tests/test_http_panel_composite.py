@@ -22,13 +22,15 @@ def panel_db(tmp_path, monkeypatch):
 
 
 def _asgi_with_env(monkeypatch, *, token="", serve_panel=None):
-    os.environ.pop("MCP_BEARER_TOKEN", None)
+    # via monkeypatch so the env does not leak into later test files (a leftover
+    # MCP_BEARER_TOKEN used to make tests/test_local_rpc.py 401 in a full run)
+    monkeypatch.delenv("MCP_BEARER_TOKEN", raising=False)
     if token:
-        os.environ["MCP_BEARER_TOKEN"] = token
+        monkeypatch.setenv("MCP_BEARER_TOKEN", token)
     if serve_panel is not None:
-        os.environ["SERVE_PANEL"] = serve_panel
+        monkeypatch.setenv("SERVE_PANEL", serve_panel)
     else:
-        os.environ.pop("SERVE_PANEL", None)
+        monkeypatch.delenv("SERVE_PANEL", raising=False)
     from fd_open_data_mcp import server
     return server._http_asgi()
 
