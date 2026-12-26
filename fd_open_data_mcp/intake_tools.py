@@ -120,3 +120,31 @@ def register_crawl_intake_tools(mcp: FastMCP) -> None:
                                      task_id=task_id, limit=limit, offset=offset)
         finally:
             s.close()
+
+    @mcp.tool(annotations=annotations_for("crawl_run_task"))
+    def crawl_run_task(owner_kind: str, owner_id: str, task_id: int) -> dict:
+        """在本节点立即执行该 owner 名下的某条抓取任务（确定性执行，不开 LLM 会话）。
+
+        这是本地节点的「谁真正去抓」落点：facet work 的 tool executor
+        （kernel ``createToolExecutor`` → ``POST /local/rpc`` 的 JSON-RPC
+        ``tools/call``）按 run-card 的 ``input.arguments`` 调本工具，也可以直接
+        调来「立即跑一次」。执行走 ``intake.run_crawl_task``（安全闸 → 抓取抽取
+        → 投递 → 计量 → 落结局），写本地账本 ``~/.finddata/node/runs.jsonl`` 并
+        发 ``crawl.run`` 事件；成功的 ``status`` 是 ``delivered``。
+        owner 作用域：属于别人的任务返回 ``{"status": "not_found"}``，
+        不在部署允许集的 owner 返回 ``forbidden``。
+        """
+        denied = _forbidden(owner_kind, owner_id)
+        if denied:
+            return denied
+        from fd_open_data_mcp.localnode import runner as local_runner
+        from fd_open_data_mcp.models import CrawlTask
+
+        s = _session()
+        try:
+            row = s.get(CrawlTask, task_id)
+            if row is None or row.owner_kind != owner_kind or row.owner_id != owner_id:
+                return {"status": "not_found", "task_id": task_id}
+            return local_runner.run_task_local(s, row)
+        finally:
+            s.close()

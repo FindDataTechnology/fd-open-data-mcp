@@ -30,6 +30,11 @@
       "why": "self-serve-crawl-intake：owner 作用域提交/查看自己的抓取任务；写只落调用者自己的 custody，目标过安全闸，被拒零请求，不写 canonical。执行在 internal 运行面。"
     },
     {
+      "name": "crawl_run_task",
+      "group": "crawl_intake",
+      "why": "self-serve-crawl-intake：crawl_run_task 在本节点立即执行一条自己名下的 CrawlTask（安全闸→抓取抽取→投递→计量→落结局），写 runs.jsonl 账本并发 crawl.run 事件；成功后 status=delivered。facet work tool executor（POST /local/rpc 的 JSON-RPC tools/call）与 run-due 走同一个本地执行器。"
+    },
+    {
       "name": "crawl_task",
       "group": "crawl_intake",
       "why": "self-serve-crawl-intake：owner 作用域提交/查看自己的抓取任务；写只落调用者自己的 custody，目标过安全闸，被拒零请求，不写 canonical。执行在 internal 运行面。"

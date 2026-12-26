@@ -58,6 +58,12 @@ from fd_open_data_mcp.metrics import METRICS_PATH, register_metrics_route
 register_metrics_route(mcp)
 EXEMPT_PATHS = (wellknown.WELL_KNOWN_PATH, METRICS_PATH)
 
+# ai-native-substrate W3.5: single-POST JSON-RPC bridge for facet work's
+# kernel createToolExecutor (POST /local/rpc, same auth gate as /mcp).
+from fd_open_data_mcp.localnode.rpc import register_tool_rpc_route
+
+register_tool_rpc_route(mcp)
+
 # Attach the crawl-policy control-plane tools (add-fund-crawl-control-center).
 from fd_open_data_mcp.policy_tools import register_policy_tools
 

@@ -21,6 +21,7 @@ tools:
   - {backend: /fd-open-data-mcp, tool_name: coverage_providers, alias: coverage_providers}
   - {backend: /fd-open-data-mcp, tool_name: crawl_request, alias: crawl_request}
   - {backend: /fd-open-data-mcp, tool_name: crawl_result, alias: crawl_result}
+  - {backend: /fd-open-data-mcp, tool_name: crawl_run_task, alias: crawl_run_task}
   - {backend: /fd-open-data-mcp, tool_name: crawl_task, alias: crawl_task}
   - {backend: /fd-open-data-mcp, tool_name: crawl_tasks, alias: crawl_tasks}
   - {backend: /fd-open-data-mcp, tool_name: source_probe, alias: source_probe}

@@ -5,7 +5,7 @@ description: Open-data toolkit (fd-open-data-mcp) — search concepts, read veri
 
 # fd-open-data（开放数据面）
 
-工具来自 **fd-open-data-mcp** 的 consumer 面（49 个工具，scope `data:read` + `data:crawl:request`）。
+工具来自 **fd-open-data-mcp** 的 consumer 面（50 个工具，scope `data:read` + `data:crawl:request`）。
 `fd-mcp-registry` 的 gateway face 见 `faces/fd-open-data-agent.yaml`。
 
 ## 什么时候用哪个

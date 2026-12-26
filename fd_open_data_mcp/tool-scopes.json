@@ -23,6 +23,7 @@
     "coverage_report": "data:read",
     "crawl_request": "data:crawl:request",
     "crawl_result": "data:crawl:request",
+    "crawl_run_task": "data:crawl:request",
     "crawl_status": "data:admin",
     "crawl_task": "data:crawl:request",
     "crawl_tasks": "data:crawl:request",

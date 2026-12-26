@@ -203,6 +203,10 @@ TOOL_ANNOTATIONS: dict[str, dict[str, Any]] = {
     # a CrawlTask row — so neither is read-only nor replay-safe.
     "source_probe": dict(WRITE_OPEN_WORLD_NOT_IDEMPOTENT),
     "source_request": dict(WRITE_OPEN_WORLD_NOT_IDEMPOTENT),
+    # ai-native-substrate W3.5: local node execution of one own CrawlTask — fetches
+    # live targets (open world) and writes status/rows + a runs.jsonl ledger line
+    # (not replay-safe: a re-run fetches again and appends another ledger line).
+    "crawl_run_task": dict(WRITE_OPEN_WORLD_NOT_IDEMPOTENT),
     # data-flow steward: create inserts a flow row; update converges (idempotent);
     # list/get read; notify pushes to declared channels (not replay-safe).
     "data_flow_create": dict(WRITE_NOT_IDEMPOTENT),
