@@ -111,4 +111,4 @@ FACET_WORK_TOOL_NAME=crawl_run_task        # 默认即此；换工具才要改
 端到端演练（真实抓取 `https://example.com/`，带 `MCP_BEARER_TOKEN`）：
 `facet work declare` 一张 `crawl_task_card` → `facet work tick --once --now <nextAt+5s>` →
 `settled: committed/pass/executor=tool` → 交付行 `{"headline": "...", "_url": "https://example.com/"}`、
-`runs.jsonl` 一行、facet ledger 一行 `tool/pass`。重跑脚本见本轮会话记录 `/tmp/fd-e2e-w35/run_e2e.sh`。
+`runs.jsonl` 一行、facet ledger 一行 `tool/pass`。重跑：`PAAS_TIDE_DIR=<paas-tide 检出> bash scripts/e2e-facet-work-tool-executor.sh`（默认只写 `/tmp/fd-e2e-w35`，不碰真实 `~/.finddata/node`）。
