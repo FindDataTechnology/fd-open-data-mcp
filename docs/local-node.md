@@ -16,6 +16,27 @@ ai-native-substrate W3。定位：在 FACET work 的模型里，DAAS 用户的�
 <root>/runs.jsonl       run-due 的追加账本（每次执行一行，崩溃不丢已执行行）
 ```
 
+## 一条命令安装（用户级常驻定时器）
+
+```bash
+# macOS: 写 ~/Library/LaunchAgents/cloud.finddata.localnode.plist（StartInterval 600s）
+# Linux: 写 ~/.config/systemd/user/cloud.finddata.localnode.{service,timer}（OnUnitActiveSec=10min）
+python -m fd_open_data_mcp.localnode install
+```
+
+- 自动初始化 `~/.finddata/node`（已有 `node.json` 不覆盖），写 `<root>/bin/localnode-run.sh`
+  （0600/700 权限；固化当前环境中的 `FD_*` 与 `MCP_BEARER_TOKEN`，因为 launchd/systemd 不继承交互 shell 环境），
+  再加载用户级定时器，每 10 分钟执行一次 `localnode run-due`。
+- 常用选项：`--root <dir>`、`--label <name>`（测试/多实例）、`--interval-minutes N`（1–1440）、
+  `--python <exe>`（默认当前 `sys.executable`，保留 venv 符号链接）、`--repo <dir>`（工作目录，用于加载 `.env.local`）、
+  `--dry-run`（只打印计划不动文件）、`--no-start`（只写文件不加载）、`--json`。
+- 卸载：`python -m fd_open_data_mcp.localnode uninstall [--root <dir>] [--label <name>]`
+  （移除定时器与启动脚本，保留 `<root>` 里的状态/账本/数据）。
+- 验证：`python -m fd_open_data_mcp.localnode schedule`、`run-due --dry-run`；
+  日志在 `<root>/logs/localnode.{out,err}.log`。
+- 本机 2026-12-26 实测：`install` 后 `launchctl print gui/$(id -u)/cloud.finddata.localnode-selftest`
+  可见 loaded，`uninstall` 后消失；不依赖豆包客户端/DAAS 进程常驻。
+
 ## 三条契约
 
 ### 1) 排期：存 UTC、给人看人话
