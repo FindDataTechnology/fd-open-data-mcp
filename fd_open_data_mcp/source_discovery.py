@@ -513,3 +513,74 @@ def decide_manifest(session: Session, *, manifest_id: int, decision: str,
     session.flush()
     landed = {r[0] for r in session.query(CrawlSource.source).all() if r[0]}
     return {"ok": True, "manifest": _manifest_brief(m, landed)}
+
+# ── Facet work run-card: source onboarding ──────────────────────────────────
+SOURCE_ONBOARDING_CAPABILITY = "source-onboarding"
+
+
+def _slug(text: str, limit: int = 40) -> str:
+    import hashlib
+    import re
+
+    s = re.sub(r"[^a-z0-9]+", "-", (text or "").lower()).strip("-")[:limit].strip("-")
+    # non-latin queries (e.g. Chinese industry names) leave no ascii slug — keep
+    # card ids unique per query with a short stable hash suffix.
+    digest = hashlib.sha1((text or "").encode("utf-8")).hexdigest()[:6]
+    return f"{s}-{digest}" if s else f"source-{digest}"
+
+
+def source_onboarding_card(query: str, *, query_type: str = "keyword",
+                           title: str | None = None,
+                           seconds_max: int = 1800) -> dict:
+    """Render a FACET ``run-card/1`` for a source-onboarding run.
+
+    The card is claimed by a facet work harness node declaring capability
+    ``source-onboarding``: the ACP agent runs the search/browse/manifest
+    drafting (LLM work) and calls the ``source_discovery_*`` MCP tools for
+    every state change. Acceptance is checked on the final agent text, which
+    must contain ``"source_discovery_recorded"`` plus the recorded ids.
+    """
+    q = (query or "").strip()
+    if not q:
+        raise ValueError("query is required")
+    if query_type not in QUERY_TYPES:
+        raise ValueError(f"query_type must be one of {list(QUERY_TYPES)}")
+    prompt = (
+        f"按 fd-source-discovery 技能把数据源线索建成一条可审批的数据源登记：\n"
+        f"- query={q!r}（{query_type}）\n"
+        "步骤：1) 用你自己的搜索/浏览能力找候选源，逐个核对页面结构、是否有表格/API/下载链接；"
+        "2) 调 source_discovery_record 落 discovery + candidates；"
+        "3) 对最有价值的候选调 source_analysis_save；"
+        "4) 起草 DatasourceManifest YAML，先 source_manifest_validate 再 source_manifest_save（存为 draft）；"
+        "5) 调 source_manifests / source_discovery_list 核对落库结果。\n"
+        "不要调用 source_manifest_decide（审批归人工/值守）；不要伪造数据或未经验证的 URL。"
+        "最后一行输出 JSON：{\"source_discovery_recorded\": true, \"discovery_id\": ..., \"manifest_id\": ...}。"
+    )
+    return {
+        "schema": "run-card/1",
+        "id": f"fd-source-onboarding-{_slug(q)}",
+        "title": title or f"建源：{q}",
+        "input": {"prompt": prompt, "arguments": {"query": q, "query_type": query_type}},
+        "requires": {"kinds": ["harness"], "capabilities": [SOURCE_ONBOARDING_CAPABILITY]},
+        "acceptance": [
+            {"id": "pipeline-recorded", "kind": "output-contains",
+             "expect": "source_discovery_recorded"},
+        ],
+        "deadline": {"seconds_max": int(seconds_max)},
+    }
+
+
+if __name__ == "__main__":  # pragma: no cover - ops helper
+    import sys
+
+    args = [a for a in sys.argv[1:]]
+    if len(args) >= 2 and args[0] == "card":
+        qtype = "keyword"
+        if "--url" in args:
+            qtype = "url"
+            args.remove("--url")
+        print(json.dumps(source_onboarding_card(args[1], query_type=qtype),
+                         ensure_ascii=False, indent=2))
+    else:
+        print("usage: python -m fd_open_data_mcp.source_discovery card <query> [--url]")
+        sys.exit(2)

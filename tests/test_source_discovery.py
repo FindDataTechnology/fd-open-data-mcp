@@ -313,3 +313,21 @@ def test_funnel_counts_discovery_rows(session):
     assert c["analyses"] == 1
     assert c["generated"] == 1
     assert c["pending"] == 1
+
+# ── facet work run-card ─────────────────────────────────────────────────────
+def test_source_onboarding_card_is_valid_run_card():
+    from fd_open_data_mcp.localnode.workcard import validate_card
+
+    card = sd.source_onboarding_card("昆明 花卉 拍卖 价格", query_type="keyword")
+    assert validate_card(card) == []
+    assert card["schema"] == "run-card/1"
+    assert card["requires"] == {"kinds": ["harness"], "capabilities": ["source-onboarding"]}
+    assert card["acceptance"][0]["expect"] == "source_discovery_recorded"
+    assert "昆明" in card["input"]["prompt"]
+    assert card["input"]["arguments"]["query_type"] == "keyword"
+    assert card["id"].startswith("fd-source-onboarding-")
+
+    with pytest.raises(ValueError):
+        sd.source_onboarding_card("  ")
+    with pytest.raises(ValueError):
+        sd.source_onboarding_card("x", query_type="bogus")
