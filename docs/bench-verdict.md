@@ -84,6 +84,38 @@
 422）、append-only。所以首次接通前需要先在知验台侧把数据域与对应 ruler 登记好；在此之前上报会得到
 `{"reported": false, "status": 422, ...}`，**本地 verdict 与 `trust` 照常生效**（不丢账、不阻塞取数）。
 
+## 4.1 知验台登记实况（2026-12-26：已接通，verdict 真落账）
+
+原先「`/api/v1/distribution/{domain}/verdicts` 422」的两道原因（域没登记 / 尺子门：`ruler_digest` 不在该域
+可见 rubric 里）已在 zhiyantai 侧落好：
+
+| 项 | 值 |
+|---|---|
+| distribution domain | `fd-observatory`（域 id 8，path `fd-observatory`，原「fd-open-data 观测」域） |
+| rubrics（域内 own） | `dataset.default`（rubric id 93，digest `eeb326b2…e8cb1`）、`dataset.strict`（rubric id 94，digest `83dd8e6e…c5b8`）—— 判据 id/title/guidance 逐条照 `bench/rulers.yaml` 落库，digest 与本地 `Ruler.digest` 逐位相同（bench `rubric_ruler` 实算比对） |
+| fleet consumer | `fd-open-data-mcp`（consumer id 16，`kind=fleet`，`fleet_ref=fleet_1798245153082_982641`，`domains=[fd-observatory]`，`created_by=ops:fd-open-data`） |
+| 凭据存放 | 本机 `~/.config/finddata/fd-open-data-bench.env`（chmod 600，四个 `FD_BENCH_*`）；集群副本 `fd-prod/fd-open-data-bench` Secret（同四 key；**当前 fd-prod 运行镜像尚未含 `bench/`，所以还没改 Deployment 的 envFrom**，等本分支镜像上线时引用它即可） |
+| 端到端实证 | `emit_dataset_verdicts(root=~/.finddata/layers)`（先 source 上面 env）→ `reported: true, status 200, run_id 31`；`GET /api/v1/distribution/fd-observatory/verdicts` 回读到 `subject_kind=dataset, subject_key=dounan-flower-price.quotes, ruler_key=dataset.default, gate=all-pass, outcome=pass, ruling_domain_path=fd-observatory` |
+
+复跑（本地判定 + 上报 + 回读）：
+
+```bash
+set -a; . ~/.config/finddata/fd-open-data-bench.env; set +a
+python -c "import os; from fd_open_data_mcp.bench.verdict import emit_dataset_verdicts; \
+  print(emit_dataset_verdicts(root=os.path.expanduser('~/.finddata/layers'))['emitted'][0]['delivery'])"
+curl -s -H "X-Consumer-Token: $FD_BENCH_CONSUMER_TOKEN" \
+  "https://zhiyantai.finddatatech.cloud/api/v1/distribution/fd-observatory/verdicts?limit=3"
+```
+
+重建 rubric / 换凭据（在 cheap 集群 zhiyantai 命名空间里做，不需要人工 UI）：
+
+- rubric：`src.bench.domain_rubrics.create_for_domain(conn, domain_id=8, name=<ruler key>, context="dataset",
+  criteria=[{name, description, guidance}...], source="platform-seed")`，criteria 取 `bench/rulers.yaml` 的
+  `id / title / canonical_json(check)`；建完用 `src.bench.verdicts.rubric_ruler(name, db_path=conn)["digest"]`
+  与本地 `Ruler.digest` 比对必须一致。
+- 消费者：`src.bench.distribution.register_consumer(conn, name="fd-open-data-mcp", domains=["fd-observatory"],
+  token_hash=sha256(明文), created_by="ops:fd-open-data", kind="fleet", fleet_ref=<fleet_xxx>)`；明文只留本机 env / k8s Secret。
+
 ## 5. 接到哪
 
 - `QueryEnvelope.trust`（`layers/query.py`）：`dataset_query` 返回的信封带
