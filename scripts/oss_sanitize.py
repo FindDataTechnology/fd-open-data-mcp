@@ -85,6 +85,15 @@ EXEMPTIONS = {
         "standard Kubernetes cluster DNS suffix, not fleet topology: the pod "
         "name and namespace come from runtime config, and the suffix is the "
         "same in every cluster.",
+    # The three below are env-var NAME constants (ENV_* = "<NAME>"), not
+    # credential values: the literal is the lookup key, the secret is injected
+    # at runtime (and is never stored in source).
+    ("fd_open_data_mcp/authz.py", _ASSIGN):
+        "ENV_LEGACY_TOKEN holds the NAME of the legacy bearer env var, not a secret value.",
+    ("fd_open_data_mcp/memory_client.py", _ASSIGN):
+        "ENV_TOKEN holds the NAME of the fd-memory token env var, not a secret value.",
+    ("fd_open_data_mcp/bench/client.py", _ASSIGN):
+        "ENV_BENCH_TOKEN holds the NAME of the zhiyantai consumer-token env var, not a secret value.",
 }
 
 TEXT_SUFFIXES = {".py", ".md", ".toml", ".yaml", ".yml", ".json", ".txt",
@@ -130,7 +139,11 @@ def scan(root: Path) -> ScanResult:
             continue
         for i, line in enumerate(text.splitlines(), 1):
             for cp in CREDENTIAL_PATTERNS:
-                if cp.search(line):
+                if not cp.search(line):
+                    continue
+                if (rel, cp.pattern) in EXEMPTIONS:
+                    exempted.append((rel, cp.pattern, EXEMPTIONS[(rel, cp.pattern)]))
+                else:
                     violations.append({"kind": "credential", "file": rel,
                                        "line": i, "match": cp.pattern})
             for hp in INTERNAL_HOST_PATTERNS:

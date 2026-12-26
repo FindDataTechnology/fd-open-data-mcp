@@ -1,5 +1,7 @@
 # 数据分层回路调度宿主（launchd 用户级 LaunchAgent）
 
+> 模板目录 `scripts/launchd/`（原 `deploy/launchd/`：公开仓 OSS sanitize 禁止 `deploy/` 路径）。
+
 `cloud.finddata.layers-tick`：本机（macOS）常驻定时器，不需要豆包客户端 / DAAS 常驻进程。
 每次 tick 跑一次 `python -m fd_open_data_mcp.layers.dounan_tick --pages 1`
 （`dounan_tick.tick()` 是调度器无关的单次执行体：L1 找未抓过的文章 → raw store →
@@ -15,8 +17,8 @@ L2 重建 dataset（质量门）→ L3 `query_concept` 信封）。
 ## 安装 / 重装
 
 ```bash
-install -m 755 deploy/launchd/fd-layers-tick.sh ~/.config/finddata/bin/fd-layers-tick.sh
-cp deploy/launchd/cloud.finddata.layers-tick.plist ~/Library/LaunchAgents/
+install -m 755 scripts/launchd/fd-layers-tick.sh ~/.config/finddata/bin/fd-layers-tick.sh
+cp scripts/launchd/cloud.finddata.layers-tick.plist ~/Library/LaunchAgents/
 plutil -lint ~/Library/LaunchAgents/cloud.finddata.layers-tick.plist
 launchctl bootout gui/$(id -u)/cloud.finddata.layers-tick 2>/dev/null || true
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/cloud.finddata.layers-tick.plist

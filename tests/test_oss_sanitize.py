@@ -104,3 +104,16 @@ def test_the_rulebook_does_not_hide_a_real_violation(tmp_path):
     _write(tmp_path, "scripts/leak.py", "HOST = 'guangzhou-xinru'\n")
     found = scan(tmp_path)
     assert [v["file"] for v in found] == ["scripts/leak.py"]
+
+
+def test_credential_exemption_is_honored_and_printed(tmp_path, monkeypatch):
+    """Reviewed EXEMPTIONS also cover credential false positives (env-var NAME
+    constants) — and the reason stays visible in the scan result."""
+    import scripts.oss_sanitize as gate
+
+    _write(tmp_path, "cfg.py", 'ENV_TOKEN = "FD_MEMORY_TOKEN"\n')
+    assert any(v["kind"] == "credential" for v in scan(tmp_path))
+    monkeypatch.setitem(gate.EXEMPTIONS, ("cfg.py", gate._ASSIGN), "env var name, not a secret")
+    res = scan(tmp_path)
+    assert res == []
+    assert any(rel == "cfg.py" and pat == gate._ASSIGN for rel, pat, _ in res.exempted)
