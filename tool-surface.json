@@ -7,7 +7,7 @@
     "shared-instance"
   ],
   "visibility": "public",
-  "description": "DaaS 开放数据核心 MCP（主面 106 工具（商业可引用 50））：概念/实体/关系与已核验指标的检索与取数（read/list/semantic/graph/四垂类读数），加上注册、策略、范围、爬取编排等控制写面。主面之外另有公开只读切面 `tool-surface.public.json`（FD_OPEN_DATA_FACE=public，14 工具），两者并存、互不替代。",
+  "description": "DaaS 开放数据核心 MCP（主面 114 工具（商业可引用 50））：概念/实体/关系与已核验指标的检索与取数（read/list/semantic/graph/四垂类读数），加上注册、策略、范围、爬取编排等控制写面。主面之外另有公开只读切面 `tool-surface.public.json`（FD_OPEN_DATA_FACE=public，14 工具），两者并存、互不替代。",
   "naming_convention": {
     "order": "verb_noun",
     "applies_to": "new_tools",
@@ -161,6 +161,21 @@
         "convention_record"
       ],
       "notes": "数据分层只读查询（data-layers-contract v0）：concept → QueryEnvelope（dataset_version/as_of/watermark/freshness/rows）+ 数据集健康。只读本地 layers store，不联网不抓取；会暴露 dataset/source 与 lineage 口径，故为 internal。（W4 起含 convention_record：记口径约定，下次 dataset_query 套用并回显在信封 conventions。）"
+    },
+    {
+      "group": "source_discovery",
+      "level": "internal",
+      "tools": [
+        "source_discovery_record",
+        "source_discovery_list",
+        "source_analysis_save",
+        "source_manifest_validate",
+        "source_manifest_save",
+        "source_manifests",
+        "source_manifest_decide",
+        "source_coverage_check"
+      ],
+      "notes": "源发现管线（原 fd-scraw-harness 领域能力并入）：discoveries/candidates/analyses/manifests 落 central fd_open_data 表，DatasourceManifest 协议校验、登记覆盖判定与 draft 审批；只做确定性状态，LLM 搜索/页面分析/起草归 Facet work 的 agent。"
     }
   ],
   "rules": {
@@ -972,6 +987,54 @@
       "destructiveHint": false,
       "idempotentHint": false,
       "openWorldHint": true
+    },
+    "source_discovery_record": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "source_discovery_list": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "source_analysis_save": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "source_manifest_validate": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "source_manifest_save": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "source_manifests": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "source_manifest_decide": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "source_coverage_check": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
     }
   },
   "max_consumer_tools": 50,
@@ -1083,6 +1146,14 @@
     "semantic_search": "data:read",
     "semantic_search_entities": "data:read",
     "semantic_search_unified": "data:read",
+    "source_analysis_save": "data:admin",
+    "source_coverage_check": "data:admin",
+    "source_discovery_list": "data:admin",
+    "source_discovery_record": "data:admin",
+    "source_manifest_decide": "data:admin",
+    "source_manifest_save": "data:admin",
+    "source_manifest_validate": "data:admin",
+    "source_manifests": "data:admin",
     "source_probe": "data:crawl:request",
     "source_request": "data:crawl:request",
     "update_binding": "data:admin",

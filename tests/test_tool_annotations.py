@@ -65,6 +65,10 @@ WRITES_STATE = {
     "data_flow_create", "data_flow_update", "notify",
     # identity pool: status applies the station timeout backstop
     "auth_status", "auth_request_login", "auth_launch_login",
+    # source-discovery pipeline: discovery/candidate/analysis rows, manifest
+    # drafts, and draft approve/reject transitions
+    "source_discovery_record", "source_analysis_save", "source_manifest_save",
+    "source_manifest_decide",
 }
 
 #: Tools that can delete or irreversibly overwrite what a caller cannot recover.
@@ -86,6 +90,8 @@ NOT_IDEMPOTENT = {
     "platform_cancel_pending", "auth_request_login", "auth_launch_login",
     "crawl_request", "source_probe", "source_request", "crawl_run_task",
     "data_flow_create", "notify",
+    "source_discovery_record", "source_analysis_save", "source_manifest_save",
+    "source_manifest_decide",
 }
 
 

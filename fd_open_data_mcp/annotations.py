@@ -216,6 +216,20 @@ TOOL_ANNOTATIONS: dict[str, dict[str, Any]] = {
     "data_flow_deliveries": dict(READ_ONLY),
     "notify": dict(WRITE_NOT_IDEMPOTENT),
 
+    # ── source-discovery pipeline (source_discovery_tools.py) ───────────────
+    # Deterministic state for the former fd-scraw-harness domain: discovery /
+    # candidate / analysis / manifest rows. Writes append rows or transition a
+    # draft (replays return invalid_state, so not idempotent); validation and
+    # reads are pure SELECTs, no external network.
+    "source_discovery_record": dict(WRITE_NOT_IDEMPOTENT),
+    "source_discovery_list": dict(READ_ONLY),
+    "source_analysis_save": dict(WRITE_NOT_IDEMPOTENT),
+    "source_manifest_validate": dict(READ_ONLY),
+    "source_manifest_save": dict(WRITE_NOT_IDEMPOTENT),
+    "source_manifests": dict(READ_ONLY),
+    "source_manifest_decide": dict(WRITE_NOT_IDEMPOTENT),
+    "source_coverage_check": dict(READ_ONLY),
+
     # ── crawl visibility (visibility_tools.py) ─────────────────────────────
     "crawl_status": dict(READ_ONLY),
 
