@@ -1,6 +1,8 @@
 """``python -m fd_open_data_mcp.localnode`` —— 本地节点 CLI（ai-native-substrate W3）。
 
     init           建 ~/.finddata/node（node.json + state/ + work/cards/）
+    install        一条命令安装用户级定时器（macOS launchd / Linux systemd --user）
+    uninstall      移除定时器与启动脚本（保留节点状态/账本）
     show           看节点清单
     schedule       把自己名下 CrawlTask 的排期翻成人话（UTC + 本地）
     render-cards   把周期任务渲染成 facet run-card/1（<root>/work/cards/*.json）
@@ -124,6 +126,73 @@ def _cmd_run_due(args) -> int:
     return 0
 
 
+def _print_commands(commands: list[dict]) -> None:
+    for item in commands:
+        argv = " ".join(str(x) for x in item.get("argv", []))
+        if item.get("dry_run"):
+            print(f"  (dry-run) {argv}")
+        else:
+            rc = item.get("returncode", 0)
+            flag = "ok" if rc == 0 else f"rc={rc}"
+            print(f"  [{flag}] {argv}")
+
+
+def _cmd_install(args) -> int:
+    from fd_open_data_mcp.localnode import install as install_mod
+
+    try:
+        res = install_mod.install_local_node(
+            root=args.root, label=args.label, interval_minutes=args.interval_minutes,
+            python_exe=args.python, repo_dir=args.repo, dry_run=args.dry_run,
+            start=not args.no_start, node_id=args.node_id)
+    except ValueError as exc:
+        print(f"参数错误: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(res, ensure_ascii=False, indent=2, default=str))
+        return 0 if res.get("ok") else 1
+    plan = res["plan"]
+    print(f"本地节点根: {plan['root']}")
+    print(f"启动脚本: {plan['wrapper']}")
+    if plan["platform"] == "darwin":
+        print(f"launchd: {plan['unit']}（每 {plan['interval_minutes']} 分钟）")
+    else:
+        print(f"systemd: {plan['unit']} + {plan['timer']}（每 {plan['interval_minutes']} 分钟）")
+    print("日志: out=%s err=%s" % (plan["logs"]["out"], plan["logs"]["err"]))
+    if res.get("dry_run"):
+        print("dry-run：未写文件、未加载定时器。")
+    elif res.get("ok"):
+        print("已加载用户级定时器。")
+        print("验证: python -m fd_open_data_mcp.localnode schedule")
+        print("      python -m fd_open_data_mcp.localnode run-due --dry-run")
+    else:
+        print("加载失败:", "; ".join(res.get("errors") or []), file=sys.stderr)
+    _print_commands(res.get("commands") or [])
+    return 0 if res.get("ok") else 1
+
+
+def _cmd_uninstall(args) -> int:
+    from fd_open_data_mcp.localnode import install as install_mod
+
+    try:
+        res = install_mod.uninstall_local_node(
+            label=args.label, root=args.root, dry_run=args.dry_run,
+            remove_wrapper=not args.keep_wrapper)
+    except ValueError as exc:
+        print(f"参数错误: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(res, ensure_ascii=False, indent=2, default=str))
+        return 0 if res.get("ok") else 1
+    print(f"已卸载 {res['label']}（root={res['root']}）")
+    for p in res.get("removed") or []:
+        print(f"  已删除 {p}")
+    if not res.get("removed") and not res.get("dry_run"):
+        print("  （没有需要删除的文件）")
+    _print_commands(res.get("commands") or [])
+    return 0 if res.get("ok") else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m fd_open_data_mcp.localnode")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -137,6 +206,26 @@ def build_parser() -> argparse.ArgumentParser:
     p_init.add_argument("--display-tz", default=None)
     p_init.add_argument("--force", action="store_true")
     p_init.set_defaults(func=_cmd_init)
+
+    p_install = sub.add_parser("install", help="一条命令安装用户级定时器（launchd / systemd --user）")
+    p_install.add_argument("--root", default=None)
+    p_install.add_argument("--label", default="cloud.finddata.localnode")
+    p_install.add_argument("--interval-minutes", type=int, default=10)
+    p_install.add_argument("--python", default=None, help="解释器路径（默认当前 sys.executable，保留 venv 符号链接）")
+    p_install.add_argument("--repo", default=None, help="工作目录（默认源码检出根或用户主目录）")
+    p_install.add_argument("--node-id", default=None)
+    p_install.add_argument("--dry-run", action="store_true")
+    p_install.add_argument("--no-start", action="store_true", help="只写文件，不加载定时器")
+    p_install.add_argument("--json", action="store_true")
+    p_install.set_defaults(func=_cmd_install)
+
+    p_uninstall = sub.add_parser("uninstall", help="移除用户级定时器与启动脚本（保留节点状态/账本）")
+    p_uninstall.add_argument("--root", default=None)
+    p_uninstall.add_argument("--label", default="cloud.finddata.localnode")
+    p_uninstall.add_argument("--dry-run", action="store_true")
+    p_uninstall.add_argument("--keep-wrapper", action="store_true")
+    p_uninstall.add_argument("--json", action="store_true")
+    p_uninstall.set_defaults(func=_cmd_uninstall)
 
     p_show = sub.add_parser("show", help="看节点清单")
     p_show.add_argument("--root", default=None)
