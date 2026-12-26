@@ -1,20 +1,26 @@
-# Open-data agent face — DRAFT for fd-mcp-registry (generated file; do not hand-edit).
+# Open-data face for fd-mcp-registry (generated file; do not hand-edit).
 #
-# Source of truth: fd_open_data_mcp/tool-surface.consumer.json (the exact set the
-# consumer face serves, matching tool-surface.json rules.commercial_tools).
-# Regenerate: python scripts/gen_gateway_face.py
+# Source of truth for the tool list: fd_open_data_mcp/tool-surface.consumer.json
+# (the exact set the consumer face serves, matching tool-surface.json
+# rules.commercial_tools). Regenerate: python scripts/gen_gateway_face.py
 #
-# NOTE: required_scopes are the names fd-open-data-mcp's own GrantAuthMiddleware
-# checks on the delegation grant `scope` claim (tool-scopes.json). Align the
-# gateway's principal scope vocabulary before enabling this face there.
-face: fd-open-data-agent
-server_name: Open Data (agent)
-description: "Open-data agent face: read/search/concept tools plus owner-scoped self-serve crawl intake (probe -> request -> local run-due)."
-audience: agent
-exposure: commercial
+# required_scopes is the GATEWAY vocabulary (mcp-<face>-execute), checked by the
+# gateway against the caller key's scopes; the finer data:read /
+# data:crawl:request checks live inside fd-open-data-mcp (GrantAuthMiddleware,
+# tool-scopes.json) on the delegation grant.
+# is_enabled stays false until (1) the backend /fd-open-data-mcp is registered in
+# the gateway registry, (2) callers are granted mcp-open-data-execute, and
+# (3) scripts/import_faces.py --apply is run by an operator.
+face: open-data
+server_name: Open Data
+description: "Open-data face: read/search/concept tools plus owner-scoped self-serve crawl intake (probe -> request -> local run-due)."
+audience: line-customer
+exposure: internal
+brand_policy:
+  strip_provenance: false
 required_scopes:
-  - data:read
-  - data:crawl:request
+  - mcp-open-data-execute
+is_enabled: false
 tools:
   - {backend: /fd-open-data-mcp, tool_name: ai_search, alias: ai_search}
   - {backend: /fd-open-data-mcp, tool_name: coverage_report, alias: coverage_report}

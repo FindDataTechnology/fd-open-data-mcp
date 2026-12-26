@@ -7,9 +7,12 @@ face actually serves, so the gateway face can never drift from it.
 
 Outputs (committed, checked by ``--check`` in tests):
 
-1. ``faces/fd-open-data-agent.yaml`` — a draft ``faces/*.yaml`` entry for
-   fd-mcp-registry: one line per commercial tool, plus ``required_scopes``
-   derived from the scope vocabulary in ``tool-surface.json``.
+1. ``faces/open-data.yaml`` — a ``faces/*.yaml`` entry for fd-mcp-registry in
+   the gateway's own manifest vocabulary (``face: open-data``, gateway scope
+   ``mcp-open-data-execute``, ``is_enabled: false`` until the backend
+   ``/fd-open-data-mcp`` is registered there and the scope is granted). The
+   tool list is one line per commercial tool from the consumer declaration;
+   the in-service data scopes remain checked by GrantAuthMiddleware.
 2. ``skills/fd-open-data/SKILL.md`` — the agent-facing skill text (what to
    call, in which order, and the rules that are easy to get wrong: UTC cron is
    never shown raw, probe before request, conventions apply on next query).
@@ -30,11 +33,17 @@ REPO = Path(__file__).resolve().parents[1]
 PKG = REPO / "fd_open_data_mcp"
 CONSUMER = PKG / "tool-surface.consumer.json"
 MANIFEST = REPO / "tool-surface.json"
-FACE_OUT = REPO / "faces" / "fd-open-data-agent.yaml"
+FACE_OUT = REPO / "faces" / "open-data.yaml"
 SKILL_OUT = REPO / "skills" / "fd-open-data" / "SKILL.md"
 
-FACE_NAME = "fd-open-data-agent"
+#: Gateway face id -> the gateway serves it at ``/virtual/open-data``.
+FACE_NAME = "open-data"
 BACKEND = "/fd-open-data-mcp"
+#: Gateway-side scope vocabulary: ``mcp-<face>-execute`` (same shape as
+#: ``mcp-quant-execute``). One scope per face; the gateway checks this on the
+#: caller's key scopes, fd-open-data-mcp's own GrantAuthMiddleware checks the
+#: finer data:read / data:crawl:request grant scopes inside the service.
+GATEWAY_SCOPE = f"mcp-{FACE_NAME}-execute"
 #: The consumer face only needs two of the four scopes: read + crawl request.
 CONSUMER_SCOPES = ("data:read", "data:crawl:request")
 
@@ -53,24 +62,31 @@ def render_face() -> str:
             f"{manifest['max_consumer_tools']} — regenerate the declaration first"
         )
     lines = [
-        "# Open-data agent face — DRAFT for fd-mcp-registry (generated file; do not hand-edit).",
+        "# Open-data face for fd-mcp-registry (generated file; do not hand-edit).",
         "#",
-        "# Source of truth: fd_open_data_mcp/tool-surface.consumer.json (the exact set the",
-        "# consumer face serves, matching tool-surface.json rules.commercial_tools).",
-        "# Regenerate: python scripts/gen_gateway_face.py",
+        "# Source of truth for the tool list: fd_open_data_mcp/tool-surface.consumer.json",
+        "# (the exact set the consumer face serves, matching tool-surface.json",
+        "# rules.commercial_tools). Regenerate: python scripts/gen_gateway_face.py",
         "#",
-        "# NOTE: required_scopes are the names fd-open-data-mcp's own GrantAuthMiddleware",
-        "# checks on the delegation grant `scope` claim (tool-scopes.json). Align the",
-        "# gateway's principal scope vocabulary before enabling this face there.",
+        "# required_scopes is the GATEWAY vocabulary (mcp-<face>-execute), checked by the",
+        "# gateway against the caller key's scopes; the finer data:read /",
+        "# data:crawl:request checks live inside fd-open-data-mcp (GrantAuthMiddleware,",
+        "# tool-scopes.json) on the delegation grant.",
+        "# is_enabled stays false until (1) the backend /fd-open-data-mcp is registered in",
+        "# the gateway registry, (2) callers are granted mcp-open-data-execute, and",
+        "# (3) scripts/import_faces.py --apply is run by an operator.",
         f"face: {FACE_NAME}",
-        "server_name: Open Data (agent)",
-        "description: \"Open-data agent face: read/search/concept tools plus owner-scoped self-serve crawl intake (probe -> request -> local run-due).\"",
-        "audience: agent",
-        "exposure: commercial",
+        "server_name: Open Data",
+        "description: \"Open-data face: read/search/concept tools plus owner-scoped self-serve crawl intake (probe -> request -> local run-due).\"",
+        "audience: line-customer",
+        "exposure: internal",
+        "brand_policy:",
+        "  strip_provenance: false",
         "required_scopes:",
+        f"  - {GATEWAY_SCOPE}",
+        "is_enabled: false",
+        "tools:",
     ]
-    lines += [f"  - {s}" for s in CONSUMER_SCOPES]
-    lines.append("tools:")
     for item in tools:
         name = item["name"]
         lines.append(f"  - {{backend: {BACKEND}, tool_name: {name}, alias: {name}}}")
@@ -85,7 +101,7 @@ description: Open-data toolkit (fd-open-data-mcp) — search concepts, read veri
 # fd-open-data（开放数据面）
 
 工具来自 **fd-open-data-mcp** 的 consumer 面（{tool_count} 个工具，scope `data:read` + `data:crawl:request`）。
-`fd-mcp-registry` 的 gateway face 见 `faces/fd-open-data-agent.yaml`。
+`fd-mcp-registry` 的 gateway face 见 `faces/open-data.yaml`（面名 `open-data`，网关 scope `mcp-open-data-execute`，登记后由运维启用）。
 
 ## 什么时候用哪个
 

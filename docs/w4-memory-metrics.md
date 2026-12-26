@@ -76,11 +76,18 @@ fd_open_data_mcp_tool_duration_seconds_count{tool="dataset_query"} 3
 `python scripts/gen_gateway_face.py` 从**单一真源** `fd_open_data_mcp/tool-surface.consumer.json`
 （consumer 面实际服务的 49 个工具）生成两份提交文件；`--check` 由 `tests/test_gateway_face.py` 守漂移：
 
-- `faces/fd-open-data-agent.yaml` —— 给 `fd-mcp-registry` 的 face **草案**：`face: fd-open-data-agent`、
-  `audience: agent`、`exposure: commercial`、`required_scopes: [data:read, data:crawl:request]`、
-  49 条 `{backend: /fd-open-data-mcp, tool_name, alias}`。注意 `required_scopes` 用的是
-  fd-open-data-mcp 自己的 GrantAuthMiddleware 检查的 scope 名（`tool-scopes.json`）；在网关启用前
-  需和网关主体的 scope 词表对齐（yaml 头注释里写了）。
+- `faces/open-data.yaml` —— 给 `fd-mcp-registry` 的 face 清单，已对齐网关词表：`face: open-data`
+  （网关路径 `/virtual/open-data`）、`audience: line-customer`、`exposure: internal`、
+  `brand_policy.strip_provenance: false`、`required_scopes: [mcp-open-data-execute]`（与
+  `faces/quant.yaml` 的 `mcp-quant-execute` 同形，网关按调用方 key 的 scopes 校验）、
+  `is_enabled: false`（先关着）、49 条 `{backend: /fd-open-data-mcp, tool_name, alias}`。
+  **两层 scope 分工**：网关看粗粒度 `mcp-open-data-execute`；`data:read` / `data:crawl:request`
+  仍是服务内 `GrantAuthMiddleware` 对 delegation grant 的细粒度检查（`tool-scopes.json`），不进网关清单。
+  本机用 fd-mcp-registry 的 `FaceManifest` schema 实校通过（`tests/test_gateway_face.py` 的
+  `test_gateway_face_manifest_passes_gateway_schema`，registry 不在本机时跳过）。
+  启用前置（未做，需运维）：① 在 fd-mcp-registry 登记后端 `/fd-open-data-mcp`；② 给调用方 key 授
+  `mcp-open-data-execute`；③ 把本文件拷进 `fd-mcp-registry/faces/` 并 `scripts/import_faces.py --apply`
+  （写 Mongo + reload nginx），再把 `is_enabled` 改 true 重导。
 - `skills/fd-open-data/SKILL.md` —— 智能体面 skill 文本：工具选择表 + 6 条易踩坑规则
   （UTC 排期只给人话、先 probe 再 request、执行在本地节点、口径约定下次取数生效、`trust.verdict`
   语义、owner 作用域）。
@@ -92,7 +99,7 @@ fd_open_data_mcp_tool_duration_seconds_count{tool="dataset_query"} 3
   tests/test_w4_memory_metrics.py tests/test_gateway_face.py tests/test_authz.py \
   tests/test_data_layers.py tests/test_bench_verdict.py tests/test_tool_annotations.py \
   tests/test_public_face.py tests/test_tool_scopes.py tests/test_localnode.py \
-  tests/test_source_tools.py tests/test_intake.py -q -p no:cacheprovider      # 163 passed
+  tests/test_source_tools.py tests/test_intake.py tests/test_local_rpc.py -q -p no:cacheprovider      # 168 passed
 
 ~/finddata/fd-open-data-mcp/.venv/bin/python scripts/gen_gateway_face.py --check
 ~/finddata/fd-open-data-mcp/.venv/bin/python scripts/selfcheck_surface.py
