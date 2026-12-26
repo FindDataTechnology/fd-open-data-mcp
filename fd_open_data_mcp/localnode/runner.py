@@ -185,7 +185,9 @@ def run_task_local(session, task, *, client=None, proxy_client=None, now=None,
         "status": result.get("status"),
         "outcome": result.get("outcome") or (getattr(row, "outcome", None) if row else None),
         "reason": result.get("reason") or (getattr(row, "reason", None) if row else None),
-        "rows": delivery.get("rows"),
+        # intake.run_crawl_task 的 delivery 用 rows_written（custody.finalize_delivery）；
+        # 测试/旧形状用 rows。两者都认，账本里的 rows 才不会是 null。
+        "rows": delivery["rows"] if "rows" in delivery else delivery.get("rows_written"),
         "duration_ms": int((time.monotonic() - started) * 1000),
         "next_run_utc": None,
     }

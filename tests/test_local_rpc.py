@@ -109,6 +109,23 @@ def test_crawl_run_task_runs_own_task_writes_ledger_and_returns_delivered(sessio
     assert len(ledger.read_text(encoding="utf-8").splitlines()) == 1
 
 
+def test_local_ledger_rows_reads_delivery_rows_written(session, tmp_path, monkeypatch):
+    """真实 intake.run_crawl_task 的 delivery 用 rows_written —— 账本 rows 不能落成 null。"""
+    from fd_open_data_mcp.localnode import runner
+    from fd_open_data_mcp.models import CrawlTask
+
+    _allow_owner(monkeypatch, tmp_path)
+    monkeypatch.setenv("FD_MCP_B_TIER_ENABLED", "all")
+    task_id = _submit(session)
+    task = session.get(CrawlTask, task_id)
+    rec = runner.run_task_local(
+        session, task, root=tmp_path / "node",
+        run_crawl=lambda s, tid, **kw: {
+            "status": "delivered",
+            "delivery": {"destination": "team:team-a", "path": str(tmp_path / "t.jsonl"), "rows_written": 3},
+        })
+    assert rec["status"] == "delivered" and rec["rows"] == 3
+
 # ── POST /local/rpc 桥 ──────────────────────────────────────────────────────
 def test_local_rpc_bridge_calls_the_tool_through_the_same_auth_gate(session, tmp_path, monkeypatch):
     import fd_open_data_mcp.intake as intake_mod

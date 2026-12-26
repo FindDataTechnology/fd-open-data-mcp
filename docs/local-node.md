@@ -75,26 +75,40 @@ python -m fd_open_data_mcp.localnode run-due             # 执行 + 写账本
 | 宿主 | 状态 | 说明 |
 |---|---|---|
 | cron / launchd | ✅ 现在可用 | `*/10 * * * * cd <repo> && <venv>/python -m fd_open_data_mcp.localnode run-due`（进程内自带 due 判定，跑空是常态） |
-| facet work `tool` executor | ⏳ 宿主侧待接 | kernel 已有 `createToolExecutor({name, capabilities, endpoint, toolName})`（发 JSON-RPC `tools/call`，参数取 `task.card.input.arguments`）；`facet/cli/work-commands.mjs` 目前只注册 harness + steward-duty 两个 executor，没接 tool executor |
+| facet work `tool` executor | ✅ 已接（W3.5） | paas-tide `facet/cli/work-commands.mjs` 按 `--tool-endpoint` / `FACET_WORK_TOOL_ENDPOINT` 注册 kernel `createToolExecutor`（不进 `executors` 注入分支、无 ACP harness 也注册）；本仓提供 `crawl_run_task` 工具 + `POST /local/rpc` 单次 POST JSON-RPC 桥 |
 
-接 facet work 需要两小步（paas-tide 仓，均不改 kernel）：
+### facet work 侧（paas-tide 仓，`feat/facet-work-tool-executor`）
 
-1. `facet/cli/work-commands.mjs` 在 executors 组装处按环境变量注册一个 tool executor：
+`facet/cli/work-commands.mjs` 的 `buildContext` 里，只要给了 http(s) 端点就 push 一个
+`createToolExecutor`（默认 name `tool`、toolName `crawl_run_task`）
 
-   ```js
-   const toolEndpoint = strFlag(flags["tool-endpoint"]) ?? (env.FACET_WORK_TOOL_ENDPOINT || null);
-   if (toolEndpoint && !Array.isArray(deps.executors)) {
-     executors.push(createToolExecutor({
-       name: "fd-crawl",
-       capabilities: parseCapabilityList(flags["tool-capabilities"] ?? env.FACET_WORK_TOOL_CAPABILITIES) ?? [],
-       endpoint: toolEndpoint,
-       toolName: strFlag(flags["tool-tool"]) ?? env.FACET_WORK_TOOL_NAME ?? "crawl_run_due",
-     }));
-   }
-   ```
-2. 一个**单次 POST 即回**的 JSON-RPC `tools/call` 端点（kernel 的 tool executor 不做
-   initialize / session 握手；FastMCP streamable-http 默认要握手）——要么给本地 MCP
-   开无状态 HTTP（stateless_http），要么加一个薄 JSON-RPC 桥（把 `tools/call` 转给进程内 FastMCP）。
+```
+FACET_WORK_TOOL_ENDPOINT=http://127.0.0.1:8300/local/rpc
+FACET_WORK_TOOL_CAPABILITIES=crawl-run
+FACET_WORK_TOOL_TOKEN=<与 MCP_BEARER_TOKEN 相同，可选>
+FACET_WORK_TOOL_NAME=crawl_run_task        # 默认即此；换工具才要改
+```
 
-> 结论：**due 判定、账本、工作卡、run-card 字段**都在本仓落地并有测试；
-> 只差 paas-tide 侧注册 executor + 端点形状这一处宿主接线。
+也支持 flags：`--tool-endpoint --tool-capabilities --tool-name --tool-token --tool-timeout-ms --tool-executor`；
+端点非 http(s) 是 USAGE 错误；没给端点就什么都不注册（tool 卡落 `not_executed/no_executor`，绝不回退成 LLM 会话）。
+同批修了 kernel 的一个真 bug：cron cadence 经 store JSON 往返后 `parsed.minute/hour` 的 Set
+变成 `{}`，`nextOccurrence` 报 `parsed.hour is not iterable`；现在 `cadence.kind === "cron"`
+且带 `expr` 时按 `parseCronExpression(expr, tz)` 重解析（`packages/facet-kernel/src/work.js`，
+`test/facet-work-cadence.test.mjs` 有 JSON 往返回归）。
+
+### 本地节点侧（本仓）
+
+- 工具 `crawl_run_task(owner_kind, owner_id, task_id)`（`fd_open_data_mcp/intake_tools.py`）：
+  owner 作用域执行一条自己的 CrawlTask → `localnode.runner.run_task_local` → 写
+  `<FD_LOCAL_NODE_ROOT>/runs.jsonl`（`rows` 取 `delivery.rows_written`）并发 `crawl.run` 事件；
+  别人的任务 `not_found`，不在 `FD_INTAKE_OWNER_IDS` 的 owner `forbidden`。
+- 桥 `POST /local/rpc`（`fd_open_data_mcp/localnode/rpc.py`）：只服务 JSON-RPC `tools/call` →
+  进程内 `mcp.call_tool`（**同一道鉴权门**：`GrantAuthMiddleware`（legacy bearer / delegation grant /
+  仅回环）→ `AuthzMiddleware` 按 scope 裁决）；非 `tools/call` 回 `-32601`，未知工具 `-32000
+  permission_denied`，坏 body HTTP 400 `-32700`；回包 `{result:{content:[{type:"text",text}],isError}}`
+  对齐 kernel `createToolExecutor` 的解析。
+
+端到端演练（真实抓取 `https://example.com/`，带 `MCP_BEARER_TOKEN`）：
+`facet work declare` 一张 `crawl_task_card` → `facet work tick --once --now <nextAt+5s>` →
+`settled: committed/pass/executor=tool` → 交付行 `{"headline": "...", "_url": "https://example.com/"}`、
+`runs.jsonl` 一行、facet ledger 一行 `tool/pass`。重跑脚本见本轮会话记录 `/tmp/fd-e2e-w35/run_e2e.sh`。
