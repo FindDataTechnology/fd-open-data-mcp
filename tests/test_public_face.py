@@ -156,7 +156,7 @@ def test_consumer_surface_equals_the_manifest_commercial_set(mcp):
     assert declared <= set(TOOL_ANNOTATIONS)
     # The commercial count must equal the declared budget: adding a commercial
     # tool without a visible budget bump fails here.
-    assert len(declared) == manifest["max_consumer_tools"] == 47
+    assert len(declared) == manifest["max_consumer_tools"] == 50
     assert "coverage_providers" in declared
     # The data-flow steward pack needs these to survive the face.
     kept = set(apply_face(mcp, "consumer"))
@@ -165,6 +165,7 @@ def test_consumer_surface_equals_the_manifest_commercial_set(mcp):
         "data_flow_create", "data_flow_update", "data_flow_list", "data_flow_get",
         "data_flow_deliveries", "notify",
         "crawl_request", "crawl_tasks", "crawl_task", "crawl_result",
+        "source_probe", "source_request", "crawl_run_task",
         "read_series",
     } <= kept
 

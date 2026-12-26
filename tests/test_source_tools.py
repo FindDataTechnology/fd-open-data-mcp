@@ -1,0 +1,239 @@
+"""自助爬虫（ai-native-substrate W3）：source_probe 侦查 + source_request 建任务。
+
+离线可验（MockTransport 不出网）：
+- 安全闸拒 → 零请求；robots 拒 → 不发页面请求；重定向到私网 → 拦。
+- 好页面 → title/表格/字段候选 + suggested_extraction_spec（能过 validate_extraction_spec）。
+- probe 台账每次一行（被拒也记）。
+- source_request：probe → 取建议字段（不硬造）→ 落 CrawlTask，schedule 为「人话」。
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+
+import pytest
+
+from fd_open_data_mcp.source_probe import analyze_html, probe_source, probe_ledger_path
+
+PAGE = """<html><head><title>斗南花市日报</title></head><body>
+<table class="quotes">
+  <tr><th>品种</th><th>均价</th><th>涨跌</th></tr>
+  <tr><td class="name">玫瑰</td><td class="price">12.5</td><td class="delta">+0.4</td></tr>
+  <tr><td class="name">百合</td><td class="price">18.0</td><td class="delta">-0.2</td></tr>
+</table>
+<span class="ts">2026-12-26</span>
+</body></html>"""
+
+
+def _client(handler):
+    import httpx
+
+    return httpx.Client(transport=httpx.MockTransport(handler), follow_redirects=False)
+
+
+def _ok_handler(req):
+    import httpx
+
+    return httpx.Response(200, text=PAGE, headers={"content-type": "text/html"})
+
+
+# ── analyze_html ────────────────────────────────────────────────────────────
+def test_analyze_html_extracts_title_tables_and_field_candidates():
+    out = analyze_html(PAGE)
+    assert out["title"] == "斗南花市日报"
+    assert len(out["tables"]) == 1
+    table = out["tables"][0]
+    assert table["headers"] == ["品种", "均价", "涨跌"]
+    assert table["rows"] == 3 and table["cols"] == 3
+    assert table["sample_rows"][0] == ["玫瑰", "12.5", "+0.4"]
+    selectors = [c["selector"] for c in out["field_candidates"]]
+    # 同计数（各 2 个）按 selector 字典序稳定排序
+    assert selectors[:3] == ["td.delta", "td.name", "td.price"]
+    assert out["field_candidates"][0]["count"] == 2
+    # 建议字段：title + 候选，能过抽取规格校验
+    from fd_open_data_mcp.user_target import validate_extraction_spec
+
+    spec = out["suggested_extraction_spec"]
+    assert spec[0] == {"name": "title", "selector": "title"}
+    assert {"name": "name", "selector": "td.name"} in spec
+    validate_extraction_spec(spec)
+
+
+def test_analyze_html_bare_page_has_no_suggested_fields():
+    out = analyze_html("<html><body><p>hello</p></body></html>")
+    assert out["title"] is None
+    assert out["suggested_extraction_spec"] == []
+    assert out["field_candidates"] == []
+
+
+# ── probe_source：安全闸 / robots / 重定向 / 台账 ────────────────────────────
+def test_probe_blocks_private_target_with_zero_requests(tmp_path, monkeypatch):
+    ledger = tmp_path / "probes.jsonl"
+    monkeypatch.setenv("FD_SOURCE_PROBE_LEDGER", str(ledger))
+    called = []
+
+    def handler(req):  # 不该被调用
+        called.append(str(req.url))
+        return _ok_handler(req)
+
+    out = probe_source("http://127.0.0.1/secret", client=_client(handler))
+    assert out["ok"] is False and out["stage"] == "safety"
+    assert out["reason"].startswith("ssrf")
+    assert out["requests_sent"] == 0 and called == []
+    lines = ledger.read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 1 and json.loads(lines[0])["ok"] is False
+
+
+def test_probe_good_page_returns_evidence_and_writes_ledger(tmp_path, monkeypatch):
+    ledger = tmp_path / "probes.jsonl"
+    monkeypatch.setenv("FD_SOURCE_PROBE_LEDGER", str(ledger))
+    out = probe_source("http://8.8.8.8/list", client=_client(_ok_handler),
+                       owner={"owner_kind": "internal", "owner_id": "team-a"})
+    assert out["ok"] is True and out["stage"] == "ok"
+    assert out["status_code"] == 200 and out["requests_sent"] == 1
+    assert out["title"] == "斗南花市日报"
+    assert out["tables"][0]["headers"] == ["品种", "均价", "涨跌"]
+    assert out["needs_fields"] is False
+    rec = json.loads(ledger.read_text(encoding="utf-8").splitlines()[0])
+    assert rec["ok"] is True and rec["owner_kind"] == "internal" and rec["owner_id"] == "team-a"
+    assert probe_ledger_path() == ledger
+
+
+def test_probe_respects_robots_txt(tmp_path, monkeypatch):
+    monkeypatch.setenv("FD_SOURCE_PROBE_LEDGER", str(tmp_path / "probes.jsonl"))
+
+    def handler(req):
+        import httpx
+
+        if req.url.path == "/robots.txt":
+            return httpx.Response(200, text="User-agent: *\nDisallow: /private")
+        return httpx.Response(200, text=PAGE)
+
+    out = probe_source("http://8.8.8.8/private/list", client=_client(handler))
+    assert out["ok"] is False and out["stage"] == "robots"
+    assert out["requests_sent"] == 1
+
+
+def test_probe_blocks_redirect_to_private_network(tmp_path, monkeypatch):
+    monkeypatch.setenv("FD_SOURCE_PROBE_LEDGER", str(tmp_path / "probes.jsonl"))
+
+    def handler(req):
+        import httpx
+
+        if req.url.path == "/robots.txt":
+            return httpx.Response(404)
+        if req.url.host == "8.8.8.8":
+            return httpx.Response(302, headers={"location": "http://127.0.0.1/secret"})
+        return httpx.Response(200, text="should not be fetched")
+
+    out = probe_source("http://8.8.8.8/go", client=_client(handler))
+    assert out["ok"] is False and out["stage"] == "redirect"
+    assert out["reason"].startswith("ssrf")
+
+
+def test_probe_bare_page_reports_needs_fields(tmp_path, monkeypatch):
+    monkeypatch.setenv("FD_SOURCE_PROBE_LEDGER", str(tmp_path / "probes.jsonl"))
+
+    def handler(req):
+        import httpx
+
+        return httpx.Response(200, text="<html><body><p>hi</p></body></html>")
+
+    out = probe_source("http://8.8.8.8/bare", client=_client(handler))
+    assert out["ok"] is True and out["needs_fields"] is True
+
+
+def test_probe_rejects_bad_url_without_network(tmp_path, monkeypatch):
+    monkeypatch.setenv("FD_SOURCE_PROBE_LEDGER", str(tmp_path / "probes.jsonl"))
+    out = probe_source("file:///etc/passwd")
+    assert out["ok"] is False and out["stage"] == "safety" and out["requests_sent"] == 0
+    out2 = probe_source("")
+    assert out2["ok"] is False and out2["reason"] == "no_url"
+
+
+# ── MCP 工具：source_request ────────────────────────────────────────────────
+def _unwrap(result):
+    sc = getattr(result, "structured_content", None)
+    if sc is not None:
+        return sc.get("result", sc)
+    if isinstance(result, tuple):
+        return result[1]
+    return getattr(result, "data", result)
+
+
+def _call(name, args):
+    from fd_open_data_mcp.server import mcp
+
+    return _unwrap(asyncio.run(mcp.call_tool(name, args)))
+
+
+GOOD_PROBE = {
+    "ok": True, "stage": "ok", "url": "http://8.8.8.8/list", "final_url": "http://8.8.8.8/list",
+    "status_code": 200, "title": "斗南花市日报",
+    "tables": [{"index": 0, "rows": 3, "cols": 3, "headers": ["品种", "均价", "涨跌"], "sample_rows": []}],
+    "field_candidates": [{"selector": "td.price", "tag": "td", "count": 2, "sample": "12.5"}],
+    "suggested_extraction_spec": [{"name": "title", "selector": "title"},
+                                  {"name": "price", "selector": "td.price"}],
+    "needs_fields": False,
+}
+
+
+def _allow_owner(monkeypatch, tmp_path):
+    monkeypatch.setenv("FD_INTAKE_OWNER_IDS", "internal:team-a")
+    monkeypatch.setenv("FD_TEAM_STORE_DIR", str(tmp_path))
+
+
+def test_source_request_creates_task_from_probe_suggestion(session, tmp_path, monkeypatch):
+    import fd_open_data_mcp.source_tools as st
+
+    _allow_owner(monkeypatch, tmp_path)
+    monkeypatch.setattr(st, "probe_source", lambda *a, **k: dict(GOOD_PROBE))
+    out = _call("source_request", {"owner_kind": "internal", "owner_id": "team-a",
+                                   "url": "http://8.8.8.8/list", "cadence": "daily"})
+    assert out["status"] == "submitted", out
+    task = out["task"]
+    assert task["cadence"] == "0 22 * * *"  # daily 别名已展开为 UTC cron
+    assert task["extraction_spec"] == GOOD_PROBE["suggested_extraction_spec"]
+    assert task["label"] == "斗南花市日报"
+    assert out["schedule"]["human"] == "每天 22:00 UTC（Asia/Shanghai 次日 06:00）"
+    assert out["schedule"]["tz"] == "UTC"
+
+
+def test_source_request_needs_fields_when_probe_has_no_structure(session, tmp_path, monkeypatch):
+    import fd_open_data_mcp.source_tools as st
+
+    _allow_owner(monkeypatch, tmp_path)
+    bare = dict(GOOD_PROBE, suggested_extraction_spec=[], needs_fields=True)
+    monkeypatch.setattr(st, "probe_source", lambda *a, **k: dict(bare))
+    out = _call("source_request", {"owner_kind": "internal", "owner_id": "team-a",
+                                   "url": "http://8.8.8.8/bare"})
+    assert out["status"] == "needs_fields"
+    from fd_open_data_mcp.intake import list_crawl_tasks
+
+    s = session
+    assert list_crawl_tasks(s, owner_kind="internal", owner_id="team-a") == []
+
+
+def test_source_request_reports_probe_failure_and_bad_cadence(session, tmp_path, monkeypatch):
+    import fd_open_data_mcp.source_tools as st
+
+    _allow_owner(monkeypatch, tmp_path)
+    blocked = {"ok": False, "stage": "safety", "reason": "ssrf:private_ip", "url": "http://127.0.0.1/x"}
+    monkeypatch.setattr(st, "probe_source", lambda *a, **k: dict(blocked))
+    out = _call("source_request", {"owner_kind": "internal", "owner_id": "team-a",
+                                   "url": "http://127.0.0.1/x"})
+    assert out["status"] == "probe_failed" and out["stage"] == "safety"
+
+    out2 = _call("source_request", {"owner_kind": "internal", "owner_id": "team-a",
+                                    "url": "http://8.8.8.8/list", "cadence": "every day"})
+    assert out2["status"] == "rejected" and out2["reason"].startswith("invalid_cadence")
+
+
+def test_source_request_forbids_unknown_owner(session, tmp_path, monkeypatch):
+    monkeypatch.setenv("FD_INTAKE_OWNER_IDS", "internal:team-a")
+    out = _call("source_request", {"owner_kind": "internal", "owner_id": "intruder",
+                                   "url": "http://8.8.8.8/list"})
+    assert out["error"] == "forbidden"
+    out2 = _call("source_probe", {"url": "http://8.8.8.8/list",
+                                  "owner_kind": "wire", "owner_id": "someone"})
+    assert out2["error"] == "forbidden"

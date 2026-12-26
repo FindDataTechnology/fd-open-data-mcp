@@ -198,6 +198,15 @@ TOOL_ANNOTATIONS: dict[str, dict[str, Any]] = {
     "crawl_tasks": dict(READ_ONLY),
     "crawl_task": dict(READ_ONLY),
     "crawl_result": dict(READ_ONLY),
+    # ai-native-substrate W3 self-serve crawler: both fetch a LIVE page (open
+    # world) and append state — source_probe a probe-ledger line, source_request
+    # a CrawlTask row — so neither is read-only nor replay-safe.
+    "source_probe": dict(WRITE_OPEN_WORLD_NOT_IDEMPOTENT),
+    "source_request": dict(WRITE_OPEN_WORLD_NOT_IDEMPOTENT),
+    # ai-native-substrate W3.5: local node execution of one own CrawlTask — fetches
+    # live targets (open world) and writes status/rows + a runs.jsonl ledger line
+    # (not replay-safe: a re-run fetches again and appends another ledger line).
+    "crawl_run_task": dict(WRITE_OPEN_WORLD_NOT_IDEMPOTENT),
     # data-flow steward: create inserts a flow row; update converges (idempotent);
     # list/get read; notify pushes to declared channels (not replay-safe).
     "data_flow_create": dict(WRITE_NOT_IDEMPOTENT),
@@ -255,6 +264,14 @@ TOOL_ANNOTATIONS: dict[str, dict[str, Any]] = {
     "flower_planted_area": dict(READ_ONLY),
     "flower_company_financials": dict(READ_ONLY),
     "flower_trade": dict(READ_ONLY),
+
+    # ── data layers (layer_tools.py) ───────────────────────────────────────
+    # 只读本地分层存储（L1 raw → L2 dataset/binding）：不联网、不触发抓取、不写行。
+    "dataset_query": dict(READ_ONLY),
+    "dataset_health": dict(READ_ONLY),
+    # W4 conventions: appends a convention line per change; an identical replay
+    # converges (unchanged) so it is idempotent. Memory mirror is best-effort.
+    "convention_record": dict(WRITE_IDEMPOTENT),
 }
 
 

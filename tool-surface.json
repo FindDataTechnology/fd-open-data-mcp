@@ -7,7 +7,7 @@
     "shared-instance"
   ],
   "visibility": "public",
-  "description": "DaaS 开放数据核心 MCP（主面 100 工具（商业可引用 47））：概念/实体/关系与已核验指标的检索与取数（read/list/semantic/graph/四垂类读数），加上注册、策略、范围、爬取编排等控制写面。主面之外另有公开只读切面 `tool-surface.public.json`（FD_OPEN_DATA_FACE=public，14 工具），两者并存、互不替代。",
+  "description": "DaaS 开放数据核心 MCP（主面 106 工具（商业可引用 50））：概念/实体/关系与已核验指标的检索与取数（read/list/semantic/graph/四垂类读数），加上注册、策略、范围、爬取编排等控制写面。主面之外另有公开只读切面 `tool-surface.public.json`（FD_OPEN_DATA_FACE=public，14 工具），两者并存、互不替代。",
   "naming_convention": {
     "order": "verb_noun",
     "applies_to": "new_tools",
@@ -65,9 +65,12 @@
         "crawl_request",
         "crawl_task",
         "crawl_tasks",
-        "crawl_result"
+        "crawl_result",
+        "source_probe",
+        "source_request",
+        "crawl_run_task"
       ],
-      "notes": "self-serve-crawl-intake：owner 作用域提交/查看自己的抓取任务；写只落调用者自己的 custody，目标过安全闸，被拒零请求，不写 canonical。执行在 internal 运行面。"
+      "notes": "self-serve-crawl-intake：owner 作用域提交/查看自己的抓取任务；写只落调用者自己的 custody，目标过安全闸，被拒零请求，不写 canonical。执行在 internal 运行面。（W3 起含 source_probe / source_request：对单页的侦查与建任务，安全闸+robots 同 crawl_request；周期执行在本地节点 run-due / facet work tool executor。W3.5 起含 crawl_run_task：本地节点立即执行一条自己的任务——facet work tool executor 经 POST /local/rpc 的 JSON-RPC tools/call 调它；成功后 status=delivered，写 runs.jsonl 账本并发 crawl.run 事件。）"
     },
     {
       "group": "data_flow",
@@ -148,6 +151,16 @@
         "price_supply_matrix"
       ],
       "notes": "行情源供给与新鲜度矩阵（price-supply-recovery）：只读，但会暴露 license_state/source_id 与内部水位口径，故为 internal，不进商业/公开面。"
+    },
+    {
+      "group": "layers",
+      "level": "internal",
+      "tools": [
+        "dataset_health",
+        "dataset_query",
+        "convention_record"
+      ],
+      "notes": "数据分层只读查询（data-layers-contract v0）：concept → QueryEnvelope（dataset_version/as_of/watermark/freshness/rows）+ 数据集健康。只读本地 layers store，不联网不抓取；会暴露 dataset/source 与 lineage 口径，故为 internal。（W4 起含 convention_record：记口径约定，下次 dataset_query 套用并回显在信封 conventions。）"
     }
   ],
   "rules": {
@@ -198,7 +211,10 @@
       "restaurant_universe",
       "semantic_search",
       "semantic_search_entities",
-      "semantic_search_unified"
+      "semantic_search_unified",
+      "source_probe",
+      "source_request",
+      "crawl_run_task"
     ],
     "internal_tools": [
       "add_entity",
@@ -252,7 +268,9 @@
       "seed_entity_identifiers",
       "update_binding",
       "update_concept",
-      "update_entity"
+      "update_entity",
+      "dataset_query",
+      "dataset_health"
     ],
     "note": "判据=是否只读。只读检索/取数进 commercial；任何改注册表或触发抓取的进 internal。公开只读切面见 tool-surface.public.json。",
     "commercial_exemptions": [
@@ -303,6 +321,18 @@
       {
         "tool": "price_series",
         "reason": "价格序列读取在上游缺失时回填自己的缓存（写本仓存储），对消费者是只读取数；缓存 upsert 幂等。"
+      },
+      {
+        "tool": "source_probe",
+        "reason": "self-serve-crawl-intake：source_probe 对一个 URL 做安全闸+robots+抓一页的结构侦查（title/表格/字段候选，写 probe 台账）；source_request 按侦查结果或显式字段落一条归属调用者自己的 crawl_tasks 行，排期 UTC cron；不写 canonical。"
+      },
+      {
+        "tool": "source_request",
+        "reason": "self-serve-crawl-intake：source_probe 对一个 URL 做安全闸+robots+抓一页的结构侦查（title/表格/字段候选，写 probe 台账）；source_request 按侦查结果或显式字段落一条归属调用者自己的 crawl_tasks 行，排期 UTC cron；不写 canonical。"
+      },
+      {
+        "tool": "crawl_run_task",
+        "reason": "self-serve-crawl-intake：在本节点立即执行一条自己名下的 CrawlTask（owner 作用域，目标过与 crawl_request 同一道安全闸），写 runs.jsonl 账本并发 crawl.run 事件；是 source_request/crawl_request 的自然下一步，商业面必须能触发自己任务的本地执行（facet work tool executor 的落点）。"
       }
     ]
   },
@@ -906,7 +936,157 @@
       "destructiveHint": false,
       "idempotentHint": true,
       "openWorldHint": false
+    },
+    "dataset_query": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "dataset_health": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "source_probe": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "source_request": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "convention_record": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "crawl_run_task": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
     }
   },
-  "max_consumer_tools": 47
+  "max_consumer_tools": 50,
+  "scopes": {
+    "data:read": "检索与取数：概念/实体/关系/语义/图谱/垂类读数、覆盖与数据统计、数据流读取。",
+    "data:crawl:request": "提交并查看自己名下的抓取任务（crawl_intake，owner 作用域，只落库不抓取）。",
+    "data:flow:write": "创建/更新自己名下的数据流与通知出口（owner 作用域，不触发执行）。",
+    "data:admin": "控制面（ops face）：目录导入、绑定审核、策略/平台/scope/auth、刷新与排程（仅 operator / 服务主体）。"
+  },
+  "tool_scopes": {
+    "add_entity": "data:admin",
+    "add_entity_identifier": "data:admin",
+    "add_relationship": "data:admin",
+    "ai_search": "data:read",
+    "auth_events": "data:admin",
+    "auth_launch_login": "data:admin",
+    "auth_request_login": "data:admin",
+    "auth_status": "data:admin",
+    "confirm_binding": "data:admin",
+    "consume_concepts": "data:admin",
+    "convention_record": "data:admin",
+    "coverage_providers": "data:read",
+    "coverage_report": "data:read",
+    "crawl_request": "data:crawl:request",
+    "crawl_result": "data:crawl:request",
+    "crawl_run_task": "data:crawl:request",
+    "crawl_status": "data:admin",
+    "crawl_task": "data:crawl:request",
+    "crawl_tasks": "data:crawl:request",
+    "crossborder_merchant_status": "data:read",
+    "data_flow_create": "data:flow:write",
+    "data_flow_deliveries": "data:read",
+    "data_flow_get": "data:read",
+    "data_flow_list": "data:read",
+    "data_flow_update": "data:flow:write",
+    "data_stats": "data:read",
+    "dataset_health": "data:admin",
+    "dataset_query": "data:admin",
+    "enumerate_wbgapi_indicators": "data:admin",
+    "fetch": "data:admin",
+    "flower_company_financials": "data:read",
+    "flower_planted_area": "data:read",
+    "flower_price_series": "data:read",
+    "flower_trade": "data:read",
+    "flower_universe": "data:read",
+    "generate_refresh_schedules": "data:admin",
+    "get_entity": "data:read",
+    "graph_search": "data:read",
+    "hotel_benchmark": "data:admin",
+    "hotel_company_events": "data:read",
+    "hotel_kpi": "data:read",
+    "hotel_series": "data:read",
+    "hotel_universe": "data:read",
+    "import_catalog": "data:admin",
+    "import_crosswalks": "data:admin",
+    "list_bindings": "data:read",
+    "list_cnreport_rules": "data:read",
+    "list_concept_families": "data:read",
+    "list_concept_mappings": "data:read",
+    "list_concepts": "data:read",
+    "list_entities": "data:read",
+    "list_registry_entries": "data:read",
+    "list_relationships": "data:read",
+    "list_schedules": "data:read",
+    "notify": "data:flow:write",
+    "plan_crawl": "data:admin",
+    "platform_cancel_pending": "data:admin",
+    "platform_cancel_run": "data:admin",
+    "platform_runs": "data:admin",
+    "platform_sources": "data:admin",
+    "platform_trigger": "data:admin",
+    "policy_create": "data:admin",
+    "policy_delete": "data:admin",
+    "policy_disable": "data:admin",
+    "policy_enable": "data:admin",
+    "policy_estimate": "data:admin",
+    "policy_get": "data:admin",
+    "policy_list": "data:admin",
+    "policy_runs": "data:admin",
+    "policy_trigger_now": "data:admin",
+    "policy_update": "data:admin",
+    "price_series": "data:read",
+    "price_supply_matrix": "data:admin",
+    "propose_bindings": "data:admin",
+    "rank_sources": "data:admin",
+    "re_embed_concept": "data:admin",
+    "read": "data:read",
+    "read_series": "data:read",
+    "record_concept_mapping": "data:admin",
+    "register_datasource": "data:admin",
+    "register_discovered": "data:admin",
+    "resolve_entity": "data:read",
+    "restaurant_company_events": "data:read",
+    "restaurant_company_financials": "data:read",
+    "restaurant_sampling_notices": "data:read",
+    "restaurant_series": "data:read",
+    "restaurant_universe": "data:read",
+    "review_bindings": "data:admin",
+    "run_schedule": "data:admin",
+    "scope_bind_caller": "data:admin",
+    "scope_create": "data:admin",
+    "scope_delete": "data:admin",
+    "scope_list": "data:admin",
+    "scope_list_bindings": "data:admin",
+    "scope_stats": "data:admin",
+    "scope_unbind_caller": "data:admin",
+    "scope_update": "data:admin",
+    "seed_entity_identifiers": "data:admin",
+    "semantic_search": "data:read",
+    "semantic_search_entities": "data:read",
+    "semantic_search_unified": "data:read",
+    "source_probe": "data:crawl:request",
+    "source_request": "data:crawl:request",
+    "update_binding": "data:admin",
+    "update_concept": "data:admin",
+    "update_entity": "data:admin"
+  }
 }

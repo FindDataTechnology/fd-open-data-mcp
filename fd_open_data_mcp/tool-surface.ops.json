@@ -1,0 +1,288 @@
+{
+  "schema": "mcp-tool-surface/v1",
+  "server": "open-data-ops",
+  "entry_path": "/fd-open-data-mcp",
+  "description": "ops face: internal control-plane tools only. 运维/控制面（operator + 服务主体）；agent 面（consumer）不可达。配对 `tool_scopes` 里的 data:admin。",
+  "tools": [
+    {
+      "name": "add_entity",
+      "group": "control",
+      "why": "控制写面：实体新增/更新、注册数据源、导入、策略与 scope 增删改、爬取编排与触发、绑定评审。这些会改注册表或触发抓取，不进商业可引用集。"
+    },
+    {
+      "name": "add_entity_identifier",
+      "group": "control",
+      "why": "控制写面：实体新增/更新、注册数据源、导入、策略与 scope 增删改、爬取编排与触发、绑定评审。这些会改注册表或触发抓取，不进商业可引用集。"
+    },
+    {
+      "name": "add_relationship",
+      "group": "control",
+      "why": "控制写面：实体新增/更新、注册数据源、导入、策略与 scope 增删改、爬取编排与触发、绑定评审。这些会改注册表或触发抓取，不进商业可引用集。"
+    },
+    {
+      "name": "auth_events",
+      "group": "control",
+      "why": "控制写面：实体新增/更新、注册数据源、导入、策略与 scope 增删改、爬取编排与触发、绑定评审。这些会改注册表或触发抓取，不进商业可引用集。"
+    },
+    {
+      "name": "auth_launch_login",
+      "group": "control",
+      "why": "控制写面：实体新增/更新、注册数据源、导入、策略与 scope 增删改、爬取编排与触发、绑定评审。这些会改注册表或触发抓取，不进商业可引用集。"
+    },
+    {
+      "name": "auth_request_login",
+      "group": "control",
+      "why": "控制写面：实体新增/更新、注册数据源、导入、策略与 scope 增删改、爬取编排与触发、绑定评审。这些会改注册表或触发抓取，不进商业可引用集。"
+    },
+    {
+      "name": "auth_status",
+      "group": "control",
+      "why": "控制写面：实体新增/更新、注册数据源、导入、策略与 scope 增删改、爬取编排与触发、绑定评审。这些会改注册表或触发抓取，不进商业可引用集。"
+    },
+    {
+      "name": "confirm_binding",
+      "group": "control",
+      "why": "控制写面：实体新增/更新、注册数据源、导入、策略与 scope 增删改、爬取编排与触发、绑定评审。这些会改注册表或触发抓取，不进商业可引用集。"
+    },
+    {
+      "name": "consume_concepts",
+      "group": "control",
+      "why": "控制写面：实体新增/更新、注册数据源、导入、策略与 scope 增删改、爬取编排与触发、绑定评审。这些会改注册表或触发抓取，不进商业可引用集。"
+    },
+    {
+      "name": "crawl_status",
+      "group": "control",
+      "why": "控制写面：实体新增/更新、注册数据源、导入、策略与 scope 增删改、爬取编排与触发、绑定评审。这些会改注册表或触发抓取，不进商业可引用集。"
+    },
+    {
+      "name": "enumerate_wbgapi_indicators",
+      "group": "control",
+      "why": "控制写面：实体新增/更新、注册数据源、导入、策略与 scope 增删改、爬取编排与触发、绑定评审。这些会改注册表或触发抓取，不进商业可引用集。"
+    },
+    {
+      "name": "fetch",
+      "group": "control",
+      "why": "控制写面：实体新增/更新、注册数据源、导入、策略与 scope 增删改、爬取编排与触发、绑定评审。这些会改注册表或触发抓取，不进商业可引用集。"
+    },
+    {
+      "name": "generate_refresh_schedules",
+      "group": "control",
+      "why": "控制写面：实体新增/更新、注册数据源、导入、策略与 scope 增删改、爬取编排与触发、绑定评审。这些会改注册表或触发抓取，不进商业可引用集。"
+    },
+    {
+      "name": "hotel_benchmark",
+      "group": "control",
+      "why": "控制写面：实体新增/更新、注册数据源、导入、策略与 scope 增删改、爬取编排与触发、绑定评审。这些会改注册表或触发抓取，不进商业可引用集。"
+    },
+    {
+      "name": "import_catalog",
+      "group": "control",
+      "why": "控制写面：实体新增/更新、注册数据源、导入、策略与 scope 增删改、爬取编排与触发、绑定评审。这些会改注册表或触发抓取，不进商业可引用集。"
+    },
+    {
+      "name": "import_crosswalks",
+      "group": "control",
+      "why": "控制写面：实体新增/更新、注册数据源、导入、策略与 scope 增删改、爬取编排与触发、绑定评审。这些会改注册表或触发抓取，不进商业可引用集。"
+    },
+    {
+      "name": "plan_crawl",
+      "group": "control",
+      "why": "控制写面：实体新增/更新、注册数据源、导入、策略与 scope 增删改、爬取编排与触发、绑定评审。这些会改注册表或触发抓取，不进商业可引用集。"
+    },
+    {
+      "name": "platform_cancel_pending",
+      "group": "control",
+      "why": "控制写面：实体新增/更新、注册数据源、导入、策略与 scope 增删改、爬取编排与触发、绑定评审。这些会改注册表或触发抓取，不进商业可引用集。"
+    },
+    {
+      "name": "platform_cancel_run",
+      "group": "control",
+      "why": "控制写面：实体新增/更新、注册数据源、导入、策略与 scope 增删改、爬取编排与触发、绑定评审。这些会改注册表或触发抓取，不进商业可引用集。"
+    },
+    {
+      "name": "platform_runs",
+      "group": "control",
+      "why": "控制写面：实体新增/更新、注册数据源、导入、策略与 scope 增删改、爬取编排与触发、绑定评审。这些会改注册表或触发抓取，不进商业可引用集。"
+    },
+    {
+      "name": "platform_sources",
+      "group": "control",
+      "why": "控制写面：实体新增/更新、注册数据源、导入、策略与 scope 增删改、爬取编排与触发、绑定评审。这些会改注册表或触发抓取，不进商业可引用集。"
+    },
+    {
+      "name": "platform_trigger",
+      "group": "control",
+      "why": "控制写面：实体新增/更新、注册数据源、导入、策略与 scope 增删改、爬取编排与触发、绑定评审。这些会改注册表或触发抓取，不进商业可引用集。"
+    },
+    {
+      "name": "policy_create",
+      "group": "control",
+      "why": "控制写面：实体新增/更新、注册数据源、导入、策略与 scope 增删改、爬取编排与触发、绑定评审。这些会改注册表或触发抓取，不进商业可引用集。"
+    },
+    {
+      "name": "policy_delete",
+      "group": "control",
+      "why": "控制写面：实体新增/更新、注册数据源、导入、策略与 scope 增删改、爬取编排与触发、绑定评审。这些会改注册表或触发抓取，不进商业可引用集。"
+    },
+    {
+      "name": "policy_disable",
+      "group": "control",
+      "why": "控制写面：实体新增/更新、注册数据源、导入、策略与 scope 增删改、爬取编排与触发、绑定评审。这些会改注册表或触发抓取，不进商业可引用集。"
+    },
+    {
+      "name": "policy_enable",
+      "group": "control",
+      "why": "控制写面：实体新增/更新、注册数据源、导入、策略与 scope 增删改、爬取编排与触发、绑定评审。这些会改注册表或触发抓取，不进商业可引用集。"
+    },
+    {
+      "name": "policy_estimate",
+      "group": "control",
+      "why": "控制写面：实体新增/更新、注册数据源、导入、策略与 scope 增删改、爬取编排与触发、绑定评审。这些会改注册表或触发抓取，不进商业可引用集。"
+    },
+    {
+      "name": "policy_get",
+      "group": "control",
+      "why": "控制写面：实体新增/更新、注册数据源、导入、策略与 scope 增删改、爬取编排与触发、绑定评审。这些会改注册表或触发抓取，不进商业可引用集。"
+    },
+    {
+      "name": "policy_list",
+      "group": "control",
+      "why": "控制写面：实体新增/更新、注册数据源、导入、策略与 scope 增删改、爬取编排与触发、绑定评审。这些会改注册表或触发抓取，不进商业可引用集。"
+    },
+    {
+      "name": "policy_runs",
+      "group": "control",
+      "why": "控制写面：实体新增/更新、注册数据源、导入、策略与 scope 增删改、爬取编排与触发、绑定评审。这些会改注册表或触发抓取，不进商业可引用集。"
+    },
+    {
+      "name": "policy_trigger_now",
+      "group": "control",
+      "why": "控制写面：实体新增/更新、注册数据源、导入、策略与 scope 增删改、爬取编排与触发、绑定评审。这些会改注册表或触发抓取，不进商业可引用集。"
+    },
+    {
+      "name": "policy_update",
+      "group": "control",
+      "why": "控制写面：实体新增/更新、注册数据源、导入、策略与 scope 增删改、爬取编排与触发、绑定评审。这些会改注册表或触发抓取，不进商业可引用集。"
+    },
+    {
+      "name": "propose_bindings",
+      "group": "control",
+      "why": "控制写面：实体新增/更新、注册数据源、导入、策略与 scope 增删改、爬取编排与触发、绑定评审。这些会改注册表或触发抓取，不进商业可引用集。"
+    },
+    {
+      "name": "rank_sources",
+      "group": "control",
+      "why": "控制写面：实体新增/更新、注册数据源、导入、策略与 scope 增删改、爬取编排与触发、绑定评审。这些会改注册表或触发抓取，不进商业可引用集。"
+    },
+    {
+      "name": "re_embed_concept",
+      "group": "control",
+      "why": "控制写面：实体新增/更新、注册数据源、导入、策略与 scope 增删改、爬取编排与触发、绑定评审。这些会改注册表或触发抓取，不进商业可引用集。"
+    },
+    {
+      "name": "record_concept_mapping",
+      "group": "control",
+      "why": "控制写面：实体新增/更新、注册数据源、导入、策略与 scope 增删改、爬取编排与触发、绑定评审。这些会改注册表或触发抓取，不进商业可引用集。"
+    },
+    {
+      "name": "register_datasource",
+      "group": "control",
+      "why": "控制写面：实体新增/更新、注册数据源、导入、策略与 scope 增删改、爬取编排与触发、绑定评审。这些会改注册表或触发抓取，不进商业可引用集。"
+    },
+    {
+      "name": "register_discovered",
+      "group": "control",
+      "why": "控制写面：实体新增/更新、注册数据源、导入、策略与 scope 增删改、爬取编排与触发、绑定评审。这些会改注册表或触发抓取，不进商业可引用集。"
+    },
+    {
+      "name": "review_bindings",
+      "group": "control",
+      "why": "控制写面：实体新增/更新、注册数据源、导入、策略与 scope 增删改、爬取编排与触发、绑定评审。这些会改注册表或触发抓取，不进商业可引用集。"
+    },
+    {
+      "name": "run_schedule",
+      "group": "control",
+      "why": "控制写面：实体新增/更新、注册数据源、导入、策略与 scope 增删改、爬取编排与触发、绑定评审。这些会改注册表或触发抓取，不进商业可引用集。"
+    },
+    {
+      "name": "scope_bind_caller",
+      "group": "control",
+      "why": "控制写面：实体新增/更新、注册数据源、导入、策略与 scope 增删改、爬取编排与触发、绑定评审。这些会改注册表或触发抓取，不进商业可引用集。"
+    },
+    {
+      "name": "scope_create",
+      "group": "control",
+      "why": "控制写面：实体新增/更新、注册数据源、导入、策略与 scope 增删改、爬取编排与触发、绑定评审。这些会改注册表或触发抓取，不进商业可引用集。"
+    },
+    {
+      "name": "scope_delete",
+      "group": "control",
+      "why": "控制写面：实体新增/更新、注册数据源、导入、策略与 scope 增删改、爬取编排与触发、绑定评审。这些会改注册表或触发抓取，不进商业可引用集。"
+    },
+    {
+      "name": "scope_list",
+      "group": "control",
+      "why": "控制写面：实体新增/更新、注册数据源、导入、策略与 scope 增删改、爬取编排与触发、绑定评审。这些会改注册表或触发抓取，不进商业可引用集。"
+    },
+    {
+      "name": "scope_list_bindings",
+      "group": "control",
+      "why": "控制写面：实体新增/更新、注册数据源、导入、策略与 scope 增删改、爬取编排与触发、绑定评审。这些会改注册表或触发抓取，不进商业可引用集。"
+    },
+    {
+      "name": "scope_stats",
+      "group": "control",
+      "why": "控制写面：实体新增/更新、注册数据源、导入、策略与 scope 增删改、爬取编排与触发、绑定评审。这些会改注册表或触发抓取，不进商业可引用集。"
+    },
+    {
+      "name": "scope_unbind_caller",
+      "group": "control",
+      "why": "控制写面：实体新增/更新、注册数据源、导入、策略与 scope 增删改、爬取编排与触发、绑定评审。这些会改注册表或触发抓取，不进商业可引用集。"
+    },
+    {
+      "name": "scope_update",
+      "group": "control",
+      "why": "控制写面：实体新增/更新、注册数据源、导入、策略与 scope 增删改、爬取编排与触发、绑定评审。这些会改注册表或触发抓取，不进商业可引用集。"
+    },
+    {
+      "name": "seed_entity_identifiers",
+      "group": "control",
+      "why": "控制写面：实体新增/更新、注册数据源、导入、策略与 scope 增删改、爬取编排与触发、绑定评审。这些会改注册表或触发抓取，不进商业可引用集。"
+    },
+    {
+      "name": "update_binding",
+      "group": "control",
+      "why": "控制写面：实体新增/更新、注册数据源、导入、策略与 scope 增删改、爬取编排与触发、绑定评审。这些会改注册表或触发抓取，不进商业可引用集。"
+    },
+    {
+      "name": "update_concept",
+      "group": "control",
+      "why": "控制写面：实体新增/更新、注册数据源、导入、策略与 scope 增删改、爬取编排与触发、绑定评审。这些会改注册表或触发抓取，不进商业可引用集。"
+    },
+    {
+      "name": "update_entity",
+      "group": "control",
+      "why": "控制写面：实体新增/更新、注册数据源、导入、策略与 scope 增删改、爬取编排与触发、绑定评审。这些会改注册表或触发抓取，不进商业可引用集。"
+    },
+    {
+      "name": "price_supply_matrix",
+      "group": "price_supply",
+      "why": "行情源供给与新鲜度矩阵（price-supply-recovery）：只读，但会暴露 license_state/source_id 与内部水位口径，故为 internal，不进商业/公开面。"
+    },
+    {
+      "name": "dataset_health",
+      "group": "layers",
+      "why": "数据分层只读查询（data-layers-contract v0）：concept → QueryEnvelope（dataset_version/as_of/watermark/freshness/rows）+ 数据集健康。只读本地 layers store，不联网不抓取；会暴露 dataset/source 与 lineage 口径，故为 internal。（W4 起含 convention_record：记口径约定，下次 dataset_query 套用并回显在信封 conventions。）"
+    },
+    {
+      "name": "dataset_query",
+      "group": "layers",
+      "why": "数据分层只读查询（data-layers-contract v0）：concept → QueryEnvelope（dataset_version/as_of/watermark/freshness/rows）+ 数据集健康。只读本地 layers store，不联网不抓取；会暴露 dataset/source 与 lineage 口径，故为 internal。（W4 起含 convention_record：记口径约定，下次 dataset_query 套用并回显在信封 conventions。）"
+    },
+    {
+      "name": "convention_record",
+      "group": "layers",
+      "why": "数据分层只读查询（data-layers-contract v0）：concept → QueryEnvelope（dataset_version/as_of/watermark/freshness/rows）+ 数据集健康。只读本地 layers store，不联网不抓取；会暴露 dataset/source 与 lineage 口径，故为 internal。（W4 起含 convention_record：记口径约定，下次 dataset_query 套用并回显在信封 conventions。）"
+    }
+  ]
+}

@@ -1,0 +1,38 @@
+# 数据线（data domain）的官尺：一把尺子 = 一组可执行的判据（criteria）。
+#
+# 纪律（与 bench rubric 同形）：
+# - digest 由 `bench/verdict.py::ruler_digest` 按 bench 同一份 canonical-JSON 口径算
+#   （`{"name": key, "criteria": [{"id","title","guidance"}]}` → sha256 hex）；
+# - 改一条判据（含参数）→ digest 变 → 旧判定自动不再可比（appendix-only，不重写旧账）；
+# - 判据类型（check.kind）必须是 `bench/verdict.py::_CHECKS` 里已实现的那几种；
+#   遇到未知 kind 一律不通过（inconclusive，fail-closed）。
+schema: fd-data-rulers/v1
+rulers:
+  - key: dataset.default
+    title: 数据集默认尺（质量门 + 新鲜度 SLA + 行数非空 + 有血缘）
+    criteria:
+      - id: state_ok
+        title: 数据集处于可判定状态（有通过质量门的版本）
+        check: {kind: state_ok}
+      - id: quality_gate
+        title: 最新通过版本的质量门为 ok
+        check: {kind: quality_ok}
+      - id: freshness
+        title: 水位在新鲜度 SLA 内
+        check: {kind: freshness_fresh}
+      - id: rows_nonempty
+        title: 行数非空
+        check: {kind: rows_min, min: 1}
+      - id: lineage_present
+        title: 有 L1 血缘 capture
+        check: {kind: lineage_min, min: 1}
+  - key: dataset.strict
+    title: 数据集严格尺（默认尺 + 覆盖有起点 + 质量检查零失败）
+    extends: dataset.default
+    criteria:
+      - id: coverage_floor
+        title: 覆盖有起点（coverage.min 非空）
+        check: {kind: coverage_has_floor}
+      - id: zero_failed_checks
+        title: 质量检查零失败
+        check: {kind: failed_checks_max, max: 0}

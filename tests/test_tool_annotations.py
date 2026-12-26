@@ -55,6 +55,12 @@ WRITES_STATE = {
     "platform_trigger", "platform_cancel_run", "platform_cancel_pending",
     # self-serve crawl-intake: submit inserts a task row
     "crawl_request",
+    # self-serve crawler (W3): probe ledger line + CrawlTask row, both live-page
+    "source_probe", "source_request",
+    # W3.5 local node: runs one own CrawlTask (status/rows + runs.jsonl line)
+    "crawl_run_task",
+    # W4 conventions: appends a convention line (idempotent on identical replay)
+    "convention_record",
     # data-flow steward: create/update/toggle write flow rows; notify pushes
     "data_flow_create", "data_flow_update", "notify",
     # identity pool: status applies the station timeout backstop
@@ -68,6 +74,7 @@ DESTRUCTIVE = {"scope_delete", "policy_delete"}
 OPEN_WORLD = {
     "read", "read_series", "fetch", "run_schedule", "enumerate_wbgapi_indicators",
     "price_series",
+    "source_probe", "source_request", "crawl_run_task",
 }
 
 #: Tools that append a new row per call (or reject the second call), so a
@@ -77,7 +84,7 @@ NOT_IDEMPOTENT = {
     "scope_delete", "policy_delete", "fetch", "run_schedule", "policy_create",
     "policy_trigger_now", "platform_trigger", "platform_cancel_run",
     "platform_cancel_pending", "auth_request_login", "auth_launch_login",
-    "crawl_request",
+    "crawl_request", "source_probe", "source_request", "crawl_run_task",
     "data_flow_create", "notify",
 }
 

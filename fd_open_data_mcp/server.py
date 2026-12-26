@@ -9,6 +9,7 @@ Entry: ``python -m fd_open_data_mcp.server``  (FastMCP, stdio transport)
 from __future__ import annotations
 
 import hmac
+import json
 import logging
 import os
 from datetime import datetime, timezone
@@ -36,6 +37,13 @@ mcp = FastMCP(
     ),
 )
 
+# ai-native-substrate W1: every tool call and tool listing goes through one
+# decision point (authz.decide). The grant comes from the HTTP gate
+# (GrantAuthMiddleware -> request.state.fd_auth) or LOCAL_GRANT on stdio.
+from fd_open_data_mcp.authz import AuthzMiddleware
+
+mcp.add_middleware(AuthzMiddleware())
+
 # ── 线自描述端点（converge-line-identity-and-keys 1.4）────────────────────────
 # 公开、免鉴权、零网络；原样回吐仓根 line-manifest.json。路由与豁免是两处落点：
 # 只挂路由不加豁免，配了 MCP_BEARER_TOKEN 的线仍会对匿名发现请求回 401。
@@ -43,7 +51,18 @@ mcp = FastMCP(
 wellknown.register(mcp)
 
 #: 共享令牌门必须放行的精确路径。**不含 /mcp**——门本身没有被这条豁免削弱。
-EXEMPT_PATHS = (wellknown.WELL_KNOWN_PATH,)
+#: W4：/metrics 同 /.well-known 一样免鉴权——只暴露聚合计数（工具名 + outcome +
+#: 耗时），没有入参、没有数据内容；给 Prometheus 抓取用。
+from fd_open_data_mcp.metrics import METRICS_PATH, register_metrics_route
+
+register_metrics_route(mcp)
+EXEMPT_PATHS = (wellknown.WELL_KNOWN_PATH, METRICS_PATH)
+
+# ai-native-substrate W3.5: single-POST JSON-RPC bridge for facet work's
+# kernel createToolExecutor (POST /local/rpc, same auth gate as /mcp).
+from fd_open_data_mcp.localnode.rpc import register_tool_rpc_route
+
+register_tool_rpc_route(mcp)
 
 # Attach the crawl-policy control-plane tools (add-fund-crawl-control-center).
 from fd_open_data_mcp.policy_tools import register_policy_tools
@@ -64,6 +83,14 @@ register_platform_tools(mcp)
 from fd_open_data_mcp.intake_tools import register_crawl_intake_tools
 
 register_crawl_intake_tools(mcp)
+
+# Attach the self-serve crawler tools (ai-native-substrate W3): source_probe
+# (one page → structural evidence + suggested extraction spec) and
+# source_request (URL → CrawlTask, cadence as UTC cron). Same commercial owner
+# boundary as crawl_intake; execution happens on the local node (localnode).
+from fd_open_data_mcp.source_tools import register_source_tools
+
+register_source_tools(mcp)
 
 # Attach the data-flow steward + notify tools (data-flow-steward-pack): owner-scoped
 # create/update/list/get of long-lived monitored flows + a commercial notify
@@ -115,6 +142,13 @@ from fd_open_data_mcp.flower_tools import register_flower_tools
 register_restaurant_tools(mcp)
 register_hotel_tools(mcp)
 register_flower_tools(mcp)
+
+# Attach the data-layers read tools (data-layers-contract v0): concept → QueryEnvelope
+# (dataset_version / as_of / watermark / freshness / rows) + dataset health. Reads the
+# local layered store only (L1 raw → L2 dataset/binding); no network, no crawl trigger.
+from fd_open_data_mcp.layer_tools import register_layer_tools
+
+register_layer_tools(mcp)
 
 
 def _session():
@@ -2163,47 +2197,104 @@ def register_discovered() -> dict:
         s.close()
 
 
-class BearerAuthMiddleware:
-    """ASGI middleware gating http requests behind a bearer token.
+class GrantAuthMiddleware:
+    """ASGI gate for the MCP endpoint (ai-native-substrate W1).
 
-    Active only when ``MCP_BEARER_TOKEN`` is set (read per-request): every
-    request must carry ``Authorization: Bearer <token>`` (constant-time
-    compare) or it is rejected with 401 before any MCP handling. stdio
-    never passes through here, and an unset/empty token disables the gate.
+    Three admission modes, tried in order (env is read per request):
+
+    1. legacy shared bearer — ``MCP_BEARER_TOKEN`` matches → ``LEGACY_GRANT``
+       (service principal, all scopes; ledger records ``mode="legacy"``);
+    2. delegation grant — ``FD_OPEN_DATA_GRANT_JWKS_URL`` set → the Bearer JWT
+       is verified offline against the JWKS; claims → ``Grant`` (``mode="grant"``);
+    3. nothing configured — only local clients (loopback / ASGI testclient)
+       are admitted as ``LOCAL_GRANT``; any other client gets 401
+       ``auth_not_configured``. This replaces the old fail-open behaviour: an
+       unset ``MCP_BEARER_TOKEN`` no longer means "everyone is in".
+
+    The verified Grant goes onto ``scope["state"]["fd_auth"]``; the FastMCP
+    middleware (``authz.AuthzMiddleware``) reads it per call via
+    ``get_http_request().state.fd_auth`` and applies ``authz.decide``.
     """
+
+    #: Hosts that mean "this process / this machine" for ASGI ``scope["client"]``.
+    _LOCAL_HOSTS = frozenset({"127.0.0.1", "::1", "localhost", "testclient"})
 
     def __init__(self, asgi_app):
         self.asgi_app = asgi_app
 
+    @classmethod
+    def _is_local(cls, scope) -> bool:
+        client = scope.get("client")
+        if not client:
+            return True  # in-process ASGI call (no peer)
+        host = client[0] if isinstance(client, (tuple, list)) and client else ""
+        return isinstance(host, str) and (host in cls._LOCAL_HOSTS or host.startswith("127."))
+
+    async def _reject(self, send, status: int, code: str, message: str = ""):
+        body = json.dumps({"error": "unauthorized", "code": code,
+                           "detail": message} if message else {"error": "unauthorized", "code": code})
+        await send({
+            "type": "http.response.start",
+            "status": status,
+            "headers": [
+                (b"content-type", b"application/json"),
+                (b"www-authenticate", b"Bearer"),
+            ],
+        })
+        await send({"type": "http.response.body", "body": body.encode("utf-8")})
+
     def __call__(self, scope, receive, send):
-        token = os.environ.get("MCP_BEARER_TOKEN", "").strip()
-        if scope["type"] != "http" or not token:
+        if scope["type"] != "http":
             return self.asgi_app(scope, receive, send)
         if (scope.get("path") or "") in EXEMPT_PATHS:
             # 公开元数据（线自描述）：未持本线凭据的调用方也要能读到「这条线认哪些钥匙」。
             return self.asgi_app(scope, receive, send)
 
+        from fd_open_data_mcp.authz import (
+            LEGACY_GRANT,
+            LOCAL_GRANT,
+            GrantVerificationError,
+            verifier_from_env,
+        )
+
         headers = dict(scope.get("headers") or [])
-        provided = headers.get(b"authorization", b"")
-        expected = ("Bearer " + token).encode("utf-8", "surrogateescape")
-        if hmac.compare_digest(provided, expected):
+        raw_auth = headers.get(b"authorization", b"")
+        legacy = os.environ.get("MCP_BEARER_TOKEN", "").strip()
+        verifier = verifier_from_env()
+
+        if not raw_auth:
+            if verifier is not None or legacy:
+                # Auth is configured and the caller presented nothing.
+                return self._reject(send, 401, "missing_token")
+            if self._is_local(scope):
+                scope.setdefault("state", {})["fd_auth"] = {"grant": LOCAL_GRANT, "mode": "local"}
+                return self.asgi_app(scope, receive, send)
+            return self._reject(send, 401, "auth_not_configured")
+
+        if legacy:
+            expected = ("Bearer " + legacy).encode("utf-8", "surrogateescape")
+            if hmac.compare_digest(raw_auth, expected):
+                scope.setdefault("state", {})["fd_auth"] = {"grant": LEGACY_GRANT, "mode": "legacy"}
+                return self.asgi_app(scope, receive, send)
+
+        if verifier is not None:
+            value = raw_auth.decode("utf-8", "surrogateescape")
+            if not value.startswith("Bearer "):
+                return self._reject(send, 401, "malformed_authorization")
+            token = value[len("Bearer "):].strip()
+            try:
+                grant = verifier.verify(token)
+            except GrantVerificationError as exc:
+                status = 503 if exc.code == "jwks_unavailable" else 401
+                return self._reject(send, status, exc.code, exc.message)
+            scope.setdefault("state", {})["fd_auth"] = {"grant": grant, "mode": grant.mode}
             return self.asgi_app(scope, receive, send)
 
-        async def _reject(receive, send):
-            await send(
-                {
-                    "type": "http.response.start",
-                    "status": 401,
-                    "headers": [
-                        (b"content-type", b"application/json"),
-                        (b"www-authenticate", b"Bearer"),
-                    ],
-                }
-            )
-            await send({"type": "http.response.body", "body": b'{"error": "unauthorized"}'})
+        return self._reject(send, 401, "invalid_token")
 
-        return _reject(receive, send)
 
+#: Back-compat alias: the old name is referenced in docs/comments.
+BearerAuthMiddleware = GrantAuthMiddleware
 
 def _panel_app():
     """The console panel ASGI app, or None when disabled/unavailable.
@@ -2300,11 +2391,10 @@ def _http_asgi():
     from starlette.middleware import Middleware
 
     _enable_mcp_session_reaping()
-    token = os.environ.get("MCP_BEARER_TOKEN", "").strip()
-    if token:
-        mcp_asgi = mcp.http_app(middleware=[Middleware(BearerAuthMiddleware)])
-    else:
-        mcp_asgi = mcp.http_app()
+    # ai-native-substrate W1: the gate is always on. Admission is one of
+    # legacy bearer / verified delegation grant / loopback-only local principal;
+    # an unset MCP_BEARER_TOKEN no longer means "open to everyone".
+    mcp_asgi = mcp.http_app(middleware=[Middleware(GrantAuthMiddleware)])
     panel_asgi = _panel_app()
     try:
         from fd_open_data_mcp.scope_rest import app as scope_rest_asgi

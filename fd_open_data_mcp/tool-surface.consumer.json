@@ -30,6 +30,11 @@
       "why": "self-serve-crawl-intake：owner 作用域提交/查看自己的抓取任务；写只落调用者自己的 custody，目标过安全闸，被拒零请求，不写 canonical。执行在 internal 运行面。"
     },
     {
+      "name": "crawl_run_task",
+      "group": "crawl_intake",
+      "why": "self-serve-crawl-intake：crawl_run_task 在本节点立即执行一条自己名下的 CrawlTask（安全闸→抓取抽取→投递→计量→落结局），写 runs.jsonl 账本并发 crawl.run 事件；成功后 status=delivered。facet work tool executor（POST /local/rpc 的 JSON-RPC tools/call）与 run-due 走同一个本地执行器。"
+    },
+    {
       "name": "crawl_task",
       "group": "crawl_intake",
       "why": "self-serve-crawl-intake：owner 作用域提交/查看自己的抓取任务；写只落调用者自己的 custody，目标过安全闸，被拒零请求，不写 canonical。执行在 internal 运行面。"
@@ -38,6 +43,16 @@
       "name": "crawl_tasks",
       "group": "crawl_intake",
       "why": "self-serve-crawl-intake：owner 作用域提交/查看自己的抓取任务；写只落调用者自己的 custody，目标过安全闸，被拒零请求，不写 canonical。执行在 internal 运行面。"
+    },
+    {
+      "name": "source_probe",
+      "group": "crawl_intake",
+      "why": "self-serve-crawl-intake：source_probe 对一个 URL 做安全闸+robots+抓一页的结构侦查（title/表格/字段候选，写 probe 台账）；source_request 按侦查结果或显式字段落一条归属调用者自己的 crawl_tasks 行，排期 UTC cron；不写 canonical。"
+    },
+    {
+      "name": "source_request",
+      "group": "crawl_intake",
+      "why": "self-serve-crawl-intake：source_probe 对一个 URL 做安全闸+robots+抓一页的结构侦查（title/表格/字段候选，写 probe 台账）；source_request 按侦查结果或显式字段落一条归属调用者自己的 crawl_tasks 行，排期 UTC cron；不写 canonical。"
     },
     {
       "name": "crossborder_merchant_status",
