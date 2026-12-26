@@ -80,6 +80,10 @@ def build_payload(sqlite_path: str, discovery_ids: list[int]) -> dict:
     # drop rows whose parent was not exported (defensive FK hygiene)
     analyses = [a for a in analyses if a["candidate_id"] in known_candidates]
 
+    # integration-test fixtures from the harness test suite are not data
+    manifests = [m for m in manifests
+                 if (m.get("source_name") or "") != "integration-test"]
+
     for m in manifests:
         if not m.get("source_name"):
             m["source_name"] = _yaml_name(m.get("manifest_yaml"))
