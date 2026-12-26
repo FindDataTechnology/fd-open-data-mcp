@@ -87,7 +87,7 @@ fd_open_data_mcp_tool_duration_seconds_count{tool="dataset_query"} 3
 ### 4.1 生产实况（2026-12-26 已上线，fd-prod / cheap 集群）
 
 - **网关**：`fd-mcp-gateway`（Node + PG，`svc/fd-mcp-gateway:7391`，NodePort 31930）里：server
-  `fd-open-data-mcp`（`http://100.64.0.13:31851/mcp`，`headers.Authorization = Bearer <MCP_BEARER_TOKEN>`，
+  `fd-open-data-mcp`（`http://<fd-open-data-mcp-nodeport>/mcp`，`headers.Authorization = Bearer <MCP_BEARER_TOKEN>`，
   token 在 k8s Secret `fd-prod/fd-mcp-env`）；**bundle `open-data`**（工具白名单 = consumer 面 50 个）；
   skill `fd-open-data`（`POST /api/skills` 入库）。调用路径 `/mcp/bundle/open-data`（Logto M2M token，
   scope 含 `gateway:call`）。
