@@ -283,6 +283,46 @@
       "name": "convention_record",
       "group": "layers",
       "why": "数据分层只读查询（data-layers-contract v0）：concept → QueryEnvelope（dataset_version/as_of/watermark/freshness/rows）+ 数据集健康。只读本地 layers store，不联网不抓取；会暴露 dataset/source 与 lineage 口径，故为 internal。（W4 起含 convention_record：记口径约定，下次 dataset_query 套用并回显在信封 conventions。）"
+    },
+    {
+      "name": "source_discovery_record",
+      "group": "source_discovery",
+      "why": "源发现管线（原 fd-scraw-harness 领域能力并入）：discoveries/candidates/analyses/manifests 落 central fd_open_data 表，DatasourceManifest 协议校验、登记覆盖判定与 draft 审批；只做确定性状态，LLM 搜索/页面分析/起草归 Facet work 的 agent。"
+    },
+    {
+      "name": "source_discovery_list",
+      "group": "source_discovery",
+      "why": "源发现管线（原 fd-scraw-harness 领域能力并入）：discoveries/candidates/analyses/manifests 落 central fd_open_data 表，DatasourceManifest 协议校验、登记覆盖判定与 draft 审批；只做确定性状态，LLM 搜索/页面分析/起草归 Facet work 的 agent。"
+    },
+    {
+      "name": "source_analysis_save",
+      "group": "source_discovery",
+      "why": "源发现管线（原 fd-scraw-harness 领域能力并入）：discoveries/candidates/analyses/manifests 落 central fd_open_data 表，DatasourceManifest 协议校验、登记覆盖判定与 draft 审批；只做确定性状态，LLM 搜索/页面分析/起草归 Facet work 的 agent。"
+    },
+    {
+      "name": "source_manifest_validate",
+      "group": "source_discovery",
+      "why": "源发现管线（原 fd-scraw-harness 领域能力并入）：discoveries/candidates/analyses/manifests 落 central fd_open_data 表，DatasourceManifest 协议校验、登记覆盖判定与 draft 审批；只做确定性状态，LLM 搜索/页面分析/起草归 Facet work 的 agent。"
+    },
+    {
+      "name": "source_manifest_save",
+      "group": "source_discovery",
+      "why": "源发现管线（原 fd-scraw-harness 领域能力并入）：discoveries/candidates/analyses/manifests 落 central fd_open_data 表，DatasourceManifest 协议校验、登记覆盖判定与 draft 审批；只做确定性状态，LLM 搜索/页面分析/起草归 Facet work 的 agent。"
+    },
+    {
+      "name": "source_manifests",
+      "group": "source_discovery",
+      "why": "源发现管线（原 fd-scraw-harness 领域能力并入）：discoveries/candidates/analyses/manifests 落 central fd_open_data 表，DatasourceManifest 协议校验、登记覆盖判定与 draft 审批；只做确定性状态，LLM 搜索/页面分析/起草归 Facet work 的 agent。"
+    },
+    {
+      "name": "source_manifest_decide",
+      "group": "source_discovery",
+      "why": "源发现管线（原 fd-scraw-harness 领域能力并入）：discoveries/candidates/analyses/manifests 落 central fd_open_data 表，DatasourceManifest 协议校验、登记覆盖判定与 draft 审批；只做确定性状态，LLM 搜索/页面分析/起草归 Facet work 的 agent。"
+    },
+    {
+      "name": "source_coverage_check",
+      "group": "source_discovery",
+      "why": "源发现管线（原 fd-scraw-harness 领域能力并入）：discoveries/candidates/analyses/manifests 落 central fd_open_data 表，DatasourceManifest 协议校验、登记覆盖判定与 draft 审批；只做确定性状态，LLM 搜索/页面分析/起草归 Facet work 的 agent。"
     }
   ]
 }

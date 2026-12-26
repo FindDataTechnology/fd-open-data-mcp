@@ -92,6 +92,14 @@ from fd_open_data_mcp.source_tools import register_source_tools
 
 register_source_tools(mcp)
 
+# Attach the source-discovery domain tools (fd-scraw-harness convergence):
+# deterministic state for discoveries / candidates / analyses / manifests +
+# DatasourceManifest validation + registration coverage + draft approval.
+# Ops face (scope data:admin); LLM search/browser stay with the Facet agent.
+from fd_open_data_mcp.source_discovery_tools import register_source_discovery_tools
+
+register_source_discovery_tools(mcp)
+
 # Attach the data-flow steward + notify tools (data-flow-steward-pack): owner-scoped
 # create/update/list/get of long-lived monitored flows + a commercial notify
 # surface (IM/webhook/email). Commercial, safe by construction (owner-scoped).
