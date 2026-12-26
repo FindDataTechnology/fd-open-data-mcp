@@ -90,7 +90,9 @@ fd_open_data_mcp_tool_duration_seconds_count{tool="dataset_query"} 3
   `fd-open-data-mcp`（`http://<fd-open-data-mcp-nodeport>/mcp`，`headers.Authorization = Bearer <MCP_BEARER_TOKEN>`，
   token 在 k8s Secret `fd-prod/fd-mcp-env`）；**bundle `open-data`**（工具白名单 = consumer 面 50 个）；
   skill `fd-open-data`（`POST /api/skills` 入库）。调用路径 `/mcp/bundle/open-data`（Logto M2M token，
-  scope 含 `gateway:call`）。
+  scope 含 `gateway:call`）。2026-12-26 源发现收敛后又注册 **bundle `source-discovery`**（8 个
+  `source_*` ops 工具白名单）与 **skill `fd-source-discovery`**，调用路径
+  `/mcp/bundle/source-discovery`；`/health` 实测 servers 38 / skills 112 / bundles 11。
 - **服务侧鉴权（W1 fail-closed）**：`GrantAuthMiddleware` 在未配 `MCP_BEARER_TOKEN` 且未配
   `FD_OPEN_DATA_GRANT_JWKS_URL` 时，非回环来源一律 401 `auth_not_configured`；网关不透传调用方的
   Authorization（只带 `server.headers`），所以后端靠静态 bearer（共享 bearer = service principal，全 scope）。
@@ -101,10 +103,13 @@ fd_open_data_mcp_tool_duration_seconds_count{tool="dataset_query"} 3
   急用可本机 `~/.config/finddata/bin/tcr-sync.sh <image:tag>` 即时回灌）。真源是 `fd-infra-deploy` gitee/main
   `all-services/prod/fd-open-data-mcp.yaml`（ArgoCD app `all-services-prod`，selfHeal，别再直接 kubectl
   apply——会被 Argo 回滚）；该清单 `envFrom` 已加 `secretRef: fd-open-data-bench`。
-- **实测（2026-12-26）**：直连 pod：无 Authorization → 401；带 bearer → `tools/list` 100（全量）且
-  `/metrics` 200（无鉴权 Prometheus 文本）。走网关 `/mcp/bundle/open-data`：`tools/list` = **50**（含
+- **实测（2026-12-26）**：直连 pod：无 Authorization → 401；带 bearer → `tools/list` 114（全量，
+  含 source-discovery 8 个 ops 工具）且 `/metrics` 200（无鉴权 Prometheus 文本）。走网关
+  `/mcp/bundle/open-data`：`tools/list` = **50**（含
   `fd-open-data-mcp__crawl_run_task`、`fd-open-data-mcp__source_probe` 等），`tools/call
-  fd-open-data-mcp__data_stats` 返回真实数据（`total_concepts=31, total_stored_rows=68795`）。
+  fd-open-data-mcp__data_stats` 返回真实数据（`total_concepts=31, total_stored_rows=68795`）；
+  `/mcp/bundle/source-discovery`：`tools/list` = **8**（`source_discovery_list` /
+  `source_manifest_decide` 等，M2M 实测返回真实数据）。
 - 两层 scope 分工不变：网关看网关侧 token/权限；服务内 `GrantAuthMiddleware` + `AuthzMiddleware`
   对每次调用按 `tool-scopes.json` 判 `data:read` / `data:crawl:request` 并记账。
 
