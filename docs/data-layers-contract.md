@@ -140,7 +140,7 @@
 | 同上 `data_period_field` | L2 | `DatasetSpec.period_field` |
 | `crawl_policies.concept_ids` | L1 政策引用 L2/L3 概念 | 引用 `dataset_id` |
 | `refresh/runner.refresh_concept(concept_id)` | 以 concept 为抓取单位 | 以 dataset 为刷新单位 |
-| `fd-scraw-harness` 生成 manifest 时连 `concepts` 一起生成 | 上游焊死 | 只生成 L1 采集字段 |
+| 原 `fd-scraw-harness`（2026-12-26 已退役）生成 manifest 时连 `concepts` 一起生成 | 上游焊死 | 已改为 source-discovery ops 工具只生成 L1 采集字段（`docs/source-discovery.md`） |
 
 拆完后 L1 manifest 只剩：`source_url / schedule(UTC) / auth_profile / requires_env / limit_kind / site / 出口`。
 
@@ -154,8 +154,9 @@
   `validate_manifests.py` 把残留 L2 字段判违规，`scripts/split_manifest_layers.py` 幂等迁移
   （168 源：162 拆分 / 6 旧式无 L2）。落地说明见
   `fd-industry-data/docs/data-layers-manifest-split.md`。
-- 下表里 `crawl_policies.concept_ids`、`refresh/runner.refresh_concept`、`fd-scraw-harness`
-  三行仍待做（不属于 manifest 拆分）。
+- 下表里 `crawl_policies.concept_ids`、`refresh/runner.refresh_concept` 两行仍待做（不属于
+  manifest 拆分；`fd-scraw-harness` 已退役，源发现与审批归 OpenDataMCP ops 面
+  `source_discovery_tools.py`，不再单独接回）。
 
 ## 5. 试点（本仓 `fd_open_data_mcp/layers/`）
 

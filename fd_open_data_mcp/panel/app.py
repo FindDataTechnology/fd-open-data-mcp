@@ -1521,12 +1521,13 @@ def create_app() -> FastAPI:
         except Exception as e:  # noqa: BLE001
             return _unavailable(e)
 
-    # ── source-discovery funnel (harness-platform-integration 2.2/2.3) ──────
+    # ── source-discovery funnel (source-discovery-pipeline, 2.2/2.3) ────────
     # Read-only view over the central pipeline tables (discoveries /
     # candidates / analyses / manifests). The page shell never touches the
     # DB; the polled partial carries the data and degrades independently.
-    # Approval happens on the harness tool surface (agent-operated) — the
-    # panel only observes the funnel (spec source-discovery-pipeline).
+    # Approval happens through the OpenDataMCP ops tool
+    # source_manifest_decide (scope data:admin; gateway bundle
+    # source-discovery calls the same tool) — the panel only observes.
     @app.get("/panel/funnel", response_class=HTMLResponse)
     def funnel_page(request: Request):
         return templates.TemplateResponse(

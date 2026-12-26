@@ -768,7 +768,7 @@ def platform_health(session: Session, hours: int = 24,
     }
 
 
-# --- source-discovery pipeline funnel (harness-platform-integration) --------
+# --- source-discovery pipeline funnel (source-discovery-pipeline) -----------
 def discovery_funnel(session: Session, pending_limit: int = 10) -> dict:
     """Read-only funnel over the central pipeline tables (discoveries /
     candidates / analyses / manifests) plus the landed linkage.
@@ -780,9 +780,11 @@ def discovery_funnel(session: Session, pending_limit: int = 10) -> dict:
     no FK, no schema change (spec source-discovery-pipeline).
 
     Also returns the latest draft manifests (the approval queue — approval
-    itself happens on the harness tool surface, this is read-only) and the
-    latest approved manifests each with its landed flag. Shared by the
-    panel funnel view and (future) MCP tools, like every query here.
+    itself happens through the OpenDataMCP ops tool source_manifest_decide,
+    scope data:admin; gateway bundle source-discovery calls the same tool —
+    this read is read-only) and the latest approved manifests each with its
+    landed flag. Shared by the panel funnel view and MCP tools, like every
+    query here.
     """
     landed_names = {r[0] for r in session.query(CrawlSource.source).all()}
 

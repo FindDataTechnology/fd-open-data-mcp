@@ -274,6 +274,16 @@ python -m fd_open_data_mcp.refresh.reconciler
 - `EDGE_API_TOKEN` — bearer for `POST /edge/revoke`; unset ⇒ the admin surface
   is disabled (503). Edge runners use their own `fwk_` key (`X-FD-Edge-Key`).
 
+## Source discovery (ops tools + panel funnel)
+
+The former `fd-scraw-harness` domain converged into OpenDataMCP (retired
+2026-12-26): 8 ops tools in scope `data:admin` (`source_discovery_list` …
+`source_manifest_decide`) plus `source_onboarding_card`, which emits a
+`run-card/1` for a FACET work node; manifests are approved through
+`source_manifest_decide` (gateway bundle `source-discovery` exposes the same 8
+tools). `/panel/funnel` is the read-only funnel view. See
+`docs/source-discovery.md` and `skills/fd-source-discovery/SKILL.md`.
+
 ## Provider plane (placement / BYOK / edge)
 
 `placement=cloud` providers run in this process; `placement=edge` providers are
