@@ -39,7 +39,8 @@ def test_list_entities_clamps_limit_to_max(monkeypatch):
     assert seen[-1] == 3
 
 
-def test_semantic_search_clamps_limit(monkeypatch):
+def test_semantic_search_clamps_limit(monkeypatch, session):
+    """``session`` isolates the scope/cache lookup from CI's global PG DSN."""
     seen: list[int] = []
 
     def fake_search(query, entity_type, frequency, limit):

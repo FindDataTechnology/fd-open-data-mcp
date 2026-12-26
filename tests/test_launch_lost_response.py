@@ -129,8 +129,13 @@ def test_missing_creation_timestamp_is_not_adopted():
     assert "creationTimestamp" in str(ei.value)
 
 
-def test_launch_does_not_resend_the_create_after_a_lost_response(monkeypatch):
-    """One attempt per launch: a resend could create a second Job."""
+def test_launch_does_not_resend_the_create_after_a_lost_response(monkeypatch, session):
+    """One attempt per launch: a resend could create a second Job.
+
+    ``session`` gives launch() an isolated SQLite ledger; CI sets a global
+    FD_OPEN_DATA_MCP_DATABASE_URL to an unmigrated PG service and the launcher
+    opens a session (pick_cluster is stubbed) before creating the Job.
+    """
     from types import SimpleNamespace
 
     from fd_open_data_mcp.refresh import reconciler
@@ -166,7 +171,7 @@ def test_launch_does_not_resend_the_create_after_a_lost_response(monkeypatch):
     assert seen == {"create": 2, "get": 1}  # ConfigMap + Job once, then one re-read
 
 
-def test_launch_propagates_a_confirmed_absence(monkeypatch):
+def test_launch_propagates_a_confirmed_absence(monkeypatch, session):
     """The caller must still be able to record a failed run."""
     from types import SimpleNamespace
 

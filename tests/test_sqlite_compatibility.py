@@ -3,6 +3,9 @@ Tests for SQLite compatibility in entity sync system.
 Verifies that sync engine works with both PostgreSQL and SQLite.
 """
 import os
+import pathlib
+import sys
+
 import pytest
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
@@ -83,12 +86,14 @@ class TestSQLiteMigration:
             db_path = os.path.join(tmpdir, "test.db")
             db_url = f"sqlite:///{db_path}"
 
-            # Run migration script
+            # Run migration script with the interpreter already running the
+            # tests, from the repo root (never a developer's checkout path).
+            repo_root = pathlib.Path(__file__).resolve().parents[1]
             result = subprocess.run(
-                ["uv", "run", "python", "scripts/migrate_entity_sync_schema_universal.py", db_url],
+                [sys.executable, "scripts/migrate_entity_sync_schema_universal.py", db_url],
                 capture_output=True,
                 text=True,
-                cwd="/Users/chengsishi/finddata/fd-open-data-mcp"
+                cwd=str(repo_root)
             )
 
             assert result.returncode == 0

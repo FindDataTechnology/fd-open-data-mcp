@@ -26,31 +26,34 @@ def _setup(session, *, until, window_days=30):
     return c.id
 
 
-ROWS = {"2000-01-03": 1.0, "2026-11-10": 2.0}
+#: 不写死日历日期：窗口裁剪按"今天"算，写死一个 2026-11-10 的"窗口内"点在
+#: 30 天窗口的测试里过一个月就会变成窗外点，让守卫跟着日历变红。
+RECENT = (date.today() - timedelta(days=5)).isoformat()
+ROWS = {"2000-01-03": 1.0, RECENT: 2.0}
 
 
 def test_active_exemption_keeps_out_of_window_points_at_write_time(session):
     cid = _setup(session, until=date.today() + timedelta(days=10))
     kept = _drop_out_of_window(session, cid, "fund", 1, "akshare", dict(ROWS))
-    assert sorted(kept) == ["2000-01-03", "2026-11-10"], \
+    assert sorted(kept) == ["2000-01-03", RECENT], \
         "豁免期内不许在入口丢掉超窗点"
 
 
 def test_expired_exemption_restores_entry_trimming(session):
     cid = _setup(session, until=date.today() - timedelta(days=1))
     kept = _drop_out_of_window(session, cid, "fund", 1, "akshare", dict(ROWS))
-    assert list(kept) == ["2026-11-10"], "豁免到期后入口裁剪必须恢复"
+    assert list(kept) == [RECENT], "豁免到期后入口裁剪必须恢复"
 
 
 def test_no_exemption_still_trims(session):
     cid = _setup(session, until=None)
     kept = _drop_out_of_window(session, cid, "fund", 1, "akshare", dict(ROWS))
-    assert list(kept) == ["2026-11-10"]
+    assert list(kept) == [RECENT]
 
 
 def test_bare_year_point_is_never_dropped(session):
     """裸年比较没有唯一方向，宁可留着——这条不能被豁免改动顺手带掉。"""
     cid = _setup(session, until=None)
     kept = _drop_out_of_window(session, cid, "fund", 1, "akshare",
-                               {"1999": 1.0, "2026-11-10": 2.0})
-    assert sorted(kept) == ["1999", "2026-11-10"]
+                               {"1999": 1.0, RECENT: 2.0})
+    assert sorted(kept) == ["1999", RECENT]
