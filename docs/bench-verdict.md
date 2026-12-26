@@ -94,7 +94,7 @@
 | distribution domain | `fd-observatory`（域 id 8，path `fd-observatory`，原「fd-open-data 观测」域） |
 | rubrics（域内 own） | `dataset.default`（rubric id 93，digest `eeb326b2…e8cb1`）、`dataset.strict`（rubric id 94，digest `83dd8e6e…c5b8`）—— 判据 id/title/guidance 逐条照 `bench/rulers.yaml` 落库，digest 与本地 `Ruler.digest` 逐位相同（bench `rubric_ruler` 实算比对） |
 | fleet consumer | `fd-open-data-mcp`（consumer id 16，`kind=fleet`，`fleet_ref=fleet_1798245153082_982641`，`domains=[fd-observatory]`，`created_by=ops:fd-open-data`） |
-| 凭据存放 | 本机 `~/.config/finddata/fd-open-data-bench.env`（chmod 600，四个 `FD_BENCH_*`）；集群副本 `fd-prod/fd-open-data-bench` Secret（同四 key；**当前 fd-prod 运行镜像尚未含 `bench/`，所以还没改 Deployment 的 envFrom**，等本分支镜像上线时引用它即可） |
+| 凭据存放 | 本机 `~/.config/finddata/fd-open-data-bench.env`（chmod 600，四个 `FD_BENCH_*`）；集群副本 `fd-prod/fd-open-data-bench` Secret（同四 key；**2026-12-26 起 fd-prod Deployment 已滚到 sha-51372ac 并通过 envFrom 引用它**；本机离线脚本仍用 `~/.config/finddata/fd-open-data-bench.env`） |
 | 端到端实证 | `emit_dataset_verdicts(root=~/.finddata/layers)`（先 source 上面 env）→ `reported: true, status 200, run_id 31`；`GET /api/v1/distribution/fd-observatory/verdicts` 回读到 `subject_kind=dataset, subject_key=dounan-flower-price.quotes, ruler_key=dataset.default, gate=all-pass, outcome=pass, ruling_domain_path=fd-observatory` |
 
 复跑（本地判定 + 上报 + 回读）：

@@ -73,24 +73,39 @@ fd_open_data_mcp_tool_duration_seconds_count{tool="dataset_query"} 3
 
 ## 4. 网关面 + pack skill（W4 的其他系统面）
 
-`python scripts/gen_gateway_face.py` 从**单一真源** `fd_open_data_mcp/tool-surface.consumer.json`
-（consumer 面实际服务的 49 个工具）生成两份提交文件；`--check` 由 `tests/test_gateway_face.py` 守漂移：
+单一真源 `fd_open_data_mcp/tool-surface.consumer.json`（consumer 面 **50** 个工具，含
+`crawl_run_task`）；`scripts/gen_gateway_face.py` 从它生成：
 
-- `faces/open-data.yaml` —— 给 `fd-mcp-registry` 的 face 清单，已对齐网关词表：`face: open-data`
-  （网关路径 `/virtual/open-data`）、`audience: line-customer`、`exposure: internal`、
-  `brand_policy.strip_provenance: false`、`required_scopes: [mcp-open-data-execute]`（与
-  `faces/quant.yaml` 的 `mcp-quant-execute` 同形，网关按调用方 key 的 scopes 校验）、
-  `is_enabled: false`（先关着）、49 条 `{backend: /fd-open-data-mcp, tool_name, alias}`。
-  **两层 scope 分工**：网关看粗粒度 `mcp-open-data-execute`；`data:read` / `data:crawl:request`
-  仍是服务内 `GrantAuthMiddleware` 对 delegation grant 的细粒度检查（`tool-scopes.json`），不进网关清单。
-  本机用 fd-mcp-registry 的 `FaceManifest` schema 实校通过（`tests/test_gateway_face.py` 的
-  `test_gateway_face_manifest_passes_gateway_schema`，registry 不在本机时跳过）。
-  启用前置（未做，需运维）：① 在 fd-mcp-registry 登记后端 `/fd-open-data-mcp`；② 给调用方 key 授
-  `mcp-open-data-execute`；③ 把本文件拷进 `fd-mcp-registry/faces/` 并 `scripts/import_faces.py --apply`
-  （写 Mongo + reload nginx），再把 `is_enabled` 改 true 重导。
-- `skills/fd-open-data/SKILL.md` —— 智能体面 skill 文本：工具选择表 + 6 条易踩坑规则
-  （UTC 排期只给人话、先 probe 再 request、执行在本地节点、口径约定下次取数生效、`trust.verdict`
-  语义、owner 作用域）。
+- `faces/open-data.yaml` —— 旧 `fd-mcp-registry` 词表的 face 清单草稿（`face: open-data`、
+  `audience: line-customer`、`exposure: internal`、`required_scopes: [mcp-open-data-execute]`、50 条
+  `{backend: /fd-open-data-mcp, tool_name, alias}`），`tests/test_gateway_face.py` 用它守「consumer 面 ↔
+  face 清单」不漂移。**`fd-mcp-registry` 已被 `fd-mcp-gateway` 取代：生产启用走 fd-mcp-gateway，不再靠
+  这个文件**（`is_enabled: false` 的历史字段不再有意义）。
+- `skills/fd-open-data/SKILL.md` —— 智能体面 skill 文本：工具选择表 + 6 条易踩坑规则（UTC 排期只给人话、
+  先 probe 再 request、执行在本地节点、口径约定下次取数生效、`trust.verdict` 语义、owner 作用域）。
+
+### 4.1 生产实况（2026-12-26 已上线，fd-prod / cheap 集群）
+
+- **网关**：`fd-mcp-gateway`（Node + PG，`svc/fd-mcp-gateway:7391`，NodePort 31930）里：server
+  `fd-open-data-mcp`（`http://100.64.0.13:31851/mcp`，`headers.Authorization = Bearer <MCP_BEARER_TOKEN>`，
+  token 在 k8s Secret `fd-prod/fd-mcp-env`）；**bundle `open-data`**（工具白名单 = consumer 面 50 个）；
+  skill `fd-open-data`（`POST /api/skills` 入库）。调用路径 `/mcp/bundle/open-data`（Logto M2M token，
+  scope 含 `gateway:call`）。
+- **服务侧鉴权（W1 fail-closed）**：`GrantAuthMiddleware` 在未配 `MCP_BEARER_TOKEN` 且未配
+  `FD_OPEN_DATA_GRANT_JWKS_URL` 时，非回环来源一律 401 `auth_not_configured`；网关不透传调用方的
+  Authorization（只带 `server.headers`），所以后端靠静态 bearer（共享 bearer = service principal，全 scope）。
+  `/metrics` 与 `/.well-known/line-manifest.json` 在 `EXEMPT_PATHS` 免鉴权。
+- **镜像与部署**：`ccr.ccs.tencentyun.com/finddata/fd-open-data-mcp:sha-51372ac`（= main merge PR #7，
+  digest `sha256:b064f989…`；GitHub `image` workflow 只推 hkccr 并铸 sha tag，ccr 由本机
+  `~/.config/finddata/bin/tcr-sync.sh` 回灌）。真源是 `fd-infra-deploy` gitee/main
+  `all-services/prod/fd-open-data-mcp.yaml`（ArgoCD app `all-services-prod`，selfHeal，别再直接 kubectl
+  apply——会被 Argo 回滚）；该清单 `envFrom` 已加 `secretRef: fd-open-data-bench`。
+- **实测（2026-12-26）**：直连 pod：无 Authorization → 401；带 bearer → `tools/list` 100（全量）且
+  `/metrics` 200（无鉴权 Prometheus 文本）。走网关 `/mcp/bundle/open-data`：`tools/list` = **50**（含
+  `fd-open-data-mcp__crawl_run_task`、`fd-open-data-mcp__source_probe` 等），`tools/call
+  fd-open-data-mcp__data_stats` 返回真实数据（`total_concepts=31, total_stored_rows=68795`）。
+- 两层 scope 分工不变：网关看网关侧 token/权限；服务内 `GrantAuthMiddleware` + `AuthzMiddleware`
+  对每次调用按 `tool-scopes.json` 判 `data:read` / `data:crawl:request` 并记账。
 
 ## 5. 复跑
 
@@ -109,9 +124,9 @@ fd_open_data_mcp_tool_duration_seconds_count{tool="dataset_query"} 3
 
 ## 6. 仍未做（外部依赖，不假报）
 
-- **知验台上报 422**：law-bench 侧还没登记 data 域 distribution；本地 verdict/trust 照常工作，
-  `delivery.reported=false, reason=...`。
-- **facet work tool executor 接线**：`paas-tide` 的 `facet/cli/work-commands.mjs` 只注册 harness 与
-  steward-duty executor，kernel 已有的 `createToolExecutor` 没接（详见 `docs/local-node.md` 缺口一节）。
-- **网关启用本 face**：草案在 `faces/`，`fd-mcp-registry` 还没收录；需先对齐 scope 词表。
-- **`/metrics` 多进程聚合**：只进程内计数。
+- **`/metrics` 多进程聚合**：只进程内计数，重启归零；长期曲线靠 Prometheus scrape 或 `events.jsonl` 账本。
+- **知验台上报**：已接通（见 `docs/bench-verdict.md` §4.1：域 `fd-observatory` id 8、rubric 93/94、
+  consumer 16、verdict `run_id=31`），旧「422」描述仅作历史。
+- **facet work tool executor**：已接（见 `docs/local-node.md`：paas-tide gitee/main `a92df02905`）。
+- **公网入口**：`https://mcp.finddatatech.cloud/health` 2026-12-26 实测 502（该域 ingress 另查）；
+  当前网关经集群内 svc / NodePort 访问已可用。
