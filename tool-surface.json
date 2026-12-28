@@ -7,7 +7,7 @@
     "shared-instance"
   ],
   "visibility": "public",
-  "description": "DaaS 开放数据核心 MCP（主面 114 工具（商业可引用 50））：概念/实体/关系与已核验指标的检索与取数（read/list/semantic/graph/四垂类读数），加上注册、策略、范围、爬取编排等控制写面。主面之外另有公开只读切面 `tool-surface.public.json`（FD_OPEN_DATA_FACE=public，14 工具），两者并存、互不替代。",
+  "description": "DaaS 开放数据核心 MCP（主面 119 工具（商业可引用 55））：概念/实体/关系与已核验指标的检索与取数（read/list/semantic/graph/四垂类读数），加上注册、策略、范围、爬取编排等控制写面。主面之外另有公开只读切面 `tool-surface.public.json`（FD_OPEN_DATA_FACE=public，14 工具），两者并存、互不替代。",
   "naming_convention": {
     "order": "verb_noun",
     "applies_to": "new_tools",
@@ -19,21 +19,26 @@
       "level": "commercial",
       "tools": [
         "ai_search",
-        "coverage_report",
+        "capabilities",
+        "coverage",
         "coverage_providers",
+        "coverage_report",
         "crossborder_merchant_status",
         "data_stats",
+        "discover",
         "flower_company_financials",
         "flower_planted_area",
         "flower_price_series",
         "flower_trade",
         "flower_universe",
+        "get",
         "get_entity",
         "graph_search",
         "hotel_company_events",
         "hotel_kpi",
         "hotel_series",
         "hotel_universe",
+        "list",
         "list_bindings",
         "list_cnreport_rules",
         "list_concept_families",
@@ -56,7 +61,7 @@
         "semantic_search_entities",
         "semantic_search_unified"
       ],
-      "notes": "检索与取数：list_*/semantic_*/graph_search/read/read_series/resolve_entity/四垂类读数/coverage 等。"
+      "notes": "检索与取数：list_*/semantic_*/graph_search/read/read_series/resolve_entity/四垂类读数/coverage 等；含统一六工具面 capabilities/discover/list/get/read/coverage。"
     },
     {
       "group": "crawl_intake",
@@ -180,32 +185,37 @@
   ],
   "rules": {
     "commercial_tools": [
+      "ai_search",
+      "capabilities",
+      "coverage",
+      "coverage_providers",
+      "coverage_report",
       "crawl_request",
+      "crawl_result",
+      "crawl_run_task",
       "crawl_task",
       "crawl_tasks",
-      "crawl_result",
-      "data_flow_create",
-      "data_flow_update",
-      "data_flow_list",
-      "data_flow_get",
-      "data_flow_deliveries",
-      "notify",
-      "ai_search",
-      "coverage_report",
-      "coverage_providers",
       "crossborder_merchant_status",
+      "data_flow_create",
+      "data_flow_deliveries",
+      "data_flow_get",
+      "data_flow_list",
+      "data_flow_update",
       "data_stats",
+      "discover",
       "flower_company_financials",
       "flower_planted_area",
       "flower_price_series",
       "flower_trade",
       "flower_universe",
+      "get",
       "get_entity",
       "graph_search",
       "hotel_company_events",
       "hotel_kpi",
       "hotel_series",
       "hotel_universe",
+      "list",
       "list_bindings",
       "list_cnreport_rules",
       "list_concept_families",
@@ -215,6 +225,7 @@
       "list_registry_entries",
       "list_relationships",
       "list_schedules",
+      "notify",
       "price_series",
       "read",
       "read_series",
@@ -228,8 +239,7 @@
       "semantic_search_entities",
       "semantic_search_unified",
       "source_probe",
-      "source_request",
-      "crawl_run_task"
+      "source_request"
     ],
     "internal_tools": [
       "add_entity",
@@ -348,6 +358,10 @@
       {
         "tool": "crawl_run_task",
         "reason": "self-serve-crawl-intake：在本节点立即执行一条自己名下的 CrawlTask（owner 作用域，目标过与 crawl_request 同一道安全闸），写 runs.jsonl 账本并发 crawl.run 事件；是 source_request/crawl_request 的自然下一步，商业面必须能触发自己任务的本地执行（facet work tool executor 的落点）。"
+      },
+      {
+        "tool": "discover",
+        "reason": "委托 ai_search：写透明记忆化缓存与 (scope, day) 命中计数，不改变面向用户的数据"
       }
     ]
   },
@@ -1035,9 +1049,39 @@
       "destructiveHint": false,
       "idempotentHint": true,
       "openWorldHint": false
+    },
+    "capabilities": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "list": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "get": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "coverage": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "discover": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
     }
   },
-  "max_consumer_tools": 50,
+  "max_consumer_tools": 55,
   "scopes": {
     "data:read": "检索与取数：概念/实体/关系/语义/图谱/垂类读数、覆盖与数据统计、数据流读取。",
     "data:crawl:request": "提交并查看自己名下的抓取任务（crawl_intake，owner 作用域，只落库不抓取）。",
@@ -1053,9 +1097,11 @@
     "auth_launch_login": "data:admin",
     "auth_request_login": "data:admin",
     "auth_status": "data:admin",
+    "capabilities": "data:read",
     "confirm_binding": "data:admin",
     "consume_concepts": "data:admin",
     "convention_record": "data:admin",
+    "coverage": "data:read",
     "coverage_providers": "data:read",
     "coverage_report": "data:read",
     "crawl_request": "data:crawl:request",
@@ -1073,6 +1119,7 @@
     "data_stats": "data:read",
     "dataset_health": "data:admin",
     "dataset_query": "data:admin",
+    "discover": "data:read",
     "enumerate_wbgapi_indicators": "data:admin",
     "fetch": "data:admin",
     "flower_company_financials": "data:read",
@@ -1081,6 +1128,7 @@
     "flower_trade": "data:read",
     "flower_universe": "data:read",
     "generate_refresh_schedules": "data:admin",
+    "get": "data:read",
     "get_entity": "data:read",
     "graph_search": "data:read",
     "hotel_benchmark": "data:admin",
@@ -1090,6 +1138,7 @@
     "hotel_universe": "data:read",
     "import_catalog": "data:admin",
     "import_crosswalks": "data:admin",
+    "list": "data:read",
     "list_bindings": "data:read",
     "list_cnreport_rules": "data:read",
     "list_concept_families": "data:read",

@@ -130,6 +130,12 @@ TOOL_ANNOTATIONS: dict[str, dict[str, Any]] = {
     "semantic_search_entities": dict(READ_ONLY),  # no scope parameter, no writes
     "semantic_search_unified": dict(WRITE_IDEMPOTENT),
     "ai_search": dict(WRITE_IDEMPOTENT),
+    # ── unified six-tool surface (server.py) ────────────────────────────────
+    "capabilities": dict(READ_ONLY),
+    "discover": dict(WRITE_IDEMPOTENT),  # delegates to ai_search (scoped hit counters)
+    "list": dict(READ_ONLY),
+    "get": dict(READ_ONLY),
+    "coverage": dict(READ_ONLY),
     "re_embed_concept": dict(WRITE_IDEMPOTENT),  # rewrites the same embedding row
 
     # ── source ranking (server.py) ─────────────────────────────────────────

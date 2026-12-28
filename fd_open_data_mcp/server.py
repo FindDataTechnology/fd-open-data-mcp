@@ -1527,8 +1527,7 @@ def _real_entity_type(session, entity_id: int) -> str | None:
 
 
 # ─── Concept-fetch ──────────────────────────────────────────────────────────
-@mcp.tool(annotations=annotations_for("read"))
-def read(concept_id: int | str, entity_type: str | None = None,
+def _legacy_read_impl(concept_id: int | str, entity_type: str | None = None,
          entity_id: int | None = None, dates: list[str] | None = None,
          source: str | None = None, all_sources: bool = False,
          entity: str | None = None, scope: str | None = None) -> dict:
@@ -1634,6 +1633,107 @@ def read(concept_id: int | str, entity_type: str | None = None,
             source=source, all_sources=all_sources), source=source)
     finally:
         s.close()
+
+
+@mcp.tool(annotations=annotations_for("read"))
+def read(concept_id: int | str | None = None, entity_type: str | None = None,
+         entity_id: int | None = None, dates: list[str] | None = None,
+         source: str | None = None, all_sources: bool = False,
+         entity: str | None = None, scope: str | None = None,
+         kind: str | None = None, identity: dict | None = None,
+         filters: dict | None = None) -> dict:
+    """Read observations — unified six-tool form plus legacy point-read form.
+
+    Unified form (preferred)::
+
+        read(kind="observation",
+             identity={"concept_id": 123, "entity_type": "country", "entity_id": 1},
+             filters={"start": "2020-01-01", "end": "2024-12-31"})
+
+    Passing ``kind`` dispatches through the shared six-tool surface (see
+    ``capabilities`` for supported kinds, filters and identity fields).  When
+    ``kind`` is omitted this remains the legacy point reader with its exact
+    original signature/behavior — existing callers keep working during the
+    compatibility window.
+    """
+    from fd_open_data_mcp import unified_surface
+
+    if kind is not None:
+        merged_identity = dict(identity or {})
+        if concept_id is not None and "concept_id" not in merged_identity:
+            merged_identity["concept_id"] = concept_id
+        if entity_type is not None:
+            merged_identity.setdefault("entity_type", entity_type)
+        if entity_id is not None:
+            merged_identity.setdefault("entity_id", entity_id)
+        if entity is not None:
+            merged_identity.setdefault("entity", entity)
+        merged_filters = dict(filters or {})
+        if dates is not None:
+            merged_filters.setdefault("dates", dates)
+        if source is not None:
+            merged_filters.setdefault("source", source)
+        if all_sources:
+            merged_filters.setdefault("all_sources", True)
+        return unified_surface.read_unified(kind, merged_identity, merged_filters, scope=scope)
+
+    if concept_id is None:
+        raise ValueError("concept_id is required when kind is omitted (legacy point read)")
+    return _legacy_read_impl(
+        concept_id=concept_id, entity_type=entity_type, entity_id=entity_id,
+        dates=dates, source=source, all_sources=all_sources, entity=entity,
+        scope=scope,
+    )
+
+
+@mcp.tool(annotations=annotations_for("capabilities"))
+def capabilities(scope: str | None = None) -> dict:
+    """Describe the unified six-tool data surface: kinds, filters and identity."""
+    from fd_open_data_mcp import unified_surface
+
+    return unified_surface.capabilities_payload(scope=scope)
+
+
+@mcp.tool(annotations=annotations_for("discover"))
+def discover(query: str, kind: str | None = None, entity_type: str | None = None,
+             limit: int = 20, scope: str | None = None) -> dict:
+    """Find concepts/entities from a natural-language query.
+
+    Returns ``matches`` (unified list) plus the underlying legacy
+    ``concepts``/``entities``/``values`` fields so old snippets keep working.
+    """
+    from fd_open_data_mcp import unified_surface
+
+    return unified_surface.discover_impl(query, kind=kind, entity_type=entity_type,
+                                         limit=limit, scope=scope)
+
+
+@mcp.tool(name="list", annotations=annotations_for("list"))
+def unified_list(kind: str, filters: dict | None = None,
+                 scope: str | None = None) -> dict:
+    """List items of a kind (concept / entity / observation / registry_entry / ...)."""
+    from fd_open_data_mcp import unified_surface
+
+    return unified_surface.list_items(kind, filters=filters, scope=scope)
+
+
+@mcp.tool(annotations=annotations_for("get"))
+def get(kind: str, identity: dict | None = None,
+        scope: str | None = None) -> dict:
+    """Fetch one item by identity (see capabilities for each kind's keys)."""
+    from fd_open_data_mcp import unified_surface
+
+    return unified_surface.get_item(kind, identity=identity, scope=scope)
+
+
+@mcp.tool(annotations=annotations_for("coverage"))
+def coverage(kind: str | None = None, identity: dict | None = None,
+             filters: dict | None = None, scope: str | None = None) -> dict:
+    """Observation/coverage summary — aggregate by default, narrowed by identity."""
+    from fd_open_data_mcp import unified_surface
+
+    return unified_surface.coverage_impl(kind=kind, identity=identity,
+                                         filters=filters, scope=scope)
 
 
 MAX_SERIES_ROWS = 5000

@@ -37,7 +37,7 @@ WRITES_STATE = {
     "seed_entity_identifiers", "add_entity_identifier", "add_entity",
     "add_relationship",
     # search: scoped variants record a per-(scope, day) hit counter
-    "semantic_search", "semantic_search_unified", "ai_search",
+    "semantic_search", "semantic_search_unified", "ai_search", "discover",
     "list_registry_entries", "re_embed_concept",
     # ranking / planning lazily seed source_rankings rows
     "rank_sources", "plan_crawl", "policy_estimate",

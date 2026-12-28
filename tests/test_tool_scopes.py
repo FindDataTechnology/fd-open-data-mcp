@@ -107,7 +107,7 @@ def test_faces_apply_to_the_runtime(tmp_path):
     full = set(registered_tool_names(server_module.mcp))
     kept_consumer = set(apply_face(server_module.mcp, "consumer"))
     assert kept_consumer == set(declared_tool_names(consumer_doc))
-    assert len(kept_consumer) == 50
+    assert len(kept_consumer) == 55
     assert not (kept_consumer & set(declared_tool_names(ops_doc)))
 
     importlib.reload(server_module)
