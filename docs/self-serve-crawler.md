@@ -7,10 +7,14 @@
 （前 3 行 `preview_rows` 可直接预览），云端一次返回整页列表而不是单条记录。
 卡片的无 class/id 标签（如 `<h3><a href=...>书名</a></h3>`）会自动补全路径选择器；
 嵌套包装层会被子字段去重、不重抽整块聚合文本；`href`/`src` 等相对地址按当前页
-URL 绝对化，`preview_rows` 与最终结果一致。
-页面带「下一页」链接（`rel=next`、next 类/id，或分页容器里的「下一页」/`Next`）
-时，probe 还会给出 `suggested_pagination.next_selector`，云端默认最多翻 5 页
-合并结果（每页安全闸/robots 复核，行带 `_page`）。
+URL 绝对化，`preview_rows` 与最终结果一致。卡片图片兼容懒加载与响应式写法
+（`data-src`/`data-original`/`data-lazy-src`/`data-url`/`srcset` 首项）；
+数据表里含链接的列会自动追加 `<列名>_link`（`col` + `attr=href`）字段。
+页面带「下一页」链接（`rel=next`、next 类/id、`aria-label`/`title` 含 next，
+或分页容器里的「下一页」/`Next`，兼容 Bootstrap 的 `ul.pagination > li > a`；
+无正文链接时回退 `<link rel=next>`）时，probe 还会给出
+`suggested_pagination.next_selector`，云端默认最多翻 5 页合并结果（每页安全闸/
+robots 复核，行带 `_page`）。
 
 ## 工具面（默认 consumer 面的一部分）
 

@@ -374,3 +374,91 @@ def test_analyze_html_card_fills_unclassed_fields_dedupes_wrapper_and_abs_urls()
     assert row["link"] == "https://example.com/books/a"
     assert row["image"] == "https://example.com/img/a.jpg"
     assert row["price_color"] == "£51.77"
+
+
+def test_analyze_html_card_lazy_image_and_srcset():
+    html = """<html><body><div class="catalog">
+      <div class="card"><h3 class="title">A</h3>
+        <img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" data-src="../img/a.jpg" alt="A">
+        <span class="price">10</span></div>
+      <div class="card"><h3 class="title">B</h3>
+        <img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" data-src="../img/b.jpg" alt="B">
+        <span class="price">20</span></div>
+    </div></body></html>"""
+    out = analyze_html(html, base_url="https://example.com/catalog/page-1.html")
+    col = out["suggested_collection"]
+    assert col and col["mode"] == "cards"
+    assert [r["image"] for r in col["preview_rows"]] == [
+        "https://example.com/img/a.jpg",
+        "https://example.com/img/b.jpg",
+    ]
+
+    srcset_html = """<html><body><div class="catalog">
+      <div class="card"><h3 class="title">A</h3>
+        <img srcset="https://cdn.example.com/a-1x.webp 1x, https://cdn.example.com/a-2x.webp 2x">
+        <span class="price">10</span></div>
+      <div class="card"><h3 class="title">B</h3>
+        <img srcset="https://cdn.example.com/b-1x.webp 1x, https://cdn.example.com/b-2x.webp 2x">
+        <span class="price">20</span></div>
+    </div></body></html>"""
+    srcset_col = analyze_html(srcset_html)["suggested_collection"]
+    assert [r["image"] for r in srcset_col["preview_rows"]] == [
+        "https://cdn.example.com/a-1x.webp",
+        "https://cdn.example.com/b-1x.webp",
+    ]
+
+    original_html = """<html><body><div class="catalog">
+      <div class="card"><h3 class="title">A</h3><img data-original="/img/a.png"><span class="price">10</span></div>
+      <div class="card"><h3 class="title">B</h3><img data-original="/img/b.png"><span class="price">20</span></div>
+    </div></body></html>"""
+    original_col = analyze_html(original_html, base_url="https://example.com/list/")["suggested_collection"]
+    assert [r["image"] for r in original_col["preview_rows"]] == [
+        "https://example.com/img/a.png", "https://example.com/img/b.png"]
+
+
+def test_analyze_html_table_adds_link_column():
+    html = """<html><body><table class="list">
+      <tr><th>名称</th><th>价格</th></tr>
+      <tr><td><a href="/item/1">苹果</a></td><td>3.5</td></tr>
+      <tr><td><a href="/item/2">香蕉</a></td><td>2.5</td></tr>
+    </table></body></html>"""
+    out = analyze_html(html, base_url="https://example.com/fruits/")
+    col = out["suggested_collection"]
+    assert col and col["mode"] == "table"
+    assert {"name": "名称", "col": 0} in col["fields"]
+    assert {"name": "名称_link", "col": 0, "attr": "href"} in col["fields"]
+    assert col["preview_rows"][0] == {
+        "名称": "苹果", "价格": "3.5",
+        "名称_link": "https://example.com/item/1",
+    }
+
+    # 没有链接（或全为 # 占位）的表格不追加 _link 字段
+    plain = """<html><body><table class="list">
+      <tr><th>名称</th><th>价格</th></tr>
+      <tr><td><a href="#">苹果</a></td><td>3.5</td></tr>
+      <tr><td><a href="#">香蕉</a></td><td>2.5</td></tr>
+    </table></body></html>"""
+    plain_col = analyze_html(plain)["suggested_collection"]
+    assert [f["name"] for f in plain_col["fields"]] == ["名称", "价格"]
+
+
+def test_analyze_html_bootstrap_pagination_and_head_rel_next():
+    html = """<html><body><div class="list"><div class="card">A</div></div>
+    <nav aria-label="pagination"><ul class="pagination">
+      <li class="page-item"><a class="page-link" href="?page=1">1</a></li>
+      <li class="page-item"><a class="page-link" href="?page=2">Next</a></li>
+    </ul></nav></body></html>"""
+    out = analyze_html(html)
+    pg = out["suggested_pagination"]
+    assert pg and pg["sample_next_href"] == "?page=2"
+    assert pg["next_selector"] == "ul.pagination li:nth-of-type(2) a"
+
+    aria_html = """<html><body><nav><a href="?page=2" aria-label="Next page">›</a></nav></body></html>"""
+    pg2 = analyze_html(aria_html)["suggested_pagination"]
+    assert pg2 and pg2["sample_next_href"] == "?page=2"
+
+    head_html = """<html><head><link rel="next" href="/list?page=2"></head>
+    <body><div class="card">A</div></body></html>"""
+    pg3 = analyze_html(head_html)["suggested_pagination"]
+    assert pg3 == {"next_selector": "link[rel=next]",
+                   "sample_next_href": "/list?page=2", "text": None}

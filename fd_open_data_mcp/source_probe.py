@@ -57,6 +57,31 @@ _HEADING_TAGS = frozenset({"h1", "h2", "h3", "h4", "h5", "h6"})
 _EXCLUDE_ANCESTOR_TAGS = frozenset({"nav", "header", "footer", "aside", "script",
                                     "style", "select", "svg", "noscript"})
 _LINK_TEXTS = frozenset({"详情", "更多", "查看", "了解详情", "详情 >", "more", "detail", "read more"})
+_IMG_SRC_ATTRS = ("data-src", "data-original", "data-lazy-src", "data-url",
+                  "srcset", "data-srcset", "src")
+_URL_VALUE_ATTRS = frozenset({
+    "href", "src", "action", "poster", "data-src", "data-original",
+    "data-lazy-src", "data-url", "srcset", "data-srcset",
+})
+
+
+def _first_srcset_value(value: str) -> str:
+    first = (value or "").split(",", 1)[0].strip()
+    return first.split()[0] if first else ""
+
+
+def _image_src_candidate(attrs: dict) -> tuple[str, str] | None:
+    """从 <img> 的属性里取真实图片地址（兼容懒加载与 srcset）。"""
+    for attr in _IMG_SRC_ATTRS:
+        raw = (attrs.get(attr) or "").strip()
+        if not raw:
+            continue
+        if attr in ("srcset", "data-srcset"):
+            raw = _first_srcset_value(raw)
+        if not raw or raw.lower().startswith("data:"):
+            continue
+        return raw, attr
+    return None
 
 
 def probe_ledger_path(path=None) -> Path:
@@ -237,6 +262,30 @@ def _table_collection(table: dict, html: str,
         names = [_unique_name(f"col_{i + 1}", used) for i in range(cols)]
     fields = [{"name": name, "col": i} for i, name in enumerate(names)]
     item_selector = f"{_table_selector(table)} tr"
+    # 表内链接列（如名称列里的 <a href="/detail/...">）：同一列 ≥2 行有 href 且值
+    # 不完全相同就追加一个 <列名>_link 字段，值为按页 URL 绝对化后的地址。
+    try:
+        probe_fields = [{"name": f"__link_probe_{i}", "col": i, "attr": "href"}
+                        for i in range(cols)]
+        probe_rows = extract_rows(html, probe_fields,
+                                  item_selector=item_selector,
+                                  max_rows=1000, base_url=base_url)
+        for i in range(cols):
+            vals = []
+            for row in probe_rows:
+                v = row.get(f"__link_probe_{i}")
+                if not isinstance(v, str):
+                    continue
+                v = v.strip()
+                if not v or v == "#" or v.lower().startswith("javascript:"):
+                    continue
+                vals.append(v)
+            if len(vals) >= 2 and len(set(vals)) >= 2:
+                base = names[i] or f"col_{i + 1}"
+                link_name = _unique_name(f"{base}_link" if base != "link" else "link", used)
+                fields.append({"name": link_name, "col": i, "attr": "href"})
+    except Exception:  # noqa: BLE001 — 链接列探测失败不阻断表格基础字段
+        pass
     try:
         all_rows = extract_rows(html, fields, item_selector=item_selector,
                                 max_rows=1000, base_url=base_url)
@@ -405,7 +454,9 @@ def _card_collection(group: list[dict], selector: str, html: str,
         seen: dict[str, dict] = {}
 
         def add_candidate(el, sel, *, value, attr=None, tag=None):
-            val = (value or "").strip() if attr in ("href", "src") else _clean(value or "")
+            val = ((value or "").strip()
+                   if attr and attr.lower() in _URL_VALUE_ATTRS
+                   else _clean(value or ""))
             if not val:
                 return
             key = sel + (f"@{attr}" if attr else "")
@@ -440,9 +491,10 @@ def _card_collection(group: list[dict], selector: str, html: str,
                 continue
 
             if tag == "img":
-                src = (attrs.get("src") or "").strip()
-                if src:
-                    add_candidate(el, sel, value=src, attr="src")
+                picked = _image_src_candidate(attrs)
+                if picked:
+                    src, src_attr = picked
+                    add_candidate(el, sel, value=src, attr=src_attr)
                 continue
 
             if tag == "a":
@@ -690,31 +742,98 @@ def analyze_html(html: str, *, max_tables: int = 5, max_candidates: int = 12,
 
 
 # ── 抓取（安全闸 + 连接钉 IP + robots + 逐跳重定向复核）────────────────────
+def _nth_of_type_part(el: dict) -> str:
+    parent = el.get("parent")
+    siblings = ([c for c in (parent.get("children") or [])
+                 if c.get("tag") == el.get("tag")] if parent else [el])
+    idx = next((i for i, c in enumerate(siblings, 1) if c is el), 1)
+    seg = el.get("tag") or "a"
+    if len(siblings) > 1:
+        seg += f":nth-of-type({idx})"
+    return seg
+
+
+def _path_selector_to(el: dict, anchor: dict) -> str:
+    """从 el 向上构建到 anchor（含）的结构化选择器，用于分页容器内定位下一页。"""
+    parts: list[str] = []
+    cur = el
+    while cur is not None:
+        if cur is anchor:
+            if cur.get("id"):
+                parts.append(f"{cur['tag']}#{cur['id']}")
+            else:
+                classes = sorted(cur.get("classes") or ())
+                seg = cur.get("tag") or "div"
+                if classes:
+                    seg += "." + ".".join(classes)
+                else:
+                    seg = _nth_of_type_part(cur)
+                parts.append(seg)
+            break
+        if cur is not el and cur.get("id"):
+            parts.append(f"{cur['tag']}#{cur['id']}")
+            break
+        parts.append(_nth_of_type_part(cur))
+        cur = cur.get("parent")
+    return " ".join(reversed(parts))
+
+
+def _nearest_pager_ancestor(el: dict, max_depth: int = 4) -> dict | None:
+    p = el.get("parent")
+    depth = 0
+    while p is not None and depth < max_depth:
+        attrs = p.get("attrs") or {}
+        text = " ".join([
+            (p.get("id") or "").lower(),
+            *[c.lower() for c in (p.get("classes") or ())],
+            (attrs.get("aria-label") or "").lower(),
+            (attrs.get("role") or "").lower(),
+        ])
+        if re.search(r"(^|[-_ ])(pag(es|ination|er|ing)?|fenye|page[-_]?(nav|wrap|links|numbers|bar))($|[-_ ])", text):
+            return p
+        p = p.get("parent")
+        depth += 1
+    return None
+
+
+def _label_says_next(label: str) -> bool:
+    label = (label or "").strip().lower()
+    if not label:
+        return False
+    return bool(re.search(r"(^|[^a-z])next([^a-z]|$)", label)) or "下一页" in label or "下页" in label
+
+
 def _next_link_candidate(parser: "_StructureParser") -> dict | None:
     """从页面链接里找「下一页」候选，并给出可复用的选择器。
 
-    只在有强信号（rel=next、next 类/id，或分页容器内的下一页文案）时返回，
-    避免把普通「更多」链接误认成翻页；禁用/空链接跳过。
+    信号：rel=next、next 类/id/aria-label/title、分页容器（祖先最多 4 层，兼容
+    Bootstrap 的 ul.pagination > li > a「Next」）内的下一页文案，或 head 中的
+    ``<link rel=next>``。禁用/空链接跳过。
     """
+    head_next = None
     for el in parser.elements:
-        if el.get("tag") != "a":
+        tag = el.get("tag")
+        if tag not in ("a", "link"):
             continue
         attrs = el.get("attrs") or {}
         href = (attrs.get("href") or "").strip()
         if not href or href.startswith("#") or href.lower().startswith(
                 ("javascript:", "mailto:", "tel:")):
             continue
+        rel = (attrs.get("rel") or "").lower().split()
+        if tag == "link":
+            if "next" in rel and head_next is None:
+                head_next = {"next_selector": "link[rel=next]",
+                             "sample_next_href": href, "text": None}
+            continue
         classes = [c.lower() for c in (el.get("classes") or [])]
         if attrs.get("disabled") is not None or (
                 attrs.get("aria-disabled") or "").lower() == "true" or                 any(c in ("disabled", "is-disabled") for c in classes):
             continue
-        rel = (attrs.get("rel") or "").lower().split()
         text = _clean(" ".join(el.get("text") or [])).lower()
         parent = el.get("parent") or {}
         parent_classes = [c.lower() for c in (parent.get("classes") or [])]
         parent_id = (parent.get("id") or "").lower()
-        parent_attr = " ".join([parent_id] + parent_classes).lower()
-        in_pager = bool(re.search(r"pag|pager|page|fenye", parent_attr))
         parent_next = bool(
             parent_id == "next" or "next" in parent_id.split("-")
             or "next" in parent_id.split("_")
@@ -731,8 +850,13 @@ def _next_link_candidate(parser: "_StructureParser") -> dict | None:
         other_text = text in {
             "next", "next page", "next ›", "next »", "next >", "›", "»", ">",
         }
+        aria_next = _label_says_next(attrs.get("aria-label") or "")
+        title_next = _label_says_next(attrs.get("title") or "")
+        pager_ancestor = _nearest_pager_ancestor(el)
+        in_pager = pager_ancestor is not None
         strong = ("next" in rel or bool(next_classes) or parent_next
-                  or chinese_next or (other_text and in_pager))
+                  or chinese_next or aria_next or title_next
+                  or (other_text and in_pager))
         if not strong:
             continue
         selector = None
@@ -744,6 +868,21 @@ def _next_link_candidate(parser: "_StructureParser") -> dict | None:
                 selector = f"a.{token}"
         if not selector and "next" in rel and rel == ["next"]:
             selector = "a[rel=next]"
+        if not selector and parent_next:
+            parent_sel = None
+            if parent.get("id"):
+                parent_sel = f"{parent.get('tag', 'div')}#{parent['id']}"
+            elif parent.get("classes"):
+                token = sorted(parent["classes"], key=lambda c: (len(c), c))[0]
+                if re.fullmatch(r"[A-Za-z0-9_-]+", token):
+                    parent_sel = f"{parent.get('tag', 'div')}.{token}"
+            if parent_sel:
+                siblings = [c for c in (parent.get("children") or [])
+                            if c.get("tag") == "a"]
+                idx = next((i for i, c in enumerate(siblings, 1) if c is el), 1)
+                selector = f"{parent_sel} a:nth-of-type({idx})"
+        if not selector and pager_ancestor is not None:
+            selector = _path_selector_to(el, pager_ancestor)
         if not selector and parent:
             parent_sel = None
             if parent.get("id"):
@@ -758,10 +897,15 @@ def _next_link_candidate(parser: "_StructureParser") -> dict | None:
                 idx = next((i for i, c in enumerate(siblings, 1) if c is el), 1)
                 selector = f"{parent_sel} a:nth-of-type({idx})"
         if not selector:
+            root = el
+            while root.get("parent") is not None:
+                root = root["parent"]
+            selector = _path_selector_to(el, root)
+        if not selector:
             continue
         return {"next_selector": selector, "sample_next_href": href,
                 "text": text[:40] or None}
-    return None
+    return head_next
 
 
 def _fetch_html(url: str, *, client=None, respect_robots: bool = True,

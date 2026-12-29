@@ -42,7 +42,10 @@ _VOID_TAGS = frozenset({
     "meta", "param", "source", "track", "wbr",
 })
 _NTH_RE = re.compile(r":(nth-of-type|nth-child)\((\d+)\)\s*$")
-_URL_ATTRS = frozenset({"href", "src", "action", "poster", "data-src"})
+_URL_ATTRS = frozenset({
+    "href", "src", "action", "poster", "data-src",
+    "data-original", "data-lazy-src", "data-url", "srcset", "data-srcset",
+})
 
 
 # ── extraction spec 结构校验（复用「先证可用」纪律的结构面）───────────────────
@@ -277,13 +280,26 @@ def _cell_elements(row: _Element) -> list[_Element]:
     return [c for c in row.children if c.tag in ("td", "th")]
 
 
+def _first_srcset_url(value: str) -> str:
+    """srcset 可能含多项（``a.jpg 1x, b.jpg 2x``），取第一项 URL。"""
+    first = (value or "").split(",", 1)[0].strip()
+    return first.split()[0] if first else ""
+
+
 def _maybe_resolve_url(value, attr, base_url: Optional[str]):
-    """把 href/src 等 URL 属性里的相对地址按当前页 URL 绝对化。"""
-    if not isinstance(value, str) or not base_url:
+    """把 href/src/srcset 等 URL 属性里的相对地址按当前页 URL 绝对化。"""
+    if not isinstance(value, str):
         return value
-    if (attr or "").lower() not in _URL_ATTRS:
+    attr_l = (attr or "").lower()
+    if attr_l not in _URL_ATTRS:
         return value
     raw = value.strip()
+    if attr_l in ("srcset", "data-srcset"):
+        raw = _first_srcset_url(raw)
+        if not base_url:
+            return raw
+    if not base_url:
+        return value
     if not raw or raw.startswith(("#",)) or raw.lower().startswith(
             ("javascript:", "mailto:", "tel:", "data:")):
         return value
@@ -315,7 +331,15 @@ def _field_value(item: Optional[_Element], f: dict,
             return None
         cell = cells[idx]
         if f.get("attr"):
-            return _maybe_resolve_url(cell.attrs.get(f["attr"]), f.get("attr"), base_url)
+            attr = f["attr"]
+            raw = cell.attrs.get(attr)
+            if raw is None:
+                # 表格列里的链接/图片通常在 td 内子元素上：取格内第一个带该属性的后代，
+                # 例如 col=0 + attr=href 抽第一列 <a href>，col=1 + attr=src 抽缩略图。
+                hit = next((d for d in _descendants(cell)
+                            if d.attrs.get(attr) is not None), None)
+                raw = hit.attrs.get(attr) if hit is not None else None
+            return _maybe_resolve_url(raw, attr, base_url)
         return _all_text(cell)
     chain = _parse_selector_chain(f["selector"])
     hits = (_select_document(col_elements, chain) if item is None

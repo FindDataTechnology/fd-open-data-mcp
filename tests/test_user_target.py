@@ -463,3 +463,52 @@ def test_fetch_and_extract_resolves_urls_per_page():
     assert [r["title"] for r in res["rows"]] == ["A", "B"]
     assert res["rows"][0]["link"] == "http://8.8.8.8/p/a"
     assert res["rows"][1]["link"] == "http://8.8.8.8/p/b"
+
+
+def test_extract_rows_table_col_attr_reads_descendant_and_srcset():
+    from fd_open_data_mcp.user_target import extract_rows
+
+    html = """<table class="list">
+      <tr><th>名称</th><th>封面</th></tr>
+      <tr><td><a href="/item/1"><span>苹果</span></a></td>
+          <td><img srcset="../img/1.webp 1x, ../img/1@2x.webp 2x"></td></tr>
+      <tr><td><a href="/item/2">香蕉</a></td><td><img data-src="/img/2.png"></td></tr>
+    </table>"""
+    spec = [
+        {"name": "名称", "col": 0},
+        {"name": "名称_link", "col": 0, "attr": "href"},
+        {"name": "封面", "col": 1, "attr": "srcset"},
+        {"name": "封面_src", "col": 1, "attr": "data-src"},
+    ]
+    rows = extract_rows(html, spec, item_selector="table.list tr",
+                        base_url="https://example.com/fruits/index.html")
+    assert rows[0]["名称"] == "苹果"
+    assert rows[0]["名称_link"] == "https://example.com/item/1"
+    assert rows[0]["封面"] == "https://example.com/img/1.webp"
+    assert rows[0]["封面_src"] is None
+    assert rows[1]["名称_link"] == "https://example.com/item/2"
+    assert rows[1]["封面_src"] == "https://example.com/img/2.png"
+
+
+def test_fetch_and_extract_bootstrap_next_selector_from_probe():
+    def router(req):
+        u = str(req.url)
+        if u.endswith("/list") or u.endswith("/list?page=1"):
+            return httpx.Response(200, text="""<html><body>
+              <div class="card"><h3 class="title">A</h3></div>
+              <ul class="pagination">
+                <li class="page-item"><a class="page-link" href="?page=1">1</a></li>
+                <li class="page-item"><a class="page-link" href="?page=2">Next</a></li>
+              </ul></body></html>""")
+        if u.endswith("page=2"):
+            return httpx.Response(200, text="""<html><body>
+              <div class="card"><h3 class="title">B</h3></div></body></html>""")
+        return httpx.Response(404)
+
+    res = fetch_and_extract(
+        {"url_template": "http://8.8.8.8/list", "item_selector": "div.card",
+         "next_selector": "ul.pagination li:nth-of-type(2) a", "max_pages": 3},
+        [{"name": "title", "selector": "h3.title"}],
+        client=_client(router), respect_robots=False)
+    assert res["ok"] and res["pages"] == 2
+    assert [r["title"] for r in res["rows"]] == ["A", "B"]
