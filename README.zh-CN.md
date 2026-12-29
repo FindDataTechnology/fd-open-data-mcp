@@ -142,6 +142,16 @@ face（`FD_OPEN_DATA_FACE`）：
 面复用处保留为内部 helper，`tool_migrations.py` 保留旧名→新名迁移说明；`crawl_run_task`
 只在 `local` 面供本地节点执行器使用。
 
+## 源发现（控制面 CLI + panel 漏斗）
+
+原 `fd-scraw-harness` 的 8 个源发现管理函数（`source_discovery_record` …
+`source_manifest_decide`）不是 MCP 工具：它们保留为 `source_discovery_tools.py` /
+`control_plane.py` 中的控制面 handler，经控制面 CLI
+（`python -m fd_open_data_mcp.source_discovery …`）或投研控制台控制 API 调用。
+`/panel/funnel` 是只读漏斗视图；网关 `source-discovery` bundle 已停用，`open-data`
+bundle 白名单为 consumer 的 8 个工具。详见 `docs/source-discovery.md` 与
+`skills/fd-source-discovery/SKILL.md`。
+
 ## 指标目录扩容与读取边界
 
 `list_concepts` 一族（MCP 工具与 `list-concepts` CLI）现在同时返回**统一指标注册表**

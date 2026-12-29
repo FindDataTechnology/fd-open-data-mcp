@@ -1729,12 +1729,11 @@ class CrawlLoginStation(Base):
 
 # --- source-discovery pipeline tables (written by source_discovery_tools) ---
 # Discovery pipeline tables in the central fd_open_data database (written by
-# the internal OpenDataMCP management handlers in source_discovery_tools.py,
-# scope data:admin, not registered as MCP tools:
-# discover → candidates → analyses → manifests). Column names match the
-# deployed central DDL exactly; panel/MCP read paths never write these —
-# approval happens through the internal handler source_manifest_decide
-# (called by the panel/control API).
+# the internal OpenDataMCP control handlers in source_discovery_tools.py,
+# not registered as MCP tools: discover → candidates → analyses → manifests).
+# Column names match the deployed central DDL exactly; panel/MCP read paths
+# never write these — approval happens through the internal handler
+# source_manifest_decide (called by the control CLI / panel / control API).
 # Timestamps are TIMESTAMP WITHOUT TIME ZONE (naive-UTC writer contract), so
 # the models use plain DateTime. The approved-manifest -> crawl_sources landed
 # linkage is a QUERY-TIME fact (source_name == crawl_sources.source): no FK,

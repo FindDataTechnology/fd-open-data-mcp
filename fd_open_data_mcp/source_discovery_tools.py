@@ -1,7 +1,9 @@
-"""Source-discovery pipeline internal handlers (scope ``data:admin``; not MCP tools).
+"""Source-discovery pipeline control handlers (NOT MCP tools; no scope gate).
 
-Domain tools that replace fd-scraw-harness's standalone MCP server + CLI
-approval state. They only do deterministic state / validation / coverage:
+Plain Python callables replacing fd-scraw-harness's standalone MCP server +
+CLI approval state. They only do deterministic state / validation / coverage,
+and are invoked by the control CLI (``python -m fd_open_data_mcp.source_discovery``)
+or the 投研控制台 control API via ``control_plane.CONTROL_HANDLERS``:
 
 - ``source_discovery_record``   record a discovery run + its candidates
 - ``source_discovery_list``     list discovery runs, or one run's candidates/manifests
@@ -13,8 +15,8 @@ approval state. They only do deterministic state / validation / coverage:
 - ``source_coverage_check``     coverage of a candidate URL/name vs registered sources
 
 Discovery search, page analysis and manifest drafting are agent work owned by
-Facet work (see ``skills/fd-source-discovery/SKILL.md``); these tools never call
-an LLM and never fetch the open web. State lands in the central
+Facet work (see ``skills/fd-source-discovery/SKILL.md``); these handlers never
+call an LLM and never fetch the open web. State lands in the central
 ``fd_open_data`` tables the panel funnel already reads.
 """
 from __future__ import annotations

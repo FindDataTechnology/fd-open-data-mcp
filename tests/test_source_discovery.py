@@ -1,6 +1,8 @@
 """Source-discovery pipeline domain layer (former fd-scraw-harness domain)."""
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from fd_open_data_mcp import source_discovery as sd
@@ -331,3 +333,61 @@ def test_source_onboarding_card_is_valid_run_card():
         sd.source_onboarding_card("  ")
     with pytest.raises(ValueError):
         sd.source_onboarding_card("x", query_type="bogus")
+
+
+# ── control CLI (non-MCP path) ───────────────────────────────────────────────
+def test_control_cli_pipeline_round_trip(session, tmp_path, capsys):
+    def run(*argv):
+        assert sd._cli_main(list(argv)) == 0
+        return json.loads(capsys.readouterr().out)
+
+    rec = run(
+        "record", "昆明 花卉 拍卖 价格", "--query-type", "keyword",
+        "--candidates-json", json.dumps([
+            {"url": "https://a.example/flowers", "score": 80,
+             "title": "Auction"},
+        ]),
+    )
+    disc_id = rec["discovery"]["id"]
+    cand_id = rec["candidates"][0]["id"]
+
+    listed = run("list", "--discovery-id", str(disc_id))
+    assert listed["discovery"]["id"] == disc_id
+    assert listed["candidates"][0]["id"] == cand_id
+
+    analysis = run(
+        "analysis-save", str(cand_id),
+        "--payload-json", json.dumps({"page_title": "Auction page",
+                                       "data_tables": [{"name": "rows"}]}),
+    )
+    assert analysis["candidate_id"] == cand_id
+    analysis_id = analysis["analysis"]["id"]
+
+    manifest_file = tmp_path / "manifest.yaml"
+    manifest_file.write_text(VALID_YAML, encoding="utf-8")
+    validated = run("manifest-validate", str(manifest_file))
+    assert validated["valid"] is True
+
+    saved = run(
+        "manifest-save", str(disc_id), str(manifest_file),
+        "--analysis-id", str(analysis_id),
+        "--model-used", "cli-test",
+    )
+    assert saved["saved"] is True
+    manifest_id = saved["manifest"]["id"]
+
+    queue = run("manifests", "--status", "draft")
+    assert queue["total"] == 1
+    assert queue["manifests"][0]["id"] == manifest_id
+
+    decided = run("manifest-decide", str(manifest_id), "approve")
+    assert decided["ok"] is True
+    assert decided["manifest"]["status"] == "approved"
+
+    cov = run("coverage", "--url", "https://data.stats.gov.cn")
+    assert cov["status"] in ("covered", "partial", "new")
+
+    card = run("card", "昆明 花卉 拍卖 价格")
+    assert card["schema"] == "run-card/1"
+    assert "manifest-validate" in card["input"]["prompt"]
+    assert "source_discovery_recorded" in card["acceptance"][0]["expect"]

@@ -114,6 +114,10 @@ fd_open_data_mcp_tool_duration_seconds_count{tool="dataset_query"} 3
   > face-scoped 注册：consumer 8 / public 6 / local 1（manifest 9），管理/控制面实现
   > 不再注册为 MCP 工具，无隐藏 legacy 层。旧镜像出片后默认 `tools/list` 已收敛为 **8**，
   > 网关 open-data bundle 也为 **8**。
+  > 2026-12-30 生产实证：`fd-prod/fd-open-data-mcp` 已滚到 `sha-ecd2d17`；直连 pod
+  > `tools/list` = 8（consumer）；网关 `/mcp/bundle/open-data` = 8；`source-discovery`
+  > bundle 已停用；源发现 8 个控制 handler 改由 `python -m fd_open_data_mcp.source_discovery`
+  > 控制 CLI / 控制台控制 API 调用（非 MCP）。
 - 两层 scope 分工不变：网关看网关侧 token/权限；服务内 `GrantAuthMiddleware` + `AuthzMiddleware`
   对每次调用按 `tool-scopes.json` 判 `data:read` / `data:crawl:request` 并记账。
 

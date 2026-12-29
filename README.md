@@ -297,13 +297,17 @@ python -m fd_open_data_mcp.refresh.reconciler
 - `EDGE_API_TOKEN` — bearer for `POST /edge/revoke`; unset ⇒ the admin surface
   is disabled (503). Edge runners use their own `fwk_` key (`X-FD-Edge-Key`).
 
-## Source discovery (ops tools + panel funnel)
+## Source discovery (control-plane handlers + CLI + panel funnel)
 
 The former `fd-scraw-harness` domain converged into OpenDataMCP (retired
-2026-12-26): 8 ops tools in scope `data:admin` (`source_discovery_list` …
-`source_manifest_decide`) plus `source_onboarding_card`, which emits a
-`run-card/1` for a FACET work node; manifests are approved through
-`source_manifest_decide` (gateway bundle `source-discovery` exposes the same 8
+2026-12-26): 8 **control-plane handlers** (`source_discovery_record` …
+`source_manifest_decide`, in `source_discovery_tools.py` / `control_plane.py`)
+do durable state, validation and coverage. They are **not MCP tools** — the
+MCP live surface is only consumer 8 + local 1. Invoke them through the
+control CLI (`python -m fd_open_data_mcp.source_discovery …`) or the
+投研控制台 control API; `source_onboarding_card` emits a `run-card/1` for a
+FACET work node that uses that CLI. The gateway `source-discovery` bundle was
+retired on 2026-12-30 (the `open-data` bundle whitelist is the 8 consumer
 tools). `/panel/funnel` is the read-only funnel view. See
 `docs/source-discovery.md` and `skills/fd-source-discovery/SKILL.md`.
 

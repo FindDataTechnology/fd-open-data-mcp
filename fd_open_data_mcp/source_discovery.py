@@ -1,7 +1,7 @@
 """Source-discovery pipeline domain layer (former fd-scraw-harness, converged).
 
 把 fd-scraw-harness 的领域能力并入 OpenDataMCP，作为**内部管理面（非 MCP 工具）**的确定性
-工具后端（scope ``data:admin``）：
+工具后端（由投研控制台控制 API / `python -m fd_open_data_mcp.source_discovery` CLI 调用）：
 
     discovery（一次发现运行）
       → candidates（候选数据源，带覆盖状态）
@@ -536,9 +536,10 @@ def source_onboarding_card(query: str, *, query_type: str = "keyword",
 
     The card is claimed by a facet work harness node declaring capability
     ``source-onboarding``: the ACP agent runs the search/browse/manifest
-    drafting (LLM work) and calls the ``source_discovery_*`` MCP tools for
-    every state change. Acceptance is checked on the final agent text, which
-    must contain ``"source_discovery_recorded"`` plus the recorded ids.
+    drafting (LLM work) and calls the control CLI
+    ``python -m fd_open_data_mcp.source_discovery ...`` for every state change.
+    Acceptance is checked on the final agent text, which must contain
+    ``"source_discovery_recorded"`` plus the recorded ids.
     """
     q = (query or "").strip()
     if not q:
@@ -549,11 +550,12 @@ def source_onboarding_card(query: str, *, query_type: str = "keyword",
         f"按 fd-source-discovery 技能把数据源线索建成一条可审批的数据源登记：\n"
         f"- query={q!r}（{query_type}）\n"
         "步骤：1) 用你自己的搜索/浏览能力找候选源，逐个核对页面结构、是否有表格/API/下载链接；"
-        "2) 调 source_discovery_record 落 discovery + candidates；"
-        "3) 对最有价值的候选调 source_analysis_save；"
-        "4) 起草 DatasourceManifest YAML，先 source_manifest_validate 再 source_manifest_save（存为 draft）；"
-        "5) 调 source_manifests / source_discovery_list 核对落库结果。\n"
-        "不要调用 source_manifest_decide（审批归人工/值守）；不要伪造数据或未经验证的 URL。"
+        "2) 用 `python -m fd_open_data_mcp.source_discovery record` 落 discovery + candidates；"
+        "3) 对最有价值的候选调 `analysis-save`；"
+        "4) 起草 DatasourceManifest YAML，先 `manifest-validate` 再 `manifest-save`（存为 draft）；"
+        "5) 调 `list` / `manifests` 核对落库结果。\n"
+        "这些是控制面 CLI，不是 MCP 工具；不要调用 `manifest-decide`（审批归人工/值守）；"
+        "不要伪造数据或未经验证的 URL。"
         "最后一行输出 JSON：{\"source_discovery_recorded\": true, \"discovery_id\": ..., \"manifest_id\": ...}。"
     )
     return {
@@ -570,17 +572,143 @@ def source_onboarding_card(query: str, *, query_type: str = "keyword",
     }
 
 
+def _read_file_or_stdin(path: str) -> str:
+    if path == "-":
+        import sys
+        return sys.stdin.read()
+    with open(path, "r", encoding="utf-8") as fh:
+        return fh.read()
+
+
+def _cli_main(argv: list[str] | None = None) -> int:
+    """Control-plane CLI for source-discovery (not an MCP surface).
+
+    Every subcommand maps to one plain handler in ``source_discovery_tools``;
+    output is always JSON so scripts / the console can consume it directly.
+    """
+    import argparse
+
+    parser = argparse.ArgumentParser(
+        prog="python -m fd_open_data_mcp.source_discovery",
+        description="Source-discovery control CLI (non-MCP; JSON output).",
+    )
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    p_card = sub.add_parser("card", help="Emit a facet work run-card/1.")
+    p_card.add_argument("query")
+    p_card.add_argument("--url", action="store_true", help="Treat query as a URL.")
+
+    p_record = sub.add_parser("record", help="Record a discovery run + candidates.")
+    p_record.add_argument("query")
+    p_record.add_argument("--query-type", choices=list(QUERY_TYPES), default="keyword")
+    p_record.add_argument("--candidates-file", default=None,
+                          help="JSON array file (or '-' for stdin) of candidate objects.")
+    p_record.add_argument("--candidates-json", default=None,
+                          help="Inline JSON array of candidate objects.")
+    p_record.add_argument("--status", default="discovered")
+
+    p_list = sub.add_parser("list", help="List discovery runs or inspect one run.")
+    p_list.add_argument("--discovery-id", type=int, default=None)
+    p_list.add_argument("--limit", type=int, default=20)
+
+    p_analysis = sub.add_parser("analysis-save", help="Save a page/source analysis.")
+    p_analysis.add_argument("candidate_id", type=int)
+    p_analysis.add_argument("--payload-file", default=None,
+                            help="JSON object file (or '-') with analysis fields "
+                                 "(page_url, page_title, dom_snapshot, api_endpoints, "
+                                 "data_tables, download_links, forms, raw_analysis).")
+    p_analysis.add_argument("--payload-json", default=None,
+                            help="Inline JSON object (alternative to --payload-file).")
+
+    p_v = sub.add_parser("manifest-validate",
+                         help="Dry-run validate a DatasourceManifest YAML.")
+    p_v.add_argument("manifest_file", help="YAML file path, or '-' for stdin.")
+
+    p_save = sub.add_parser("manifest-save",
+                            help="Validate + save a draft DatasourceManifest.")
+    p_save.add_argument("discovery_id", type=int)
+    p_save.add_argument("manifest_file", help="YAML file path, or '-' for stdin.")
+    p_save.add_argument("--analysis-id", type=int, default=None)
+    p_save.add_argument("--model-used", default=None)
+
+    p_ms = sub.add_parser("manifests", help="List manifest queue / decided rows.")
+    p_ms.add_argument("--status", choices=list(MANIFEST_STATUSES), default=None)
+    p_ms.add_argument("--limit", type=int, default=20)
+
+    p_decide = sub.add_parser("manifest-decide",
+                              help="Approve or reject a draft manifest.")
+    p_decide.add_argument("manifest_id", type=int)
+    p_decide.add_argument("decision", choices=["approve", "reject"])
+    p_decide.add_argument("--reason", default=None)
+
+    p_cov = sub.add_parser("coverage", help="Coverage check for a URL or name.")
+    p_cov.add_argument("--url", default=None)
+    p_cov.add_argument("--name", default=None)
+
+    ns = parser.parse_args(argv)
+
+    if ns.cmd == "card":
+        out = source_onboarding_card(
+            ns.query, query_type="url" if ns.url else "keyword")
+        print(json.dumps(out, ensure_ascii=False, indent=2))
+        return 0
+
+    from fd_open_data_mcp import source_discovery_tools as ops
+
+    if ns.cmd == "record":
+        if ns.candidates_json is not None and ns.candidates_file is not None:
+            raise SystemExit("provide either --candidates-json or --candidates-file, not both")
+        raw = ns.candidates_json
+        if ns.candidates_file is not None:
+            raw = _read_file_or_stdin(ns.candidates_file)
+        candidates = json.loads(raw) if raw else []
+        out = ops.source_discovery_record(
+            ns.query, query_type=ns.query_type,
+            candidates=candidates, status=ns.status)
+    elif ns.cmd == "list":
+        out = ops.source_discovery_list(
+            discovery_id=ns.discovery_id, limit=ns.limit)
+    elif ns.cmd == "analysis-save":
+        if (ns.payload_file is None) == (ns.payload_json is None):
+            raise SystemExit("provide exactly one of --payload-file or --payload-json")
+        raw = ns.payload_json
+        if ns.payload_file is not None:
+            raw = _read_file_or_stdin(ns.payload_file)
+        payload = json.loads(raw)
+        if not isinstance(payload, dict):
+            raise SystemExit("analysis payload must be a JSON object")
+        allowed = {
+            "page_url", "page_title", "dom_snapshot", "api_endpoints",
+            "data_tables", "download_links", "forms", "raw_analysis",
+        }
+        unknown = sorted(set(payload) - allowed)
+        if unknown:
+            raise SystemExit(f"unknown analysis payload field(s): {unknown}")
+        out = ops.source_analysis_save(ns.candidate_id, **payload)
+    elif ns.cmd == "manifest-validate":
+        out = ops.source_manifest_validate(
+            _read_file_or_stdin(ns.manifest_file))
+    elif ns.cmd == "manifest-save":
+        out = ops.source_manifest_save(
+            discovery_id=ns.discovery_id,
+            manifest_yaml=_read_file_or_stdin(ns.manifest_file),
+            analysis_id=ns.analysis_id, model_used=ns.model_used)
+    elif ns.cmd == "manifests":
+        out = ops.source_manifests(status=ns.status, limit=ns.limit)
+    elif ns.cmd == "manifest-decide":
+        out = ops.source_manifest_decide(
+            manifest_id=ns.manifest_id, decision=ns.decision,
+            reason=ns.reason)
+    elif ns.cmd == "coverage":
+        out = ops.source_coverage_check(url=ns.url, name=ns.name)
+    else:  # pragma: no cover - argparse enforces choices
+        raise SystemExit(f"unknown command: {ns.cmd}")
+
+    print(json.dumps(out, ensure_ascii=False, default=str, indent=2))
+    return 0
+
+
 if __name__ == "__main__":  # pragma: no cover - ops helper
     import sys
 
-    args = [a for a in sys.argv[1:]]
-    if len(args) >= 2 and args[0] == "card":
-        qtype = "keyword"
-        if "--url" in args:
-            qtype = "url"
-            args.remove("--url")
-        print(json.dumps(source_onboarding_card(args[1], query_type=qtype),
-                         ensure_ascii=False, indent=2))
-    else:
-        print("usage: python -m fd_open_data_mcp.source_discovery card <query> [--url]")
-        sys.exit(2)
+    sys.exit(_cli_main())
