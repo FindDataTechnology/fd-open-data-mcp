@@ -138,7 +138,7 @@
     },
     {
       "group": "legacy_read",
-      "level": "legacy",
+      "level": "internal",
       "notes": "兼容旧名（不出现在任何 tools/list）：统一六工具已承接，保留函数与 scope 供兼容窗口内的 dispatcher 映射/内部调用；迁移真源见 tool_migrations.py。",
       "tools": [
         "ai_search",
@@ -177,11 +177,12 @@
         "semantic_search",
         "semantic_search_entities",
         "semantic_search_unified"
-      ]
+      ],
+      "compatibility": true
     },
     {
       "group": "legacy_crawl",
-      "level": "legacy",
+      "level": "internal",
       "notes": "兼容旧名（不出现在任何 tools/list）：crawl_tasks/crawl_task/crawl_result/source_probe/source_request 已由 crawl_request + crawl_request_status 承接。",
       "tools": [
         "crawl_result",
@@ -189,11 +190,12 @@
         "crawl_tasks",
         "source_probe",
         "source_request"
-      ]
+      ],
+      "compatibility": true
     },
     {
       "group": "legacy_data_flow",
-      "level": "legacy",
+      "level": "internal",
       "notes": "兼容旧名（不出现在任何 tools/list）：长期数据流/通知已退出数据 MCP 消费者面，保留控制面/CLI 实现。",
       "tools": [
         "data_flow_create",
@@ -202,7 +204,8 @@
         "data_flow_list",
         "data_flow_update",
         "notify"
-      ]
+      ],
+      "compatibility": true
     }
   ],
   "rules": {

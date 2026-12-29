@@ -37,10 +37,21 @@ AGENT_SCOPES = {"data:read", "data:crawl:request", "data:flow:write"}
 
 
 def _manifest_tools() -> dict[str, str]:
+    """Effective level: compatibility groups behave as the legacy tier.
+
+    The shared surface contract only permits commercial/internal levels, so
+    legacy compatibility groups are declared as internal + compatibility=true
+    and mapped back to "legacy" for face/scope assertions.
+    """
     out: dict[str, str] = {}
     for g in MANIFEST["tool_groups"]:
+        level = (
+            "legacy"
+            if g.get("compatibility") or str(g.get("group", "")).startswith("legacy_")
+            else g["level"]
+        )
         for t in g["tools"]:
-            out[t] = g["level"]
+            out[t] = level
     return out
 
 

@@ -58,11 +58,17 @@ CONSUMER_DECLARATION_DESCRIPTION = (
 )
 
 
-def scope_for(level: str, group: str, tool: str) -> str:
-    """One rule table, no per-tool exceptions."""
-    if group == "local_execution":
-        return "data:crawl:request"
-    if level == "legacy":
+def scope_for(level: str, group: str, tool: str, *, compatibility: bool = False) -> str:
+    """One rule table, no per-tool exceptions.
+
+    Shared surface contract only allows commercial/internal levels; legacy
+    compatibility groups therefore carry ``level=internal`` plus
+    ``compatibility=true`` and stay out of the ops face.
+    """
+    if compatibility:
+        if level != "internal":
+            raise SystemExit(
+                f"compatibility group {group!r} must use level=internal, got {level!r}")
         if group == "legacy_read":
             return "data:read"
         if group == "legacy_crawl":
@@ -70,6 +76,8 @@ def scope_for(level: str, group: str, tool: str) -> str:
         if group == "legacy_data_flow":
             return "data:flow:write"
         raise SystemExit(f"no scope rule for legacy group {group!r}")
+    if group == "local_execution":
+        return "data:crawl:request"
     if level == "internal":
         return "data:admin"
     if group == "read":
@@ -91,16 +99,17 @@ def derive(manifest: dict) -> dict:
     for g in manifest.get("tool_groups", []) or []:
         level = g.get("level")
         group = g.get("group")
+        compatibility = bool(g.get("compatibility")) or group.startswith("legacy_")
         notes = (g.get("notes") or "").strip() or f"{group} 组（{level}）"
         for t in g.get("tools", []) or []:
             if t in tool_scopes:
                 raise SystemExit(f"tool {t!r} is listed twice in tool_groups")
-            tool_scopes[t] = scope_for(level, group, t)
-            if level == "internal":
+            tool_scopes[t] = scope_for(level, group, t, compatibility=compatibility)
+            if compatibility:
+                pass  # compatibility-only: scoped but never listed on a face
+            elif level == "internal":
                 ops_tools.append({"name": t, "group": group, "why": notes})
                 internal_names.append(t)
-            elif level == "legacy":
-                pass  # compatibility-only: scoped but never listed on a face
             else:
                 consumer_tools.append({"name": t, "group": group, "why": notes})
                 commercial_names.append(t)
