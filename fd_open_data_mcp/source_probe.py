@@ -481,6 +481,8 @@ def analyze_html(html: str, *, max_tables: int = 5, max_candidates: int = 12) ->
                 best, best_score = col, score
         collection = best
 
+    pagination = _next_link_candidate(parser)
+
     return {
         "title": title,
         "tables": tables,
@@ -489,11 +491,78 @@ def analyze_html(html: str, *, max_tables: int = 5, max_candidates: int = 12) ->
         "suggested_collection": collection,
         "suggested_item_selector": collection["item_selector"] if collection else None,
         "suggested_fields": collection["fields"] if collection else None,
+        "suggested_pagination": pagination,
         "preview_rows": collection["preview_rows"] if collection else [],
     }
 
 
-# ── 抓取（安全闸 + robots + 逐跳重定向复核）──────────────────────────────────
+# ── 抓取（安全闸 + 连接钉 IP + robots + 逐跳重定向复核）────────────────────
+def _next_link_candidate(parser: "_StructureParser") -> dict | None:
+    """从页面链接里找「下一页」候选，并给出可复用的选择器。
+
+    只在有强信号（rel=next、next 类/id，或分页容器内的下一页文案）时返回，
+    避免把普通「更多」链接误认成翻页；禁用/空链接跳过。
+    """
+    for el in parser.elements:
+        if el.get("tag") != "a":
+            continue
+        attrs = el.get("attrs") or {}
+        href = (attrs.get("href") or "").strip()
+        if not href or href.startswith("#") or href.lower().startswith(
+                ("javascript:", "mailto:", "tel:")):
+            continue
+        classes = [c.lower() for c in (el.get("classes") or [])]
+        if attrs.get("disabled") is not None or (
+                attrs.get("aria-disabled") or "").lower() == "true" or                 any(c in ("disabled", "is-disabled") for c in classes):
+            continue
+        rel = (attrs.get("rel") or "").lower().split()
+        text = _clean(" ".join(el.get("text") or [])).lower()
+        parent = el.get("parent") or {}
+        parent_attr = " ".join(
+            [parent.get("id", "")] + list(parent.get("classes") or [])
+        ).lower()
+        in_pager = bool(re.search(r"pag|pager|page|fenye", parent_attr))
+        next_classes = [c for c in classes if c in {
+            "next", "nextpage", "next-page", "page-next", "pager-next",
+            "pagination-next", "next-btn", "next-link",
+        } or re.search(r"(^|[-_])next($|[-_])", c)]
+        chinese_next = text in {"下一页", "下页"}
+        other_text = text in {
+            "next", "next page", "next ›", "next »", "next >", "›", "»", ">",
+        }
+        strong = ("next" in rel or bool(next_classes)
+                  or chinese_next or (other_text and in_pager))
+        if not strong:
+            continue
+        selector = None
+        if el.get("id"):
+            selector = f"a#{el['id']}"
+        elif next_classes:
+            token = sorted(next_classes, key=lambda c: (len(c), c))[0]
+            if re.fullmatch(r"[A-Za-z0-9_-]+", token):
+                selector = f"a.{token}"
+        if not selector and "next" in rel and rel == ["next"]:
+            selector = "a[rel=next]"
+        if not selector and parent:
+            parent_sel = None
+            if parent.get("id"):
+                parent_sel = f"{parent.get('tag', 'div')}#{parent['id']}"
+            elif parent.get("classes"):
+                token = sorted(parent["classes"], key=lambda c: (len(c), c))[0]
+                if re.fullmatch(r"[A-Za-z0-9_-]+", token):
+                    parent_sel = f"{parent.get('tag', 'div')}.{token}"
+            if parent_sel:
+                siblings = [c for c in (parent.get("children") or [])
+                            if c.get("tag") == "a"]
+                idx = next((i for i, c in enumerate(siblings, 1) if c is el), 1)
+                selector = f"{parent_sel} a:nth-of-type({idx})"
+        if not selector:
+            continue
+        return {"next_selector": selector, "sample_next_href": href,
+                "text": text[:40] or None}
+    return None
+
+
 def _fetch_html(url: str, *, client=None, respect_robots: bool = True,
                 resolver=None, max_redirects: int = _MAX_REDIRECTS) -> dict:
     import httpx
@@ -505,7 +574,19 @@ def _fetch_html(url: str, *, client=None, respect_robots: bool = True,
 
     own_client = client is None
     if own_client:
-        client = httpx.Client(follow_redirects=False, timeout=20.0)
+        # 与 fetch_and_extract 同一安全口径：连接钉在 check_target 校验过的 IP，
+        # 避免校验后再次 DNS 解析被重绑定到私网。
+        from fd_open_data_mcp.user_target import _PinnedBackend, _pins_for
+        pins = _pins_for(url, verdict.get("resolved_ips", []))
+        import httpcore
+        transport = httpx.HTTPTransport()
+        transport._pool = httpcore.ConnectionPool(
+            network_backend=_PinnedBackend(pins))
+        client = httpx.Client(transport=transport, follow_redirects=False,
+                              timeout=20.0)
+    else:
+        from fd_open_data_mcp.user_target import _pins_for
+        pins = _pins_for(url, verdict.get("resolved_ips", []))
     robots_allowed = None
     try:
         parsed = urllib.parse.urlparse(url)
@@ -530,8 +611,16 @@ def _fetch_html(url: str, *, client=None, respect_robots: bool = True,
                     return {"ok": False, "stage": "redirect", "reason": rv["reason"],
                             "requests_sent": 1, "final_url": nxt,
                             "resolved_ips": verdict.get("resolved_ips", [])}
+                pins.update(_pins_for(nxt, rv.get("resolved_ips", [])))
                 current = nxt
                 continue
+            if resp.status_code >= 400:
+                return {"ok": False, "stage": "http",
+                        "reason": f"http_{resp.status_code}",
+                        "status_code": resp.status_code,
+                        "content_type": resp.headers.get("content-type", ""),
+                        "requests_sent": 1, "final_url": current,
+                        "resolved_ips": verdict.get("resolved_ips", [])}
             return {"ok": True, "stage": "ok", "status_code": resp.status_code,
                     "content_type": resp.headers.get("content-type", ""),
                     "text": resp.text, "final_url": current, "requests_sent": 1,
@@ -564,6 +653,7 @@ def probe_source(url: str, *, client=None, respect_robots: bool = True,
             result = {
                 "schema": PROBE_SCHEMA, "ok": False, "stage": fetched["stage"],
                 "reason": fetched["reason"], "url": url,
+                "status_code": fetched.get("status_code"),
                 "final_url": fetched.get("final_url"),
                 "requests_sent": fetched.get("requests_sent", 0),
             }

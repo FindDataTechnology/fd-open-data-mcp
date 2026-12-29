@@ -47,6 +47,7 @@ def _probe_summary(probe: dict) -> dict:
         "suggested_collection": probe.get("suggested_collection"),
         "suggested_item_selector": probe.get("suggested_item_selector"),
         "suggested_fields": probe.get("suggested_fields"),
+        "suggested_pagination": probe.get("suggested_pagination"),
         "preview_rows": (probe.get("preview_rows") or [])[:3],
         "needs_fields": probe.get("needs_fields"),
     }

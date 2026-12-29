@@ -86,6 +86,13 @@ def validate_item_selector(selector: str) -> None:
     _parse_selector_chain(selector)
 
 
+def validate_next_selector(selector: str) -> None:
+    """翻页「下一页」链接选择器必须是可解析的非空选择器。"""
+    if not isinstance(selector, str) or not selector.strip():
+        raise ValueError("next_selector must be a non-empty selector")
+    _parse_selector_chain(selector)
+
+
 # ── 最小选择器引擎 ───────────────────────────────────────────────────────────
 class _Element:
     __slots__ = ("tag", "attrs", "classes", "id", "text", "parent", "children")
@@ -355,6 +362,29 @@ def extract_rows(html: str, spec, *, item_selector: str | None = None,
     return rows
 
 
+def find_next_url(html: str, next_selector: str, base_url: str) -> str | None:
+    """按选择器找「下一页」链接并解析为绝对 URL；找不到返回 None。
+
+    跳过空 href / 锚点 / javascript: 与禁用链接（disabled / aria-disabled）。
+    """
+    validate_next_selector(next_selector)
+    col = _Collector()
+    col.feed(html or "")
+    chain = _parse_selector_chain(next_selector)
+    for el in _select_document(col.elements, chain):
+        href = (el.attrs.get("href") or "").strip()
+        if not href or href.startswith("#") or href.lower().startswith(
+                ("javascript:", "mailto:", "tel:")):
+            continue
+        if el.attrs.get("disabled") is not None or (
+                el.attrs.get("aria-disabled") or "").lower() == "true":
+            continue
+        if any(c.lower() in ("disabled", "is-disabled") for c in el.classes):
+            continue
+        return urllib.parse.urljoin(base_url, href)
+    return None
+
+
 # ── 抓取 + 逐跳复核定重定向 ─────────────────────────────────────────────────
 class _PinnedBackend:
     """httpcore 网络后端：TCP connect 时把校验过的 host 换成定死的 IP。
@@ -398,8 +428,11 @@ def fetch_and_extract(target_spec: dict, extraction_spec,
 
     ``target_spec.item_selector`` 存在时按多行列表抽取，``target_spec.max_rows``
     控制上限（默认 200）；否则保持单行行为。
+    ``target_spec.next_selector`` 存在时按「下一页」链接自动翻页（最多
+    ``target_spec.max_pages``，默认 5、上限 20），合并各页行直到 ``max_rows``；
+    每页都重新过安全闸、robots 与逐跳重定向复核，并标记 ``_page``。
     ``client`` 是 httpx.Client（测试注入 MockTransport）；``proxy_client`` 给出时
-    按 (owner,target) 取出口并注入 httpx。重定向逐跳 `check_redirect` 复核。
+    按 (owner,target) 取出口并注入 httpx。
     """
     import httpx
 
@@ -409,6 +442,21 @@ def fetch_and_extract(target_spec: dict, extraction_spec,
     verdict = check_target(url)
     if not verdict["ok"]:
         return {"ok": False, "reason": verdict["reason"], "url": url}
+
+    next_selector = (target_spec or {}).get("next_selector")
+    if next_selector:
+        try:
+            validate_next_selector(next_selector)
+        except ValueError:
+            return {"ok": False, "reason": "invalid_next_selector", "url": url}
+    try:
+        max_pages = max(1, min(int((target_spec or {}).get("max_pages") or 5), 20))
+    except (TypeError, ValueError):
+        max_pages = 5
+    try:
+        limit = max(1, min(int((target_spec or {}).get("max_rows") or 200), 1000))
+    except (TypeError, ValueError):
+        limit = 200
 
     own_client = client is None
     pins = _pins_for(url, verdict["resolved_ips"])
@@ -438,43 +486,107 @@ def fetch_and_extract(target_spec: dict, extraction_spec,
     # 未判定即视为传输失败：异常/超时会把电路记成 transient；目标/策略拒绝
     # 记 blocked（出口无过）；成功记 ok。finally 必然 release，D4 熔断才看得见。
     outcome = "transient"
+    robots_cache: dict[str, str | None] = {}
     try:
+        item_selector = (target_spec or {}).get("item_selector")
+        rows: list[dict] = []
+        pages_fetched = 0
+        partial_reason = None
+        seen_pages: set[str] = set()
         current = url
-        if respect_robots:
-            p = urllib.parse.urlparse(url)
-            robots_url = f"{p.scheme}://{p.netloc}/robots.txt"
-            try:
-                rb = client.get(robots_url)
-                if rb.status_code == 200 and not robots_allows(
-                        p.path or "/", rb.text):
+        first_failure: dict | None = None
+        while pages_fetched < max_pages:
+            page_url = current
+            if page_url in seen_pages:
+                break
+            seen_pages.add(page_url)
+            if pages_fetched > 0:
+                pv = check_target(page_url)
+                if not pv["ok"]:
+                    partial_reason = pv["reason"]
+                    break
+                pins.update(_pins_for(page_url, pv.get("resolved_ips", [])))
+            if respect_robots:
+                p = urllib.parse.urlparse(page_url)
+                origin = f"{p.scheme}://{p.netloc}"
+                if origin not in robots_cache:
+                    try:
+                        rb = client.get(f"{origin}/robots.txt")
+                        robots_cache[origin] = rb.text if rb.status_code == 200 else None
+                    except Exception:  # robots 拿不到按放行处理（保守不阻断合法目标）
+                        robots_cache[origin] = None
+                rules = robots_cache.get(origin)
+                if rules is not None and not robots_allows(p.path or "/", rules):
+                    if pages_fetched == 0:
+                        outcome = "blocked"
+                        return {"ok": False, "reason": "robots", "url": url}
+                    partial_reason = "robots"
+                    break
+            resp = None
+            redirect_error = None
+            for _ in range(_MAX_REDIRECTS + 1):
+                resp = client.get(page_url)
+                if resp.is_redirect:
+                    nxt = urllib.parse.urljoin(page_url, resp.headers["location"])
+                    rv = check_redirect(page_url, nxt)
+                    if not rv["ok"]:
+                        redirect_error = rv
+                        break
+                    pins.update(_pins_for(nxt, rv.get("resolved_ips", [])))
+                    page_url = nxt
+                    continue
+                break
+            if redirect_error is not None:
+                if pages_fetched == 0:
                     outcome = "blocked"
-                    return {"ok": False, "reason": "robots", "url": url}
-            except Exception:  # robots 拿不到按放行处理（保守不阻断合法目标）
-                pass
-        for _ in range(_MAX_REDIRECTS + 1):
-            resp = client.get(current)
+                    return {"ok": False, "reason": redirect_error["reason"], "url": page_url}
+                partial_reason = redirect_error["reason"]
+                break
+            if resp is None:
+                partial_reason = "too_many_redirects"
+                break
             if resp.is_redirect:
-                nxt = urllib.parse.urljoin(current, resp.headers["location"])
-                rv = check_redirect(current, nxt)
-                if not rv["ok"]:
+                if pages_fetched == 0:
                     outcome = "blocked"
-                    return {"ok": False, "reason": rv["reason"], "url": nxt}
-                pins.update(_pins_for(nxt, rv["resolved_ips"]))
-                current = nxt
-                continue
+                    return {"ok": False, "reason": "too_many_redirects", "url": page_url}
+                partial_reason = "too_many_redirects"
+                break
             if resp.status_code >= 400:
-                return {"ok": False, "reason": f"http_{resp.status_code}",
-                        "url": current}
-            item_selector = (target_spec or {}).get("item_selector")
-            max_rows = (target_spec or {}).get("max_rows", 200)
-            rows = extract_rows(resp.text, extraction_spec,
-                                item_selector=item_selector, max_rows=max_rows)
-            for row in rows:
-                row["_url"] = current
+                reason = f"http_{resp.status_code}"
+                if pages_fetched == 0:
+                    first_failure = {"ok": False, "reason": reason, "url": page_url}
+                    break
+                partial_reason = reason
+                break
+            page_html = resp.text
+            remaining = limit - len(rows)
+            page_rows = extract_rows(page_html, extraction_spec,
+                                     item_selector=item_selector,
+                                     max_rows=remaining)
+            if next_selector:
+                for row in page_rows:
+                    row["_page"] = pages_fetched + 1
+            for row in page_rows:
+                row["_url"] = page_url
+            rows.extend(page_rows)
+            pages_fetched += 1
+            seen_pages.add(page_url)
             outcome = "ok"
-            return {"ok": True, "rows": rows, "url": current}
-        outcome = "blocked"
-        return {"ok": False, "reason": "too_many_redirects", "url": current}
+            if len(rows) >= limit or not next_selector:
+                break
+            next_url = find_next_url(page_html, next_selector, page_url)
+            if not next_url or next_url in seen_pages:
+                break
+            current = next_url
+        if first_failure is not None and not rows:
+            return first_failure
+        result = {"ok": True, "rows": rows,
+                  "url": page_url if pages_fetched <= 1 else url}
+        if next_selector:
+            result["pages"] = pages_fetched
+            if partial_reason:
+                result["partial_reason"] = partial_reason
+        return result
     finally:
         if lease is not None:
             proxy_client.release(lease[0], lease[1].addr_id,

@@ -244,4 +244,13 @@ def run_crawl_task(session, task_id: int, *, client=None, proxy_client=None) -> 
         session.flush()
         return {"status": "failed", "reason": res["reason"]}
     delivery = finalize_delivery(session, task.id, res["rows"])
-    return {"status": "delivered", **delivery}
+    out = {"status": "delivered", **delivery}
+    if res.get("pages") is not None:
+        out["pages"] = res["pages"]
+    if res.get("partial_reason"):
+        task.outcome = "partial"
+        task.reason = f"partial: {res['partial_reason']}"
+        session.flush()
+        out["outcome"] = "partial"
+        out["partial_reason"] = res["partial_reason"]
+    return out

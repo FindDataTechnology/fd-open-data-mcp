@@ -365,3 +365,86 @@ def test_run_task_local_marks_failed_when_executor_raises(
     assert row.status == "failed"
     assert row.outcome == "runner_error"
     assert "executor exploded" in row.reason
+
+
+def test_crawl_request_auto_pagination_then_runner_merges_pages(
+        session, grant, monkeypatch, tmp_path):
+    import httpx
+
+    from fd_open_data_mcp.localnode import runner as R
+
+    monkeypatch.setenv("FD_CELL_DATA_ROOT", str(tmp_path))
+    paged_probe = dict(
+        LIST_PROBE,
+        suggested_pagination={
+            "next_selector": "a[rel=next]", "sample_next_href": "/list?page=2",
+            "text": "下一页",
+        },
+    )
+    monkeypatch.setattr("fd_open_data_mcp.source_probe.probe_source",
+                        lambda *a, **k: paged_probe)
+    out = _payload(_call_tool("crawl_request", {"target_url": "http://8.8.8.8/list"}))
+    assert out.get("error") is None, out
+    task = out["task"]
+    assert task["target_spec"]["next_selector"] == "a[rel=next]"
+    assert task["target_spec"]["max_pages"] == 5
+    assert out["pagination"] == {"next_selector": "a[rel=next]", "max_pages": 5}
+
+    def page(rows, next_href=None):
+        trs = "".join(f"<tr><td>{n}</td><td>{p}</td></tr>" for n, p in rows)
+        link = f'<a rel="next" href="{next_href}">下一页</a>' if next_href else ""
+        return ("<html><body><table class='quotes'><tr><th>品种</th><th>均价</th></tr>"
+                f"{trs}</table>{link}</body></html>")
+
+    def router(req):
+        u = str(req.url)
+        if u.endswith("/list"):
+            return httpx.Response(200, text=page([("玫瑰", "12.5")], "/list?page=2"))
+        if u.endswith("page=2"):
+            return httpx.Response(200, text=page([("百合", "18.0")]))
+        return httpx.Response(404)
+
+    client = httpx.Client(transport=httpx.MockTransport(router), follow_redirects=False)
+    run = R.run_due(session, root=tmp_path / "node", client=client)
+    assert run["executed"][0]["status"] == "delivered"
+    detail = _payload(_call_tool(
+        "crawl_request_status", {"task_id": task["id"], "include_result": True}))
+    assert detail["result"]["total"] == 2
+    assert [r["品种"] for r in detail["result"]["rows"]] == ["玫瑰", "百合"]
+    assert [r["_page"] for r in detail["result"]["rows"]] == [1, 2]
+
+
+def test_crawl_request_explicit_next_selector_and_bad_values(
+        session, grant, monkeypatch):
+    monkeypatch.setattr(
+        "fd_open_data_mcp.source_probe.probe_source",
+        lambda *a, **k: _fake_probe(spec=[{"name": "title", "selector": "title"}]),
+    )
+    out = _payload(_call_tool("crawl_request", {
+        "target_url": "http://8.8.8.8/list", "next_selector": "a.next",
+        "max_pages": 3,
+    }))
+    assert out.get("error") is None, out
+    assert out["task"]["target_spec"]["next_selector"] == "a.next"
+    assert out["task"]["target_spec"]["max_pages"] == 3
+
+    bad = _payload(_call_tool("crawl_request", {
+        "target_url": "http://8.8.8.8/list", "next_selector": "   ",
+        "fields": [{"name": "title", "selector": "title"}],
+    }))
+    assert bad.get("error") is None
+    assert "next_selector" not in bad["task"]["target_spec"]
+
+
+def test_crawl_request_dry_run_probe_http_error_is_probe_failed(session, grant, monkeypatch):
+    monkeypatch.setattr(
+        "fd_open_data_mcp.source_probe.probe_source",
+        lambda *a, **k: _fake_probe(
+            ok=False, stage="http", reason="http_403", status_code=403),
+    )
+    out = _payload(_call_tool("crawl_request", {
+        "target_url": "https://example.com/blocked", "dry_run": True,
+    }))
+    assert out["status"] == "probe_failed"
+    assert out["stage"] == "http" and out["reason"] == "http_403"
+    assert out["probe"]["status_code"] == 403

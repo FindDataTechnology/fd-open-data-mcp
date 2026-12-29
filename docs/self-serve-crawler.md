@@ -5,12 +5,15 @@
 爬虫运行器按排期抓取；结果按调用者自己的 custody 交付，不写 canonical。
 页面是数据表或重复卡片列表时，probe 会自动识别条目容器并给出多行抽取规格
 （前 3 行 `preview_rows` 可直接预览），云端一次返回整页列表而不是单条记录。
+页面带「下一页」链接（`rel=next`、next 类/id，或分页容器里的「下一页」/`Next`）
+时，probe 还会给出 `suggested_pagination.next_selector`，云端默认最多翻 5 页
+合并结果（每页安全闸/robots 复核，行带 `_page`）。
 
 ## 工具面（默认 consumer 面的一部分）
 
 | 工具 | scope | 说明 |
 |------|-------|------|
-| `crawl_request(owner_kind?, owner_id?, target_url?, source?, fields?, cadence?, label?, respect_robots?, dry_run?, item_selector?, max_rows?)` | `data:crawl:request` | 只给 `target_url` 即可：先 probe，自动识别表格/重复卡片并生成多行抽取规格后建 `CrawlTask`；`dry_run=True` 只返回 probe 证据与 `preview_rows` 不建任务 |
+| `crawl_request(owner_kind?, owner_id?, target_url?, source?, fields?, cadence?, label?, respect_robots?, dry_run?, item_selector?, max_rows?, next_selector?, max_pages?)` | `data:crawl:request` | 只给 `target_url` 即可：先 probe，自动识别表格/重复卡片与下一页链接并生成多行抽取规格后建 `CrawlTask`；`dry_run=True` 只返回 probe 证据与 `preview_rows` 不建任务 |
 | `crawl_request_status(owner_kind?, owner_id?, task_id?, limit?, offset?, include_result?)` | `data:crawl:request` | 不传 `task_id` 列自己的申请；传 `task_id` 返回任务详情，并在 `include_result` 时附带 `read_crawl_result` 交付数据（支持分页） |
 
 多行抽取契约：
@@ -21,6 +24,18 @@
   `:nth-of-type(n)`）；表格列可写 `{"name": "均价", "col": 1}`，条目自身文本可写
   `{"name": "label", "self": true}`；取属性加 `"attr": "href"`。
 - `max_rows` 默认 200、上限 1000。多行模式会跳过全 `<th>` 表头行与全空条目。
+- `next_selector`：可选「下一页」链接选择器；probe 识别到分页时放在
+  `probe.suggested_pagination.next_selector`，不传时自动采用（仅多行列表）。
+- `max_pages` 默认 5、上限 20；每页都重新过安全闸、robots、逐跳重定向复核，
+  循环/已访问页自动停止；直到取满 `max_rows` 或没有下一页。结果行会带 `_page`
+  （单页不翻页时不加）。后续页失败时保留已取到的行，任务 `outcome=partial`、
+  `reason=partial: <原因>`，不静默当成全量成功。
+
+探测口径（与执行面一致）：
+
+- probe 的 HTTP 请求同样使用连接钉 IP（校验过的 `resolved_ips`），防 DNS 重绑定。
+- 页面返回 HTTP >= 400 时 probe 返回 `ok=false`、`stage=http`、`reason=http_<status>`，
+  不再把 403/404 页面当结构证据继续建任务；`dry_run` 也返回 `probe_failed`。
 
 旧名 `source_probe` / `source_request` / `crawl_tasks` / `crawl_task` /
 `crawl_result` / `crawl_run_task` 不再出现在 `tools/list`，只保留兼容派发与
@@ -40,7 +55,7 @@
 ```
 crawl_request(target_url="https://example.com/list", cadence="daily")
   1. probe_source(target_url) → 结构证据 + 多行列表建议（suggested_collection /
-     preview_rows）或旧单行字段建议 suggested_extraction_spec
+     preview_rows）+ 分页候选 suggested_pagination，或旧单行字段建议 suggested_extraction_spec
   2. 有结构 → 建 CrawlTask（UTC cron），返回 mode（list/single）/ request_id /
      schedule.human；没有结构 → status="needs_fields"（让用户给字段，不要硬造规则）
      ok=False → probe_failed（带 stage / reason）

@@ -99,6 +99,8 @@ def register_crawl_intake_tools(mcp: FastMCP) -> None:
         dry_run: bool = False,
         item_selector: str | None = None,
         max_rows: int = 200,
+        next_selector: str | None = None,
+        max_pages: int = 5,
     ) -> dict:
         """申请云平台部署数据抓取（内置用户能力，不需要用户自己写爬虫）。
 
@@ -112,6 +114,9 @@ def register_crawl_intake_tools(mcp: FastMCP) -> None:
         （重复条目容器，如 ``div.card`` / ``table.quotes tr``）与 ``fields``
         （[{name, selector, attr?}]；在容器内查找；表格列也可用 col，自身文本用
         self）；``max_rows`` 控制最多返回多少行（默认 200，最大 1000）。
+        页面有「下一页」链接（rel=next / next 类 / 分页容器「下一页」）时 probe
+        自动给出 ``suggested_pagination.next_selector``，默认最多翻 5 页并合并行
+        （``max_pages`` 可设 1..20；也可显式传 ``next_selector``）。
         也可用 ``source`` 选择目录里已有源。``dry_run=True`` 只 probe 并返回
         前 3 行 preview_rows，不建任务。登录用户（带 delegation grant）自动以
         grant.sub 作为 owner；未登录/共享 bearer 需显式传 owner（并在部署允许集内）。
@@ -129,6 +134,7 @@ def register_crawl_intake_tools(mcp: FastMCP) -> None:
             from fd_open_data_mcp.source_tools import _probe_summary
             from fd_open_data_mcp.user_target import (
                 validate_extraction_spec, validate_item_selector,
+                validate_next_selector,
             )
         except Exception as exc:  # noqa: BLE001
             return {"error": "crawl_runtime_unavailable", "detail": str(exc)}
@@ -142,6 +148,10 @@ def register_crawl_intake_tools(mcp: FastMCP) -> None:
             eff_max_rows = max(1, min(int(max_rows), 1000))
         except (TypeError, ValueError):
             return {"status": "rejected", "reason": "max_rows must be an integer between 1 and 1000"}
+        try:
+            eff_max_pages = max(1, min(int(max_pages), 20))
+        except (TypeError, ValueError):
+            return {"status": "rejected", "reason": "max_pages must be an integer between 1 and 20"}
         if item_selector is not None:
             item_selector = item_selector.strip() or None
             if item_selector:
@@ -149,10 +159,18 @@ def register_crawl_intake_tools(mcp: FastMCP) -> None:
                     validate_item_selector(item_selector)
                 except ValueError as exc:
                     return {"status": "rejected", "reason": f"item_selector: {exc}"}
+        if next_selector is not None:
+            next_selector = next_selector.strip() or None
+            if next_selector:
+                try:
+                    validate_next_selector(next_selector)
+                except ValueError as exc:
+                    return {"status": "rejected", "reason": f"next_selector: {exc}"}
         probe_summary = None
         spec = fields
         final_url = target_url
         effective_item_selector = item_selector
+        effective_next_selector = next_selector
         if target_url and (fields is None or dry_run):
             probe = probe_source(
                 target_url, respect_robots=respect_robots,
@@ -160,6 +178,10 @@ def register_crawl_intake_tools(mcp: FastMCP) -> None:
             )
             probe_summary = _probe_summary(probe)
             if dry_run:
+                if not probe.get("ok"):
+                    return {"status": "probe_failed", "reason": probe.get("reason"),
+                            "stage": probe.get("stage"), "probe": probe_summary,
+                            "schedule": schedule_view(normalized_cadence) if normalized_cadence else None}
                 return {"status": "probe_only", "probe": probe_summary,
                         "schedule": schedule_view(normalized_cadence) if normalized_cadence else None}
             if not probe.get("ok"):
@@ -173,6 +195,9 @@ def register_crawl_intake_tools(mcp: FastMCP) -> None:
                 spec = collection.get("fields")
                 if not effective_item_selector:
                     effective_item_selector = collection.get("item_selector")
+                if not effective_next_selector:
+                    pagination = probe.get("suggested_pagination") or {}
+                    effective_next_selector = pagination.get("next_selector")
             else:
                 spec = probe.get("suggested_extraction_spec")
             if not spec:
@@ -189,11 +214,19 @@ def register_crawl_intake_tools(mcp: FastMCP) -> None:
                 validate_item_selector(effective_item_selector)
             except ValueError as exc:
                 return {"status": "rejected", "reason": f"item_selector: {exc}", "probe": probe_summary}
+        if effective_next_selector:
+            try:
+                validate_next_selector(effective_next_selector)
+            except ValueError as exc:
+                return {"status": "rejected", "reason": f"next_selector: {exc}", "probe": probe_summary}
         target_spec = {"url_template": final_url} if final_url else {}
         if effective_item_selector:
             target_spec["item_selector"] = effective_item_selector
         if eff_max_rows != 200:
             target_spec["max_rows"] = eff_max_rows
+        if effective_next_selector:
+            target_spec["next_selector"] = effective_next_selector
+            target_spec["max_pages"] = eff_max_pages
         s = _session()
         try:
             try:
@@ -213,6 +246,9 @@ def register_crawl_intake_tools(mcp: FastMCP) -> None:
             "task": snap,
             "schedule": schedule_view(normalized_cadence) if normalized_cadence else None,
         }
+        if effective_next_selector:
+            out["pagination"] = {"next_selector": effective_next_selector,
+                                 "max_pages": eff_max_pages}
         if probe_summary is not None:
             out["probe"] = probe_summary
         return out

@@ -339,3 +339,76 @@ def test_fetch_and_extract_http_error_fails():
     client = _client(lambda req: httpx.Response(404, text="not found"))
     res = fetch_and_extract({"url_template": "http://8.8.8.8/missing"}, SPEC, client=client)
     assert not res["ok"] and res["reason"] == "http_404"
+
+
+# ── 翻页：next_selector 跨页合并、上限、循环与后续页失败 ──────────────────────
+PAGED_SPEC = [{"name": "品种", "col": 0}, {"name": "均价", "col": 1}]
+
+
+def _paged_page(rows, next_href=None):
+    trs = "".join(f"<tr><td>{n}</td><td>{p}</td></tr>" for n, p in rows)
+    link = f'<a rel="next" href="{next_href}">下一页</a>' if next_href else ""
+    return (f"<html><body><table class='quotes'><tr><th>品种</th><th>均价</th></tr>"
+            f"{trs}</table>{link}</body></html>")
+
+
+def test_fetch_and_extract_follows_pagination_and_merges_rows():
+    def router(req):
+        u = str(req.url)
+        if u.endswith("/list"):
+            return httpx.Response(200, text=_paged_page([("玫瑰", "12.5")], "/list?page=2"))
+        if u.endswith("page=2"):
+            return httpx.Response(200, text=_paged_page([("百合", "18.0")], "/list?page=3"))
+        if u.endswith("page=3"):
+            return httpx.Response(200, text=_paged_page([("菊花", "9.0")]))
+        return httpx.Response(404)
+
+    res = fetch_and_extract(
+        {"url_template": "http://8.8.8.8/list", "item_selector": "table.quotes tr",
+         "next_selector": "a[rel=next]", "max_pages": 5},
+        PAGED_SPEC, client=_client(router), respect_robots=False)
+    assert res["ok"] and res["pages"] == 3
+    assert [r["品种"] for r in res["rows"]] == ["玫瑰", "百合", "菊花"]
+    assert [r["_page"] for r in res["rows"]] == [1, 2, 3]
+
+
+def test_fetch_and_extract_pagination_respects_max_pages_and_max_rows_and_cycle():
+    def router(req):
+        u = str(req.url)
+        if u.endswith("/list"):
+            return httpx.Response(200, text=_paged_page([("A", "1"), ("B", "2")], "/list?page=2"))
+        return httpx.Response(200, text=_paged_page([("C", "3")], "/list?page=2"))  # 循环指回自己
+
+    base = {"url_template": "http://8.8.8.8/list", "item_selector": "table.quotes tr",
+            "next_selector": "a[rel=next]"}
+    res = fetch_and_extract(dict(base, max_pages=1), PAGED_SPEC,
+                            client=_client(router), respect_robots=False)
+    assert res["pages"] == 1 and [r["品种"] for r in res["rows"]] == ["A", "B"]
+
+    res2 = fetch_and_extract(dict(base, max_rows=2), PAGED_SPEC,
+                             client=_client(router), respect_robots=False)
+    assert res2["pages"] == 1 and len(res2["rows"]) == 2
+
+    # page=2 指回 page=3（自循环）应停止，不无限翻页
+    def cyc(req):
+        if str(req.url).endswith("/list"):
+            return httpx.Response(200, text=_paged_page([("A", "1")], "/list?page=2"))
+        return httpx.Response(200, text=_paged_page([("B", "2")], "/list?page=2"))
+    res3 = fetch_and_extract(dict(base), PAGED_SPEC, client=_client(cyc),
+                             respect_robots=False)
+    assert res3["pages"] == 2 and [r["品种"] for r in res3["rows"]] == ["A", "B"]
+
+
+def test_fetch_and_extract_later_page_blocked_returns_partial():
+    def router(req):
+        if str(req.url).endswith("/list"):
+            return httpx.Response(200, text=_paged_page([("A", "1")], "/list?page=2"))
+        return httpx.Response(302, headers={"location": "http://10.0.0.1/secret"})
+
+    res = fetch_and_extract(
+        {"url_template": "http://8.8.8.8/list", "item_selector": "table.quotes tr",
+         "next_selector": "a[rel=next]"},
+        PAGED_SPEC, client=_client(router), respect_robots=False)
+    assert res["ok"] and res["pages"] == 1
+    assert [r["品种"] for r in res["rows"]] == ["A"]
+    assert res["partial_reason"].startswith("ssrf")

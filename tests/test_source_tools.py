@@ -277,3 +277,62 @@ def test_analyze_html_bare_page_has_no_collection():
     out = analyze_html("<html><body><p>hello</p></body></html>")
     assert out["suggested_collection"] is None
     assert out["preview_rows"] == []
+
+
+# ── HTTP 错误不伪装成功 + 探测连接钉 IP + 翻页候选 ────────────────────────────
+def test_probe_http_error_is_failure_not_ok_page(tmp_path, monkeypatch):
+    monkeypatch.setenv("FD_SOURCE_PROBE_LEDGER", str(tmp_path / "probes.jsonl"))
+
+    def handler(req):
+        import httpx
+
+        return httpx.Response(403, text="<html><title>Access Denied</title></html>")
+
+    out = probe_source("http://8.8.8.8/blocked", client=_client(handler))
+    assert out["ok"] is False and out["stage"] == "http"
+    assert out["reason"] == "http_403" and out["status_code"] == 403
+    assert out.get("title") is None
+
+
+def test_probe_connects_to_validated_ip_not_re_resolved(monkeypatch):
+    """probe 与执行面同口径：连接钉在 check_target 校验过的 IP，防 DNS 重绑定。"""
+    import socket
+
+    from fd_open_data_mcp import target_safety
+
+    seq = iter([["93.184.216.34"], ["10.0.0.1"]])
+    monkeypatch.setattr(target_safety, "_default_resolver",
+                        lambda host: next(seq))
+    seen = []
+
+    def fake_conn(address, *a, **k):
+        seen.append(address[0])
+        raise OSError("stop in test")
+
+    monkeypatch.setattr(socket, "create_connection", fake_conn)
+    out = probe_source("http://rebind.example/page", respect_robots=False,
+                       record=False)
+    assert out["ok"] is False and out["stage"] == "fetch"
+    assert seen == ["93.184.216.34"]
+
+
+def test_analyze_html_detects_next_link_candidates():
+    rel_html = """<html><body><ul class="list"><li>A</li><li>B</li></ul>
+    <a rel="next" href="/list?page=2">下一页</a></body></html>"""
+    out = analyze_html(rel_html)
+    assert out["suggested_pagination"]["next_selector"] == "a[rel=next]"
+    assert out["suggested_pagination"]["sample_next_href"] == "/list?page=2"
+
+    class_html = """<html><body><div class="pager">
+      <a class="page-link next" href="?page=2">下一页</a></div></body></html>"""
+    out2 = analyze_html(class_html)
+    assert out2["suggested_pagination"]["next_selector"] == "a.next"
+
+    text_html = """<html><body><div class="pagination">
+      <a href="?page=1">上一页</a><a href="?page=2">下一页</a></div></body></html>"""
+    out3 = analyze_html(text_html)
+    assert out3["suggested_pagination"]["next_selector"].endswith(
+        "a:nth-of-type(2)")
+
+    disabled = """<html><body><a class="next disabled" href="#" aria-disabled="true">下一页</a></body></html>"""
+    assert analyze_html(disabled)["suggested_pagination"] is None
