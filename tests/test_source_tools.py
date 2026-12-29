@@ -334,5 +334,10 @@ def test_analyze_html_detects_next_link_candidates():
     assert out3["suggested_pagination"]["next_selector"].endswith(
         "a:nth-of-type(2)")
 
+    li_next = """<html><body><ul class="pager"><li class="previous"><a href="?page=1">previous</a></li>
+      <li class="next"><a href="page-2.html">next</a></li></ul></body></html>"""
+    out4 = analyze_html(li_next)
+    assert out4["suggested_pagination"]["next_selector"] == "li.next a:nth-of-type(1)"
+
     disabled = """<html><body><a class="next disabled" href="#" aria-disabled="true">下一页</a></body></html>"""
     assert analyze_html(disabled)["suggested_pagination"] is None

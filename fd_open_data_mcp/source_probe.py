@@ -518,10 +518,18 @@ def _next_link_candidate(parser: "_StructureParser") -> dict | None:
         rel = (attrs.get("rel") or "").lower().split()
         text = _clean(" ".join(el.get("text") or [])).lower()
         parent = el.get("parent") or {}
-        parent_attr = " ".join(
-            [parent.get("id", "")] + list(parent.get("classes") or [])
-        ).lower()
+        parent_classes = [c.lower() for c in (parent.get("classes") or [])]
+        parent_id = (parent.get("id") or "").lower()
+        parent_attr = " ".join([parent_id] + parent_classes).lower()
         in_pager = bool(re.search(r"pag|pager|page|fenye", parent_attr))
+        parent_next = bool(
+            parent_id == "next" or "next" in parent_id.split("-")
+            or "next" in parent_id.split("_")
+            or any(c in {"next", "nextpage", "next-page", "page-next",
+                         "pager-next", "pagination-next", "next-btn",
+                         "next-link"} or re.search(r"(^|[-_])next($|[-_])", c)
+                   for c in parent_classes)
+        )
         next_classes = [c for c in classes if c in {
             "next", "nextpage", "next-page", "page-next", "pager-next",
             "pagination-next", "next-btn", "next-link",
@@ -530,7 +538,7 @@ def _next_link_candidate(parser: "_StructureParser") -> dict | None:
         other_text = text in {
             "next", "next page", "next ›", "next »", "next >", "›", "»", ">",
         }
-        strong = ("next" in rel or bool(next_classes)
+        strong = ("next" in rel or bool(next_classes) or parent_next
                   or chinese_next or (other_text and in_pager))
         if not strong:
             continue
