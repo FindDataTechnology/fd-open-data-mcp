@@ -46,6 +46,82 @@ _URL_ATTRS = frozenset({
     "href", "src", "action", "poster", "data-src",
     "data-original", "data-lazy-src", "data-url", "srcset", "data-srcset",
 })
+_META_CHARSET_RE = re.compile(
+    rb"<meta\b[^>]*?\bcharset\s*=\s*[\"\']?\s*([A-Za-z0-9_.:-]+)", re.I)
+_HEADER_CHARSET_RE = re.compile(
+    r"charset\s*=\s*[\"\']?\s*([A-Za-z0-9_.:-]+)", re.I)
+_LATIN_CHARSETS = frozenset({"iso-8859-1", "latin-1", "latin1", "us-ascii"})
+
+
+def _normalize_encoding(name: str | None) -> str | None:
+    if not name:
+        return None
+    enc = name.strip().strip("\"'").lower()
+    if enc in ("gb2312", "gbk", "gb_2312-80", "x-gbk", "csgb2312", "gb18030"):
+        return "gb18030"
+    return enc or None
+
+
+def _response_text(resp) -> str:
+    """取响应文本；兼容只给 HTTP 头或只靠 <meta charset> 声明编码的站点。
+
+    httpx 在响应未声明 charset 时默认按 UTF-8 解码；国内不少老站点页面是
+    GBK/GB2312 且只在 HTML ``<meta charset>`` 里声明，直接 resp.text 会乱码。
+    这里优先响应头 charset（Latin-1 这类通用默认值除外），其次 HTML meta
+    charset，再回退 UTF-8 / resp.text。
+    """
+    content = getattr(resp, "content", None)
+    if not isinstance(content, (bytes, bytearray)) or not content:
+        return resp.text
+    header_charset = None
+    try:
+        header_charset = resp.charset_encoding
+    except Exception:  # noqa: BLE001 — 非 httpx 响应对象兼容
+        header_charset = None
+    if not header_charset:
+        try:
+            ct = resp.headers.get("content-type", "") or ""
+        except Exception:  # noqa: BLE001
+            ct = ""
+        m = _HEADER_CHARSET_RE.search(ct)
+        if m:
+            header_charset = m.group(1)
+    meta_charset = None
+    head_bytes = bytes(content[:4096])
+    m = _META_CHARSET_RE.search(head_bytes)
+    if m:
+        meta_charset = m.group(1).decode("ascii", "ignore")
+    header_norm = _normalize_encoding(header_charset)
+    meta_norm = _normalize_encoding(meta_charset)
+    candidates: list[str] = []
+    if header_norm and header_norm not in _LATIN_CHARSETS:
+        candidates.append(header_norm)
+    if meta_norm:
+        candidates.append(meta_norm)
+    if header_norm and header_norm in _LATIN_CHARSETS:
+        candidates.append(header_norm)
+    if not candidates:
+        candidates.append("utf-8")
+    for enc in candidates:
+        if enc == "utf-8" and bytes(content).startswith(b"\xef\xbb\xbf"):
+            enc = "utf-8-sig"
+        try:
+            return bytes(content).decode(enc)
+        except (LookupError, UnicodeDecodeError):
+            continue
+    return resp.text
+
+
+def _effective_base_url(elements: list["_Element"], base_url: str | None) -> str | None:
+    """页面有 ``<base href=...>`` 时，以它（按页面 URL 解析后）作为相对地址基准。"""
+    for el in elements:
+        if el.tag == "base":
+            href = (el.attrs.get("href") or "").strip()
+            if href:
+                if base_url:
+                    return urllib.parse.urljoin(base_url, href)
+                return href
+    return base_url
 
 
 # ── extraction spec 结构校验（复用「先证可用」纪律的结构面）───────────────────
@@ -357,6 +433,7 @@ def extract_fields(html: str, spec, *, base_url: Optional[str] = None) -> dict:
     validate_extraction_spec(spec)
     col = _Collector()
     col.feed(html or "")
+    base_url = _effective_base_url(col.elements, base_url)
     out = {}
     for f in spec:
         out[f["name"]] = _field_value(None, f, col.elements, base_url=base_url)
@@ -375,6 +452,7 @@ def extract_rows(html: str, spec, *, item_selector: str | None = None,
     limit = max(1, min(int(max_rows or 200), 1000))
     col = _Collector()
     col.feed(html or "")
+    base_url = _effective_base_url(col.elements, base_url)
     if not item_selector:
         if any(f.get("col") is not None for f in spec):
             row = next((el for el in col.elements
@@ -412,6 +490,7 @@ def find_next_url(html: str, next_selector: str, base_url: str) -> str | None:
     validate_next_selector(next_selector)
     col = _Collector()
     col.feed(html or "")
+    base_url = _effective_base_url(col.elements, base_url)
     chain = _parse_selector_chain(next_selector)
     for el in _select_document(col.elements, chain):
         href = (el.attrs.get("href") or "").strip()
@@ -600,7 +679,7 @@ def fetch_and_extract(target_spec: dict, extraction_spec,
                     break
                 partial_reason = reason
                 break
-            page_html = resp.text
+            page_html = _response_text(resp)
             remaining = limit - len(rows)
             page_rows = extract_rows(page_html, extraction_spec,
                                      item_selector=item_selector,

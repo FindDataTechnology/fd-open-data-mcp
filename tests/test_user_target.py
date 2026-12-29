@@ -512,3 +512,77 @@ def test_fetch_and_extract_bootstrap_next_selector_from_probe():
         client=_client(router), respect_robots=False)
     assert res["ok"] and res["pages"] == 2
     assert [r["title"] for r in res["rows"]] == ["A", "B"]
+
+
+def test_fetch_and_extract_decodes_meta_gbk_without_header_charset():
+    gbk_html = """<html><head><meta charset="gbk"><title>商品列表</title></head>
+    <body><div class="card"><h3 class="title">苹果</h3><span class="price">3.5</span></div>
+    <div class="card"><h3 class="title">香蕉</h3><span class="price">2.5</span></div></body></html>"""
+    raw = gbk_html.encode("gbk")
+    client = _client(lambda req: httpx.Response(
+        200, content=raw, headers={"content-type": "text/html"}))
+    res = fetch_and_extract(
+        {"url_template": "http://8.8.8.8/fruits", "item_selector": "div.card"},
+        [{"name": "title", "selector": "h3.title"},
+         {"name": "price", "selector": "span.price"}],
+        client=client, respect_robots=False)
+    assert res["ok"]
+    assert [r["title"] for r in res["rows"]] == ["苹果", "香蕉"]
+    assert res["rows"][0]["price"] == "3.5"
+
+
+def test_fetch_and_extract_decodes_gbk_when_header_says_latin1():
+    gbk_html = """<html><head><meta http-equiv="Content-Type" content="text/html; charset=gb2312">
+    <title>列表</title></head><body>
+    <div class="card"><h3 class="title">玫瑰</h3></div>
+    <div class="card"><h3 class="title">百合</h3></div></body></html>"""
+    raw = gbk_html.encode("gb18030")
+    client = _client(lambda req: httpx.Response(
+        200, content=raw, headers={"content-type": "text/html; charset=ISO-8859-1"}))
+    res = fetch_and_extract(
+        {"url_template": "http://8.8.8.8/flowers", "item_selector": "div.card"},
+        [{"name": "title", "selector": "h3.title"}],
+        client=client, respect_robots=False)
+    assert res["ok"]
+    assert [r["title"] for r in res["rows"]] == ["玫瑰", "百合"]
+
+
+def test_extract_and_next_respect_base_href():
+    from fd_open_data_mcp.user_target import extract_rows, find_next_url
+
+    html = """<html><head><base href="/catalog/"></head><body>
+      <div class="card"><a class="link" href="item-1.html">详情</a></div>
+      <div class="card"><a class="link" href="item-2.html">详情</a></div>
+      <a rel="next" href="?page=2">下一页</a></body></html>"""
+    page_url = "https://example.com/list/index.html"
+    rows = extract_rows(html, [{"name": "link", "selector": "a.link", "attr": "href"}],
+                        item_selector="div.card", base_url=page_url)
+    assert [r["link"] for r in rows] == [
+        "https://example.com/catalog/item-1.html",
+        "https://example.com/catalog/item-2.html",
+    ]
+    assert find_next_url(html, "a[rel=next]", page_url) == (
+        "https://example.com/catalog/?page=2")
+
+
+def test_base_href_relative_to_page_url_in_fetch_pagination():
+    def router(req):
+        if str(req.url).endswith("/list/index.html"):
+            return httpx.Response(200, text="""<html><head><base href="/catalog/"></head>
+              <body><div class="card"><a class="link" href="item-1.html">A</a></div>
+              <a rel="next" href="page-2.html">下一页</a></body></html>""")
+        if str(req.url) == "http://8.8.8.8/catalog/page-2.html":
+            return httpx.Response(200, text="""<html><head><base href="/catalog/"></head>
+              <body><div class="card"><a class="link" href="item-2.html">B</a></div></body></html>""")
+        return httpx.Response(404)
+
+    res = fetch_and_extract(
+        {"url_template": "http://8.8.8.8/list/index.html", "item_selector": "div.card",
+         "next_selector": "a[rel=next]", "max_pages": 3},
+        [{"name": "link", "selector": "a.link", "attr": "href"}],
+        client=_client(router), respect_robots=False)
+    assert res["ok"] and res["pages"] == 2
+    assert [r["link"] for r in res["rows"]] == [
+        "http://8.8.8.8/catalog/item-1.html",
+        "http://8.8.8.8/catalog/item-2.html",
+    ]

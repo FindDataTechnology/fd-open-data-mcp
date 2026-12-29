@@ -503,13 +503,13 @@ def _card_collection(group: list[dict], selector: str, html: str,
                         ("#", "javascript:", "mailto:", "tel:")):
                     add_candidate(el, sel, value=href, attr="href")
                 title_attr = (attrs.get("title") or "").strip()
-                if text and text.lower() in _LINK_TEXTS:
-                    continue  # 「详情/更多」这类泛按钮文案
                 # title 属性通常承载链接完整标题（列表卡片常把可见文案截断成
                 # 「A Light in the ...」）；有 title 就统一抽它，避免同卡片不同
                 # 条目出现「有的抽文本、有的抽属性」导致字段不一致。
                 if title_attr:
                     add_candidate(el, sel, value=title_attr, attr="title")
+                elif text and text.lower() in _LINK_TEXTS:
+                    continue  # 「详情/更多」这类泛按钮文案
                 elif text:
                     add_candidate(el, sel, value=text)
                 continue
@@ -921,7 +921,7 @@ def _fetch_html(url: str, *, client=None, respect_robots: bool = True,
     if own_client:
         # 与 fetch_and_extract 同一安全口径：连接钉在 check_target 校验过的 IP，
         # 避免校验后再次 DNS 解析被重绑定到私网。
-        from fd_open_data_mcp.user_target import _PinnedBackend, _pins_for
+        from fd_open_data_mcp.user_target import _PinnedBackend, _pins_for, _response_text
         pins = _pins_for(url, verdict.get("resolved_ips", []))
         import httpcore
         transport = httpx.HTTPTransport()
@@ -930,7 +930,7 @@ def _fetch_html(url: str, *, client=None, respect_robots: bool = True,
         client = httpx.Client(transport=transport, follow_redirects=False,
                               timeout=20.0)
     else:
-        from fd_open_data_mcp.user_target import _pins_for
+        from fd_open_data_mcp.user_target import _pins_for, _response_text
         pins = _pins_for(url, verdict.get("resolved_ips", []))
     robots_allowed = None
     try:
@@ -968,7 +968,7 @@ def _fetch_html(url: str, *, client=None, respect_robots: bool = True,
                         "resolved_ips": verdict.get("resolved_ips", [])}
             return {"ok": True, "stage": "ok", "status_code": resp.status_code,
                     "content_type": resp.headers.get("content-type", ""),
-                    "text": resp.text, "final_url": current, "requests_sent": 1,
+                    "text": _response_text(resp), "final_url": current, "requests_sent": 1,
                     "robots_allowed": robots_allowed,
                     "resolved_ips": verdict.get("resolved_ips", [])}
         return {"ok": False, "stage": "redirect", "reason": "too_many_redirects",

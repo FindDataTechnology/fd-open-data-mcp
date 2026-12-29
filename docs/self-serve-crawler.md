@@ -14,7 +14,8 @@ URL 绝对化，`preview_rows` 与最终结果一致。卡片图片兼容懒加�
 或分页容器里的「下一页」/`Next`，兼容 Bootstrap 的 `ul.pagination > li > a`；
 无正文链接时回退 `<link rel=next>`）时，probe 还会给出
 `suggested_pagination.next_selector`，云端默认最多翻 5 页合并结果（每页安全闸/
-robots 复核，行带 `_page`）。
+robots 复核，行带 `_page`）。相对地址解析遵守页面 `<base href>`；响应未在 HTTP
+头声明编码时按 HTML `<meta charset>` 解码（兼容 GBK/GB2312 中文站点）。
 
 ## 工具面（默认 consumer 面的一部分）
 

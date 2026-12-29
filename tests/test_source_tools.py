@@ -462,3 +462,56 @@ def test_analyze_html_bootstrap_pagination_and_head_rel_next():
     pg3 = analyze_html(head_html)["suggested_pagination"]
     assert pg3 == {"next_selector": "link[rel=next]",
                    "sample_next_href": "/list?page=2", "text": None}
+
+
+def test_probe_source_decodes_gbk_meta_charset():
+    html = """<html><head><meta charset="gbk"><title>斗南花市日报</title></head><body>
+      <table class="quotes"><tr><th>品种</th><th>均价</th></tr>
+      <tr><td>玫瑰</td><td>12.5</td></tr><tr><td>百合</td><td>18.0</td></tr></table>
+    </body></html>"""
+    import httpx
+
+    client = httpx.Client(
+        transport=httpx.MockTransport(lambda req: httpx.Response(
+            200, content=html.encode("gbk"), headers={"content-type": "text/html"})),
+        follow_redirects=False)
+    out = probe_source("http://8.8.8.8/flowers", client=client,
+                       respect_robots=False, record=False)
+    assert out["ok"] and out["title"] == "斗南花市日报"
+    col = out["suggested_collection"]
+    assert col and col["mode"] == "table"
+    assert col["fields"][0]["name"] == "品种"
+    assert col["preview_rows"][0]["品种"] == "玫瑰"
+
+
+def test_analyze_html_resolves_urls_against_base_href():
+    html = """<html><head><base href="/assets/"></head><body>
+      <div class="card"><h3 class="title">A</h3><img src="img/a.jpg">
+        <a href="book-a">详情</a></div>
+      <div class="card"><h3 class="title">B</h3><img src="img/b.jpg">
+        <a href="book-b">详情</a></div>
+    </body></html>"""
+    out = analyze_html(html, base_url="https://example.com/list/page-1.html")
+    col = out["suggested_collection"]
+    assert col and col["mode"] == "cards"
+    row = col["preview_rows"][0]
+    assert row["image"] == "https://example.com/assets/img/a.jpg"
+    assert row["link"] == "https://example.com/assets/book-a"
+
+
+def test_analyze_html_card_generic_link_text_uses_title_attr():
+    html = """<html><body><div class="cards">
+      <div class="card"><img src="/a.jpg"><span class="price">10</span>
+        <a href="/book/a" title="红楼梦">详情</a></div>
+      <div class="card"><img src="/b.jpg"><span class="price">20</span>
+        <a href="/book/b" title="西游记">详情</a></div>
+    </div></body></html>"""
+    out = analyze_html(html, base_url="https://example.com/list/")
+    col = out["suggested_collection"]
+    assert col and col["mode"] == "cards"
+    fields = {f["name"]: f for f in col["fields"]}
+    # 链接文案是泛词「详情」，但 title 属性带完整标题，应抽 title 而不是把「详情」当标题
+    assert any(f.get("attr") == "title" for f in fields.values())
+    rows = col["preview_rows"]
+    assert any(r.get("title") == "红楼梦" for r in rows)
+    assert all("详情" not in str(v) for r in rows for v in r.values())
