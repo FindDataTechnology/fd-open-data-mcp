@@ -397,15 +397,12 @@ def test_layer_tools_internal_query_and_health(tmp_path, monkeypatch):
     monkeypatch.setenv("FD_LAYERS_ROOT", str(root))
 
     from _tool_support import internal_tool
-    from fd_open_data_mcp.annotations import TOOL_ANNOTATIONS
+    from fd_open_data_mcp.control_plane import CONTROL_HANDLERS
     from fd_open_data_mcp.server import mcp
 
     names = {t.name for t in asyncio.run(mcp.list_tools())}
     assert "dataset_query" not in names and "dataset_health" not in names
-
-    for t in ("dataset_query", "dataset_health"):
-        hints = TOOL_ANNOTATIONS[t]
-        assert hints["readOnlyHint"] is True and hints["destructiveHint"] is False
+    assert {"dataset_query", "dataset_health"} <= set(CONTROL_HANDLERS)
 
     dataset_query = internal_tool("dataset_query")
     dataset_health = internal_tool("dataset_health")

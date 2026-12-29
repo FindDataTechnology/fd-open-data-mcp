@@ -21,15 +21,13 @@ TOOLS = ("hotel_universe", "hotel_series", "hotel_kpi",
          "hotel_company_events", "hotel_benchmark")
 
 
-def test_hotel_tools_are_read_only():
-    from fd_open_data_mcp.annotations import annotations_for
+def test_hotel_tools_are_plain_control_handlers_not_mcp_tools():
+    from fd_open_data_mcp.annotations import TOOL_ANNOTATIONS
+    from fd_open_data_mcp.control_plane import CONTROL_HANDLERS
 
     for name in TOOLS:
-        a = annotations_for(name)
-        assert a["readOnlyHint"] is True, name
-        assert a["destructiveHint"] is False, name
-        assert a["idempotentHint"] is True, name
-        assert a["openWorldHint"] is False, name
+        assert name in CONTROL_HANDLERS
+        assert name not in TOOL_ANNOTATIONS
 
 
 def test_hotel_tool_surface_is_not_registered_on_mcp_server():
@@ -42,7 +40,7 @@ def test_hotel_tool_surface_is_not_registered_on_mcp_server():
     # 酒店工具定义不得直接写进 server.py
     assert "def hotel_universe" not in src
     mod = (root / "fd_open_data_mcp" / "hotel_tools.py").read_text(encoding="utf-8")
-    assert "def register_hotel_tools(" in mod
+    assert "def register_" not in mod and "@mcp.tool" not in mod
 
 
 class _FakeResult:
@@ -99,22 +97,11 @@ class _FakeSession:
 
 
 def _tools(session):
-    """把 register_hotel_tools 挂到一个收集器上，返回 {名字: 函数}。"""
-    from fd_open_data_mcp.hotel_tools import register_hotel_tools
-
-    collected = {}
-
-    class _MCP:
-        def tool(self, annotations=None):
-            def deco(fn):
-                collected[fn.__name__] = fn
-                return fn
-            return deco
-
-    register_hotel_tools(_MCP())
+    """返回 {名字: 普通控制面函数}，并把会话换成替身。"""
     import fd_open_data_mcp.hotel_tools as mod
+
     mod._session = lambda: session
-    return collected
+    return {name: getattr(mod, name) for name in TOOLS}
 
 
 def _entity(code, region, segment="midscale"):

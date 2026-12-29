@@ -1,14 +1,13 @@
-"""Crawl-platform control MCP tools (crawl-platform, tasks 4.2/4.3).
+"""Crawl-platform control-plane handlers (crawl-platform, tasks 4.2/4.3).
 
-Exposes the platform source inventory, run history and the control operations
-(trigger / cancel run / cancel pending) as FastMCP tools, following the
-``register_*`` pattern of policy_tools. The write operations are plain
-module-level functions shared with the panel routes, so the console and the
-MCP entrance execute literally the same validation + CAS semantics against
+Platform source inventory, run history and control operations (trigger /
+cancel run / cancel pending) as plain Python functions — not MCP tools. They
+are shared with the panel/control API routes, so the console, control API and
+internal callers execute literally the same validation + CAS semantics against
 ``crawl_sources`` / ``crawl_runs`` / ``pending_runs`` (spec crawl-control-plane:
-one operator set, two entrances).
+one operator set, one control surface).
 
-Guardrails shared with the panel (spec: MCP 触发等价于 Console 触发):
+Guardrails shared with the panel (spec: control API 触发等价于 Console 触发):
 
 - unregistered sources are refused (crawl_sources is the registry),
 - disabled sources are refused,
@@ -28,11 +27,9 @@ from __future__ import annotations
 import datetime as dt
 import logging
 
-from fastmcp import FastMCP
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from fd_open_data_mcp.annotations import annotations_for
 from fd_open_data_mcp.db import get_database
 from fd_open_data_mcp.models import CrawlRun, CrawlSource, PendingRun
 from fd_open_data_mcp.visibility import snapshot as _snapshot
@@ -219,95 +216,87 @@ def cancel_pending_run(
                       f"nothing cancelled"}
 
 
-def register_platform_tools(mcp: FastMCP) -> None:
-    """Attach the crawl-platform tools to the given FastMCP instance."""
+def _session() -> Session:
+    return get_database().get_session()
 
-    def _session() -> Session:
-        return get_database().get_session()
+def platform_sources(site: str | None = None) -> dict:
+    """Crawl-platform source inventory with health and stall hints.
 
-    @mcp.tool(annotations=annotations_for("platform_sources"))
-    def platform_sources(site: str | None = None) -> dict:
-        """Crawl-platform source inventory with health and stall hints.
+    Every source mirrored into ``crawl_sources`` (content-repo manifests +
+    federation members), each with: site, schedule (null = registered but
+    not lit), enabled, the latest ``crawl_runs`` status/time/rows_written,
+    the active pending-run count, and a ``stalled`` hint (a lit, enabled
+    source with no run record for >7 days). Read-only.
 
-        Every source mirrored into ``crawl_sources`` (content-repo manifests +
-        federation members), each with: site, schedule (null = registered but
-        not lit), enabled, the latest ``crawl_runs`` status/time/rows_written,
-        the active pending-run count, and a ``stalled`` hint (a lit, enabled
-        source with no run record for >7 days). Read-only.
+    Args:
+        site: restrict the listing to one member site (e.g. "tencent").
+    """
+    s = _session()
+    try:
+        rows = _snapshot.platform_sources(s, site=site)
+        return {
+            "total": len(rows),
+            "lit": sum(1 for r in rows if r["schedule"]),
+            "stalled": sum(1 for r in rows if r["stalled"]),
+            "stalled_days": _snapshot.PLATFORM_STALLED_DAYS,
+            "sources": rows,
+        }
+    finally:
+        s.close()
 
-        Args:
-            site: restrict the listing to one member site (e.g. "tencent").
-        """
-        s = _session()
-        try:
-            rows = _snapshot.platform_sources(s, site=site)
-            return {
-                "total": len(rows),
-                "lit": sum(1 for r in rows if r["schedule"]),
-                "stalled": sum(1 for r in rows if r["stalled"]),
-                "stalled_days": _snapshot.PLATFORM_STALLED_DAYS,
-                "sources": rows,
-            }
-        finally:
-            s.close()
+def platform_runs(source: str | None = None, limit: int = 20) -> list[dict]:
+    """Platform run history from ``crawl_runs`` (all member sites), newest
+    first, with the pending_runs trigger lineage (requested_by) when the
+    run was started from the control plane.
 
-    @mcp.tool(annotations=annotations_for("platform_runs"))
-    def platform_runs(source: str | None = None, limit: int = 20) -> list[dict]:
-        """Platform run history from ``crawl_runs`` (all member sites), newest
-        first, with the pending_runs trigger lineage (requested_by) when the
-        run was started from the control plane.
+    Args:
+        source: restrict to one source name.
+        limit: max rows (default 20).
+    """
+    s = _session()
+    try:
+        return _snapshot.platform_runs(s, source=source, limit=limit)
+    finally:
+        s.close()
 
-        Args:
-            source: restrict to one source name.
-            limit: max rows (default 20).
-        """
-        s = _session()
-        try:
-            return _snapshot.platform_runs(s, source=source, limit=limit)
-        finally:
-            s.close()
+def platform_trigger(source: str, limit: int | None = None) -> dict:
+    """Trigger an immediate platform run for ``source`` (insert pending_runs).
 
-    @mcp.tool(annotations=annotations_for("platform_trigger"))
-    def platform_trigger(source: str, limit: int | None = None) -> dict:
-        """Trigger an immediate platform run for ``source`` (insert pending_runs).
+    Same validation and guardrails as the panel's trigger button: the
+    source must be registered in crawl_sources and enabled, and single-
+    flight applies (refused while an open run exists). Returns
+    {"status": "triggered", "pending_id": ...} or a clear refusal text.
 
-        Same validation and guardrails as the panel's trigger button: the
-        source must be registered in crawl_sources and enabled, and single-
-        flight applies (refused while an open run exists). Returns
-        {"status": "triggered", "pending_id": ...} or a clear refusal text.
+    Args:
+        source: source name as registered in crawl_sources.
+        limit: optional run param override recorded on the pending row
+            (passed through to the dispatcher inside params).
+    """
+    params = {"limit": limit} if limit is not None else None
+    s = _session()
+    try:
+        return trigger_platform_run(s, source, requested_by="mcp",
+                                    params=params)
+    finally:
+        s.close()
 
-        Args:
-            source: source name as registered in crawl_sources.
-            limit: optional run param override recorded on the pending row
-                (passed through to the dispatcher inside params).
-        """
-        params = {"limit": limit} if limit is not None else None
-        s = _session()
-        try:
-            return trigger_platform_run(s, source, requested_by="mcp",
-                                        params=params)
-        finally:
-            s.close()
+def platform_cancel_run(run_id: int) -> dict:
+    """Request cancellation of a RUNNING platform run (sets the
+    cancel_requested flag; the runner terminates as cancelled at its next
+    checkpoint). Terminal runs return an explanation, unknown ids
+    {"status": "not_found"}."""
+    s = _session()
+    try:
+        return cancel_platform_run(s, run_id)
+    finally:
+        s.close()
 
-    @mcp.tool(annotations=annotations_for("platform_cancel_run"))
-    def platform_cancel_run(run_id: int) -> dict:
-        """Request cancellation of a RUNNING platform run (sets the
-        cancel_requested flag; the runner terminates as cancelled at its next
-        checkpoint). Terminal runs return an explanation, unknown ids
-        {"status": "not_found"}."""
-        s = _session()
-        try:
-            return cancel_platform_run(s, run_id)
-        finally:
-            s.close()
-
-    @mcp.tool(annotations=annotations_for("platform_cancel_pending"))
-    def platform_cancel_pending(pending_id: int) -> dict:
-        """Cancel a pending platform run (pending_runs row). CAS: only rows
-        still pending/claimed can be cancelled; terminal rows return an
-        explanation, unknown ids {"status": "not_found"}."""
-        s = _session()
-        try:
-            return cancel_pending_run(s, pending_id)
-        finally:
-            s.close()
+def platform_cancel_pending(pending_id: int) -> dict:
+    """Cancel a pending platform run (pending_runs row). CAS: only rows
+    still pending/claimed can be cancelled; terminal rows return an
+    explanation, unknown ids {"status": "not_found"}."""
+    s = _session()
+    try:
+        return cancel_pending_run(s, pending_id)
+    finally:
+        s.close()

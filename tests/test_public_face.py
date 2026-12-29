@@ -54,7 +54,8 @@ def test_registration_is_face_scoped_at_decoration_time(mcp):
     names = registered_tool_names(mcp)
     assert len(names) == 8
     assert len(mcp.skipped_tool_names) > 0
-    assert "crawl_tasks" in mcp.skipped_tool_names
+    assert mcp.skipped_tool_names == ("crawl_run_task",)
+    assert "crawl_tasks" not in mcp.skipped_tool_names
     assert "crawl_run_task" in mcp.skipped_tool_names
     assert not (set(mcp.skipped_tool_names) & set(names))
 
@@ -77,6 +78,29 @@ def test_server_module_decorates_only_live_consumer_tools():
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.decorator_list
     }
     assert decorated == {"read", "capabilities", "discover", "unified_list", "get", "coverage"}
+
+
+def test_control_modules_have_no_mcp_registrars_or_decorators():
+    """控制面/垂类模块只提供普通 Python handler，不再有 register_*_tools 闭包。"""
+    import ast
+    from pathlib import Path
+    from fd_open_data_mcp.control_plane import CONTROL_HANDLER_MODULES, CONTROL_HANDLERS
+
+    root = Path(__file__).resolve().parents[1]
+    for module_name in CONTROL_HANDLER_MODULES:
+        path = root / (module_name.replace(".", "/") + ".py")
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        functions = [
+            n for n in tree.body
+            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+        ]
+        assert not any(n.name.startswith("register_") for n in functions), module_name
+        assert not any(n.decorator_list for n in functions), module_name
+    for name in ("policy_delete", "platform_trigger", "source_request",
+                 "dataset_query", "hotel_universe", "restaurant_universe",
+                 "flower_trade"):
+        assert name in CONTROL_HANDLERS, name
+    assert len(CONTROL_HANDLERS) >= 58
 
 
 def test_default_consumer_face_registers_eight_tools(mcp):

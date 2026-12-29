@@ -15,7 +15,6 @@ import json
 
 import pytest
 
-from fd_open_data_mcp.annotations import TOOL_ANNOTATIONS
 from fd_open_data_mcp.models import Concept, Entity, SemanticObservation
 from fd_open_data_mcp.price_sources import (
     DEFAULT_STALE_AFTER_TRADING_DAYS,
@@ -307,13 +306,13 @@ def test_matrix_threshold_is_configurable(session):
 # --------------------------------------------------------- internal tool
 
 
-def test_tool_is_internal_not_mcp_face_and_annotated_read_only():
+def test_tool_is_internal_not_mcp_face():
+    from fd_open_data_mcp.control_plane import CONTROL_HANDLERS
     from fd_open_data_mcp.server import mcp
 
     names = {t.name for t in asyncio.run(mcp.list_tools())}
     assert "price_supply_matrix" not in names
-    hints = TOOL_ANNOTATIONS["price_supply_matrix"]
-    assert hints["readOnlyHint"] is True and hints["destructiveHint"] is False
+    assert "price_supply_matrix" in CONTROL_HANDLERS
 
 
 def test_tool_returns_the_matrix_from_the_live_session(session):

@@ -125,31 +125,25 @@ class _Session:
         raise AssertionError(f"未预期的 SQL（测试替身需与安装源码对齐）: {sql[:120]}")
 
 
-class _FakeMCP:
-    """镜像 FastMCP.tool(annotations=...) 的装饰语义：注册并返回原函数。"""
-
-    def __init__(self):
-        self.tools = {}
-        self.annotations = {}
-
-    def tool(self, *, annotations=None, **kwargs):
-        def deco(fn):
-            self.tools[fn.__name__] = fn
-            self.annotations[fn.__name__] = annotations
-            return fn
-        return deco
+class _Toolbox:
+    def __init__(self, tools):
+        self.tools = tools
 
 
 def _tools(session):
-    mcp = _FakeMCP()
-    rt.register_restaurant_tools(mcp)
-
     class _DB:
         def get_session(self):
             return session
 
     rt.get_database = lambda: _DB()  # type: ignore[assignment]
-    return mcp
+    return _Toolbox({
+        name: getattr(rt, name)
+        for name in (
+            "restaurant_universe", "restaurant_company_events",
+            "restaurant_company_financials", "restaurant_series",
+            "restaurant_sampling_notices",
+        )
+    })
 
 
 def _universe_row(eid, code, *, ticker, region, segment, lanes):
@@ -172,26 +166,19 @@ US = _universe_row(310001, "MCD", ticker="MCD", region="US",
 
 
 # ─── 1. 只读门（对外宣称"无写入入口"）────────────────────────────────────
-def test_all_five_tools_registered_read_only():
+def test_all_five_tools_are_plain_control_handlers_not_mcp_tools():
+    from fd_open_data_mcp.annotations import TOOL_ANNOTATIONS
+    from fd_open_data_mcp.control_plane import CONTROL_HANDLERS
+
     mcp = _tools(_Session())
     assert set(mcp.tools) == {
         "restaurant_universe", "restaurant_company_events",
         "restaurant_company_financials", "restaurant_series",
         "restaurant_sampling_notices",
     }
-    for name, ann in mcp.annotations.items():
-        assert ann["readOnlyHint"] is True, name
-        assert ann["destructiveHint"] is False, name
-        assert ann["idempotentHint"] is True, name
-        assert ann["openWorldHint"] is False, name
-
-
-def test_annotations_are_copies_not_shared_state():
-    """annotations_for 必须发新副本，否则一个工具改注解会污染其它工具。"""
-    from fd_open_data_mcp.annotations import annotations_for
-    a = annotations_for("restaurant_universe")
-    a["readOnlyHint"] = False
-    assert annotations_for("restaurant_universe")["readOnlyHint"] is True
+    for name in mcp.tools:
+        assert name in CONTROL_HANDLERS
+        assert name not in TOOL_ANNOTATIONS
 
 
 # ─── 2. universe：筛选 + 逐车道不可得原因 ─────────────────────────────────

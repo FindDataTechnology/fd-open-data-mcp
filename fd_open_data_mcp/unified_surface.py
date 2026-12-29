@@ -387,36 +387,19 @@ def _session():
     return dbmod.get_database().get_session()
 
 
-class _ToolSink:
-    """Collect nested @mcp.tool functions from a domain registration module."""
-
-    def __init__(self) -> None:
-        self.tools: dict[str, Any] = {}
-
-    def tool(self, *args: Any, **kwargs: Any):
-        def deco(fn):
-            self.tools[fn.__name__] = fn
-            return fn
-        return deco
-
-
 @lru_cache(maxsize=1)
 def _vertical_fns() -> dict[str, Any]:
-    """Materialize the domain readers once without building a FastMCP server."""
-    from fd_open_data_mcp.coverage_tools import register_coverage_tools
-    from fd_open_data_mcp.flower_tools import register_flower_tools
-    from fd_open_data_mcp.hotel_tools import register_hotel_tools
-    from fd_open_data_mcp.restaurant_tools import register_restaurant_tools
+    """Collect the domain reader functions directly from their modules."""
+    from fd_open_data_mcp import coverage_tools, flower_tools, hotel_tools, restaurant_tools
 
-    sink = _ToolSink()
-    for register in (
-        register_hotel_tools,
-        register_restaurant_tools,
-        register_flower_tools,
-        register_coverage_tools,
-    ):
-        register(sink)
-    return dict(sink.tools)
+    out: dict[str, Any] = {}
+    for module in (hotel_tools, restaurant_tools, flower_tools, coverage_tools):
+        for name, fn in vars(module).items():
+            if name.startswith("_") or not callable(fn):
+                continue
+            if getattr(fn, "__module__", None) == module.__name__:
+                out[name] = fn
+    return out
 
 
 def _vfn(name: str):

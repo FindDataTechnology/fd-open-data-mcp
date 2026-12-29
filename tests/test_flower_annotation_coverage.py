@@ -114,4 +114,4 @@ def test_flower_tools_are_not_registered_on_the_mcp_server():
     assert "from fd_open_data_mcp.flower_tools import register_flower_tools" not in src
     assert "register_flower_tools(mcp)" not in src
     mod = (root / "fd_open_data_mcp" / "flower_tools.py").read_text(encoding="utf-8")
-    assert "def register_flower_tools(" in mod
+    assert "def register_" not in mod and "@mcp.tool" not in mod

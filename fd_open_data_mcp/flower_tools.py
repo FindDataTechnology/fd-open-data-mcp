@@ -1,4 +1,4 @@
-"""Flower-vertical read tools (add-flower-vertical, task 5.6).
+"""Flower-vertical read handlers (add-flower-vertical, task 5.6; not MCP tools).
 
 Five read-only entry points over the flower universe and the lanes that already
 feed the observation store:
@@ -36,10 +36,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastmcp import FastMCP
 from sqlalchemy import text
 
-from fd_open_data_mcp.annotations import annotations_for
 from fd_open_data_mcp.db import get_database
 from fd_open_data_mcp.fetch.dispatch import _coerce_value
 
@@ -486,558 +484,551 @@ def _today() -> str:
 
 
 # ─── tools ──────────────────────────────────────────────────────────────────
-def register_flower_tools(mcp: FastMCP) -> None:
-    """Attach the flower read tools to the given FastMCP instance."""
+def flower_universe(
+    tier: str | None = None,
+    region: str | None = None,
+) -> dict:
+    """List the registered flower universe with per-lane availability.
 
-    @mcp.tool(annotations=annotations_for("flower_universe"))
-    def flower_universe(
-        tier: str | None = None,
-        region: str | None = None,
-    ) -> dict:
-        """List the registered flower universe with per-lane availability.
+    Read-only. Returns three groups registered under one universe tag: the
+    7 monitored listed companies (``pure-flower`` / ``adjacency`` tiers), the
+    23 Kunming Dounan commodity items, and the 8 countries that appear in
+    the AIPH planted-area chapter. Every lane carries either a real row
+    count or an explicit unavailable reason — never a zero-valued
+    substitute for "not obtained".
 
-        Read-only. Returns three groups registered under one universe tag: the
-        7 monitored listed companies (``pure-flower`` / ``adjacency`` tiers), the
-        23 Kunming Dounan commodity items, and the 8 countries that appear in
-        the AIPH planted-area chapter. Every lane carries either a real row
-        count or an explicit unavailable reason — never a zero-valued
-        substitute for "not obtained".
+    Args:
+        tier: Optional company-tier filter — ``pure-flower`` or ``adjacency``.
+        region: Optional company-region filter — US, CN, JP.
 
-        Args:
-            tier: Optional company-tier filter — ``pure-flower`` or ``adjacency``.
-            region: Optional company-region filter — US, CN, JP.
+    Returns:
+        ``{counts, companies, commodities, countries, unavailable, as_of,
+        notes}``. Each company: ``{entity_id, code, ticker, name_zh,
+        name_en, region, segment, tier, flower_revenue_share,
+        share_unavailable_reason, lanes:[{lane, status, points, reason,
+        caveat}]}``. Each commodity: ``{entity_id, code, name_zh, item_raw,
+        unit, lanes}``.
+    """
+    s = None
+    try:
+        s = _session()
+        stocks = _stock_rows(s)
+        commodities = _commodity_rows(s)
+        countries = _country_rows(s)
 
-        Returns:
-            ``{counts, companies, commodities, countries, unavailable, as_of,
-            notes}``. Each company: ``{entity_id, code, ticker, name_zh,
-            name_en, region, segment, tier, flower_revenue_share,
-            share_unavailable_reason, lanes:[{lane, status, points, reason,
-            caveat}]}``. Each commodity: ``{entity_id, code, name_zh, item_raw,
-            unit, lanes}``.
-        """
-        s = None
-        try:
-            s = _session()
-            stocks = _stock_rows(s)
-            commodities = _commodity_rows(s)
-            countries = _country_rows(s)
+        price_counts = _counts_by_entity(s, _DOUNAN_CODES)
+        fin_counts = _counts_by_entity(s, FINANCIAL_CODES)
+        area_counts = _counts_by_entity(s, _PLANTED_CODES)
 
-            price_counts = _counts_by_entity(s, _DOUNAN_CODES)
-            fin_counts = _counts_by_entity(s, FINANCIAL_CODES)
-            area_counts = _counts_by_entity(s, _PLANTED_CODES)
-
-            out_companies: list[dict] = []
-            for r in stocks:
-                meta = r.get("metadata_json") or {}
-                if tier and str(meta.get("tier") or "") != tier.strip():
-                    continue
-                if region and str(meta.get("region") or "").upper() != region.strip().upper():
-                    continue
-                lane = str((meta.get("lanes") or ["none"])[0])
-                n_fin = sum(fin_counts.get((int(r["id"]), c), 0) for c in FINANCIAL_CODES)
-                region_code = str(meta.get("region") or "").upper()
-                if lane == "edinet-api":
-                    fin_lane = _lane_status(n_fin, R_EDINET)
-                elif n_fin > 0:
-                    fin_lane = _lane_status(n_fin)
-                else:
-                    fin_lane = _lane_status(n_fin, _fin_lane_reason(lane))
-                share = meta.get("flower_revenue_share")
-                out_companies.append({
-                    **_entity_brief(r),
-                    "ticker": meta.get("ticker"),
-                    "region": region_code,
-                    "segment": meta.get("segment"),
-                    "tier": meta.get("tier"),
-                    # null = 披露未取得；与 0 严格区分，工具不替它做排名
-                    "flower_revenue_share": share,
-                    "share_unavailable_reason": None if share is not None else (
-                        R_EDINET if lane == "edinet-api" else R_US_SEGMENT
-                    ),
-                    "lanes": [{"lane": lane, "financials": fin_lane}],
-                })
-
-            out_commodities: list[dict] = []
-            for r in commodities:
-                meta = r.get("metadata_json") or {}
-                lanes = []
-                for code, zh in DOUNAN_CALIBERS:
-                    n = price_counts.get((int(r["id"]), code), 0)
-                    lanes.append({"caliber": zh, "concept": code,
-                                  **_lane_status(n, None, R_DOUNAN_WINDOW)})
-                out_commodities.append({
-                    **_entity_brief(r),
-                    "item_raw": meta.get("item_raw"),
-                    # 单位在实体侧：同一概念横跨 元/枝 与 元/把，绝不取概念级单位
-                    "unit": meta.get("unit"),
-                    "lanes": lanes,
-                })
-
-            out_countries: list[dict] = []
-            for r in countries:
-                products: list[dict] = []
-                total = 0
-                for code, zh in PLANTED_CONCEPTS:
-                    n = area_counts.get((int(r["id"]), code), 0)
-                    if n:
-                        total += n
-                        products.append({"product": zh, "concept": code, "points": n})
-                out_countries.append({
-                    **_entity_brief(r),
-                    "planted_products": products,
-                    **_lane_status(total, None, R_AIPH_MIXED),
-                })
-
-            regions: dict[str, int] = {}
-            for r in stocks:
-                rc = str((r.get("metadata_json") or {}).get("region") or "")
-                regions[rc] = regions.get(rc, 0) + 1
-
-            return {
-                "counts": {
-                    "companies": len(out_companies),
-                    "commodities": len(out_commodities),
-                    "countries": len(out_countries),
-                },
-                "companies": out_companies,
-                "commodities": out_commodities,
-                "countries": out_countries,
-                "regions": dict(sorted(regions.items())),
-                "unavailable": [
-                    _unavailable(R_KIFA, "KIFA 全站从未取到，属 never_held 而非断流"),
-                    _unavailable(R_TRADE_NOT_SCHEDULED),
-                    _unavailable(R_NO_STOCK_TARGET),
-                ],
-                "as_of": _today(),
-                "notes": [
-                    "宇宙口径真源：fd-industry-data/docs/flower-universe.yaml（7 家上市 + 23 个斗南品名 + 8 个 AIPH 国别）",
-                    "纯花卉/邻接分层看主营构成证据，不看公司名称（FLO 是烘焙、AFCG 是大麻贷款 REIT、GSIW 是港资资管，均已排除）",
-                    "A股无纯花卉主业标的：唯一带苗木/花卉分部的是 002200（苗木 0.15% + 租摆 0.08% = 0.23%），只进邻接层",
-                    f"斗南价格：{R_DOUNAN_WINDOW}",
-                    f"AIPH 面积：{R_AIPH_MIXED}；{R_AIPH_TRADE}",
-                ],
-            }
-        except Exception as exc:  # noqa: BLE001
-            return _session_failure(exc)
-        finally:
-            if s is not None:
-                s.close()
-
-    @mcp.tool(annotations=annotations_for("flower_price_series"))
-    def flower_price_series(
-        entity_id: int | None = None,
-        item: str | None = None,
-        calibers: list[str] | None = None,
-        limit: int = 400,
-    ) -> dict:
-        """Read one Dounan commodity item's daily market prices (read-only).
-
-        Calibers are three separate published values (``avg`` / ``high`` /
-        ``low``); the average is *not* derived from high/low. The unit comes
-        from the item entity (元/枝 or 元/把) because one concept covers both —
-        averaging across items is therefore forbidden, and this tool never does
-        it.
-
-        Missing days are missing: the payload reports ``missing_dates`` inside
-        the item's observed span and never interpolates or zero-fills.
-
-        Args:
-            entity_id: Commodity entity id (preferred when known).
-            item: Item name — a slug (``dounan-red-rose-single``), the raw
-                upstream name (``红玫瑰（单头）``) or the Chinese display name.
-            calibers: Optional subset of ``avg`` / ``high`` / ``low``
-                (default: all three).
-            limit: Max rows per caliber (default 400, cap 5000).
-
-        Returns:
-            ``{item, unit, calibers:{avg:[points], high:[...], low:[...]},
-            span, missing_dates, unavailable, as_of, notes}``.
-        """
-        if entity_id is None and not item:
-            return {"error": "missing_item",
-                    "detail": "pass entity_id or item (e.g. dounan-red-rose-single or 红玫瑰（单头）)"}
-        limit = max(1, min(int(limit), MAX_SERIES_ROWS))
-        wanted = {c.strip().lower() for c in (calibers or []) if c.strip()}
-        codes = tuple(c for c, key in zip(_DOUNAN_CODES, ("avg", "high", "low"))
-                      if not wanted or key in wanted)
-        s = None
-        try:
-            s = _session()
-            row = _resolve_commodity(s, entity_id, item)
-            if row is None:
-                return {
-                    "error": "unknown_item",
-                    "detail": f"未在花卉宇宙的斗南品名中找到 {item or entity_id!r}",
-                    "hint": "先调 flower_universe 取商品清单（23 个品名）",
-                }
-            meta = row.get("metadata_json") or {}
-            points = _points(s, int(row["id"]), codes, limit)
-            # 观测行的 unit 列是维度码（实测为 NULL 或缺省为 currency_cny），
-            # 真正的量纲在品名实体上（元/枝 vs 元/把）。逐点用实体单位，
-            # 同时保留原始码字，避免把维度码当成给人看的单位。
-            item_unit = meta.get("unit")
-            by_caliber: dict[str, list[dict]] = {}
-            for p in points:
-                key = p["concept"].rsplit(".", 1)[-1]
-                p["observed_unit_code"] = p["unit"]
-                if item_unit:
-                    p["unit"] = item_unit
-                by_caliber.setdefault(key, []).append(p)
-            dates = sorted({p["date"] for p in points})
-            out: dict[str, Any] = {
-                "item": {
-                    **_entity_brief(row),
-                    "item_raw": meta.get("item_raw"),
-                    "unit": item_unit,
-                    "market": meta.get("market"),
-                },
-                "unit": item_unit,
-                "calibers": by_caliber,
-                "span": {"start": dates[0], "end": dates[-1], "distinct_dates": len(dates)}
-                if dates else None,
-                "as_of": dates[-1] if dates else _today(),
-                "notes": [
-                    f"三价为上游发布值，均价不由最高/最低派生；{R_DOUNAN_WINDOW}",
-                    "单位取品名实体（元/枝 或 元/把）：跨品名求「均价」是量纲混装，本工具不提供该聚合",
-                    "价格日期取自报告标题（T+1 发布），与列表页发布日期相差一天",
-                ],
-            }
-            if not points:
-                out["unavailable"] = [_unavailable(
-                    "该品名在其车道内零观测",
-                    f"item={meta.get('item_raw')!r} 三个口径均 0 行；车道可能尚未跑或该品名未进报告",
-                )]
+        out_companies: list[dict] = []
+        for r in stocks:
+            meta = r.get("metadata_json") or {}
+            if tier and str(meta.get("tier") or "") != tier.strip():
+                continue
+            if region and str(meta.get("region") or "").upper() != region.strip().upper():
+                continue
+            lane = str((meta.get("lanes") or ["none"])[0])
+            n_fin = sum(fin_counts.get((int(r["id"]), c), 0) for c in FINANCIAL_CODES)
+            region_code = str(meta.get("region") or "").upper()
+            if lane == "edinet-api":
+                fin_lane = _lane_status(n_fin, R_EDINET)
+            elif n_fin > 0:
+                fin_lane = _lane_status(n_fin)
             else:
-                out["missing_dates"] = _missing_dates(dates)
-            return out
-        except Exception as exc:  # noqa: BLE001
-            return _session_failure(exc)
-        finally:
-            if s is not None:
-                s.close()
+                fin_lane = _lane_status(n_fin, _fin_lane_reason(lane))
+            share = meta.get("flower_revenue_share")
+            out_companies.append({
+                **_entity_brief(r),
+                "ticker": meta.get("ticker"),
+                "region": region_code,
+                "segment": meta.get("segment"),
+                "tier": meta.get("tier"),
+                # null = 披露未取得；与 0 严格区分，工具不替它做排名
+                "flower_revenue_share": share,
+                "share_unavailable_reason": None if share is not None else (
+                    R_EDINET if lane == "edinet-api" else R_US_SEGMENT
+                ),
+                "lanes": [{"lane": lane, "financials": fin_lane}],
+            })
 
-    @mcp.tool(annotations=annotations_for("flower_planted_area"))
-    def flower_planted_area(
-        product: str | None = None,
-        country: str | None = None,
-        limit: int = 200,
-    ) -> dict:
-        """Read AIPH planted-area cross-sections (read-only, annual, hectares).
+        out_commodities: list[dict] = []
+        for r in commodities:
+            meta = r.get("metadata_json") or {}
+            lanes = []
+            for code, zh in DOUNAN_CALIBERS:
+                n = price_counts.get((int(r["id"]), code), 0)
+                lanes.append({"caliber": zh, "concept": code,
+                              **_lane_status(n, None, R_DOUNAN_WINDOW)})
+            out_commodities.append({
+                **_entity_brief(r),
+                "item_raw": meta.get("item_raw"),
+                # 单位在实体侧：同一概念横跨 元/枝 与 元/把，绝不取概念级单位
+                "unit": meta.get("unit"),
+                "lanes": lanes,
+            })
 
-        Every row carries its **own** reference year (``ref_year``, extracted
-        from the observation date) because the yearbook mixes editions inside
-        one workbook (2005–2024). The payload is therefore a cross-section: no
-        growth rate is computed, and a per-product year range is reported so a
-        caller cannot mistake it for a time series.
+        out_countries: list[dict] = []
+        for r in countries:
+            products: list[dict] = []
+            total = 0
+            for code, zh in PLANTED_CONCEPTS:
+                n = area_counts.get((int(r["id"]), code), 0)
+                if n:
+                    total += n
+                    products.append({"product": zh, "concept": code, "points": n})
+            out_countries.append({
+                **_entity_brief(r),
+                "planted_products": products,
+                **_lane_status(total, None, R_AIPH_MIXED),
+            })
 
-        Args:
-            product: Optional product filter — ``rose``, ``carnation``,
-                ``orchid``, ``chrysanthemum``, ``lily``, ``christmas_tree``,
-                ``cut_foliage``, ``flowering_plant``, ``green_foliage_plant``.
-            country: Optional ISO-2 country code (``EC``, ``NL``, ``CO`` …).
-            limit: Max rows (default 200, cap 5000).
+        regions: dict[str, int] = {}
+        for r in stocks:
+            rc = str((r.get("metadata_json") or {}).get("region") or "")
+            regions[rc] = regions.get(rc, 0) + 1
 
-        Returns:
-            ``{filters, rows:[{product, country, name_zh, ref_year, value,
-            unit, source_used}], year_range, unavailable, as_of, notes}``.
-            ``year_range`` is per product because the years are not aligned.
+        return {
+            "counts": {
+                "companies": len(out_companies),
+                "commodities": len(out_commodities),
+                "countries": len(out_countries),
+            },
+            "companies": out_companies,
+            "commodities": out_commodities,
+            "countries": out_countries,
+            "regions": dict(sorted(regions.items())),
+            "unavailable": [
+                _unavailable(R_KIFA, "KIFA 全站从未取到，属 never_held 而非断流"),
+                _unavailable(R_TRADE_NOT_SCHEDULED),
+                _unavailable(R_NO_STOCK_TARGET),
+            ],
+            "as_of": _today(),
+            "notes": [
+                "宇宙口径真源：fd-industry-data/docs/flower-universe.yaml（7 家上市 + 23 个斗南品名 + 8 个 AIPH 国别）",
+                "纯花卉/邻接分层看主营构成证据，不看公司名称（FLO 是烘焙、AFCG 是大麻贷款 REIT、GSIW 是港资资管，均已排除）",
+                "A股无纯花卉主业标的：唯一带苗木/花卉分部的是 002200（苗木 0.15% + 租摆 0.08% = 0.23%），只进邻接层",
+                f"斗南价格：{R_DOUNAN_WINDOW}",
+                f"AIPH 面积：{R_AIPH_MIXED}；{R_AIPH_TRADE}",
+            ],
+        }
+    except Exception as exc:  # noqa: BLE001
+        return _session_failure(exc)
+    finally:
+        if s is not None:
+            s.close()
+
+def flower_price_series(
+    entity_id: int | None = None,
+    item: str | None = None,
+    calibers: list[str] | None = None,
+    limit: int = 400,
+) -> dict:
+    """Read one Dounan commodity item's daily market prices (read-only).
+
+    Calibers are three separate published values (``avg`` / ``high`` /
+    ``low``); the average is *not* derived from high/low. The unit comes
+    from the item entity (元/枝 or 元/把) because one concept covers both —
+    averaging across items is therefore forbidden, and this tool never does
+    it.
+
+    Missing days are missing: the payload reports ``missing_dates`` inside
+    the item's observed span and never interpolates or zero-fills.
+
+    Args:
+        entity_id: Commodity entity id (preferred when known).
+        item: Item name — a slug (``dounan-red-rose-single``), the raw
+            upstream name (``红玫瑰（单头）``) or the Chinese display name.
+        calibers: Optional subset of ``avg`` / ``high`` / ``low``
+            (default: all three).
+        limit: Max rows per caliber (default 400, cap 5000).
+
+    Returns:
+        ``{item, unit, calibers:{avg:[points], high:[...], low:[...]},
+        span, missing_dates, unavailable, as_of, notes}``.
+    """
+    if entity_id is None and not item:
+        return {"error": "missing_item",
+                "detail": "pass entity_id or item (e.g. dounan-red-rose-single or 红玫瑰（单头）)"}
+    limit = max(1, min(int(limit), MAX_SERIES_ROWS))
+    wanted = {c.strip().lower() for c in (calibers or []) if c.strip()}
+    codes = tuple(c for c, key in zip(_DOUNAN_CODES, ("avg", "high", "low"))
+                  if not wanted or key in wanted)
+    s = None
+    try:
+        s = _session()
+        row = _resolve_commodity(s, entity_id, item)
+        if row is None:
+            return {
+                "error": "unknown_item",
+                "detail": f"未在花卉宇宙的斗南品名中找到 {item or entity_id!r}",
+                "hint": "先调 flower_universe 取商品清单（23 个品名）",
+            }
+        meta = row.get("metadata_json") or {}
+        points = _points(s, int(row["id"]), codes, limit)
+        # 观测行的 unit 列是维度码（实测为 NULL 或缺省为 currency_cny），
+        # 真正的量纲在品名实体上（元/枝 vs 元/把）。逐点用实体单位，
+        # 同时保留原始码字，避免把维度码当成给人看的单位。
+        item_unit = meta.get("unit")
+        by_caliber: dict[str, list[dict]] = {}
+        for p in points:
+            key = p["concept"].rsplit(".", 1)[-1]
+            p["observed_unit_code"] = p["unit"]
+            if item_unit:
+                p["unit"] = item_unit
+            by_caliber.setdefault(key, []).append(p)
+        dates = sorted({p["date"] for p in points})
+        out: dict[str, Any] = {
+            "item": {
+                **_entity_brief(row),
+                "item_raw": meta.get("item_raw"),
+                "unit": item_unit,
+                "market": meta.get("market"),
+            },
+            "unit": item_unit,
+            "calibers": by_caliber,
+            "span": {"start": dates[0], "end": dates[-1], "distinct_dates": len(dates)}
+            if dates else None,
+            "as_of": dates[-1] if dates else _today(),
+            "notes": [
+                f"三价为上游发布值，均价不由最高/最低派生；{R_DOUNAN_WINDOW}",
+                "单位取品名实体（元/枝 或 元/把）：跨品名求「均价」是量纲混装，本工具不提供该聚合",
+                "价格日期取自报告标题（T+1 发布），与列表页发布日期相差一天",
+            ],
+        }
+        if not points:
+            out["unavailable"] = [_unavailable(
+                "该品名在其车道内零观测",
+                f"item={meta.get('item_raw')!r} 三个口径均 0 行；车道可能尚未跑或该品名未进报告",
+            )]
+        else:
+            out["missing_dates"] = _missing_dates(dates)
+        return out
+    except Exception as exc:  # noqa: BLE001
+        return _session_failure(exc)
+    finally:
+        if s is not None:
+            s.close()
+
+def flower_planted_area(
+    product: str | None = None,
+    country: str | None = None,
+    limit: int = 200,
+) -> dict:
+    """Read AIPH planted-area cross-sections (read-only, annual, hectares).
+
+    Every row carries its **own** reference year (``ref_year``, extracted
+    from the observation date) because the yearbook mixes editions inside
+    one workbook (2005–2024). The payload is therefore a cross-section: no
+    growth rate is computed, and a per-product year range is reported so a
+    caller cannot mistake it for a time series.
+
+    Args:
+        product: Optional product filter — ``rose``, ``carnation``,
+            ``orchid``, ``chrysanthemum``, ``lily``, ``christmas_tree``,
+            ``cut_foliage``, ``flowering_plant``, ``green_foliage_plant``.
+        country: Optional ISO-2 country code (``EC``, ``NL``, ``CO`` …).
+        limit: Max rows (default 200, cap 5000).
+
+    Returns:
+        ``{filters, rows:[{product, country, name_zh, ref_year, value,
+        unit, source_used}], year_range, unavailable, as_of, notes}``.
+        ``year_range`` is per product because the years are not aligned.
+    """
+    limit = max(1, min(int(limit), MAX_SERIES_ROWS))
+    want = {c for c, _ in PLANTED_CONCEPTS}
+    if product:
+        key = product.strip().lower()
+        match = [c for c, _ in PLANTED_CONCEPTS if c == f"area.flower.{key}.planted"]
+        if not match:
+            return {
+                "error": "unknown_product",
+                "detail": f"未知品类 {product!r}",
+                "hint": f"可用品类：{[c.split('.')[2] for c, _ in PLANTED_CONCEPTS]}",
+            }
+        want = set(match)
+    s = None
+    try:
+        s = _session()
+        sql = """
+            SELECT c.code AS concept_code, c.unit AS concept_unit,
+                   o.date, o.value, o.unit, o.source_used, o.granularity,
+                   e.code AS country_code, e.name_zh, e.name_en
+            FROM semantic_observations o
+            JOIN concepts c ON c.id = o.concept_id
+            JOIN entities e ON e.id = o.entity_id
+            WHERE c.code = ANY(:codes)
         """
-        limit = max(1, min(int(limit), MAX_SERIES_ROWS))
-        want = {c for c, _ in PLANTED_CONCEPTS}
-        if product:
-            key = product.strip().lower()
-            match = [c for c, _ in PLANTED_CONCEPTS if c == f"area.flower.{key}.planted"]
-            if not match:
-                return {
-                    "error": "unknown_product",
-                    "detail": f"未知品类 {product!r}",
-                    "hint": f"可用品类：{[c.split('.')[2] for c, _ in PLANTED_CONCEPTS]}",
-                }
-            want = set(match)
-        s = None
+        params: dict[str, Any] = {"codes": sorted(want), "lim": limit}
+        if country:
+            sql += " AND e.code = :cc"
+            params["cc"] = country.strip().upper()
+        sql += " ORDER BY c.code, o.date DESC, e.code LIMIT :lim"
+        rows = s.execute(text(sql), params).mappings().all()
+
+        by_code = dict(PLANTED_CONCEPTS)
+        out_rows: list[dict] = []
+        years: dict[str, list[int]] = {}
+        countries_seen: set[str] = set()
+        for r in rows:
+            date = r["date"]
+            ref_year = date.year if hasattr(date, "year") else int(str(date)[:4])
+            slug = r["concept_code"].split(".")[2]
+            countries_seen.add(str(r["country_code"]))
+            years.setdefault(slug, []).append(ref_year)
+            out_rows.append({
+                "product": slug,
+                "product_zh": by_code.get(r["concept_code"]),
+                "country": r["country_code"],
+                "name_zh": r["name_zh"],
+                "name_en": r["name_en"],
+                "ref_year": ref_year,
+                "value": _coerce_value(r["value"]),
+                "unit": r["unit"] or r["concept_unit"],
+                "granularity": r["granularity"],
+                "source_used": r["source_used"],
+            })
+        out: dict[str, Any] = {
+            "filters": {"product": product, "country": country},
+            "count": len(out_rows),
+            "rows": out_rows,
+            "year_range": {k: {"min": min(v), "max": max(v), "distinct": len(set(v))}
+                           for k, v in sorted(years.items())},
+            "countries": sorted(countries_seen),
+            "as_of": _today(),
+            "notes": [
+                R_AIPH_MIXED,
+                R_AIPH_TRADE,
+                "品类落在概念码上（area.flower.<product>.planted），国别落在实体上："
+                "同一国别同一年可以有多个品类，故品类不能挂实体",
+                "数值为年鉴报告值，未做单位换算；公顷即上游口径",
+            ],
+        }
+        if not out_rows:
+            out["unavailable"] = [_unavailable(
+                "该筛选组合在 AIPH 面积章内零行",
+                "品类或国别可能不在本期年鉴内；这是覆盖事实，不是零面积",
+            )]
+        return out
+    except Exception as exc:  # noqa: BLE001
+        return _session_failure(exc)
+    finally:
+        if s is not None:
+            s.close()
+
+def flower_company_financials(
+    entity_id: int | None = None,
+    ticker: str | None = None,
+    limit: int = 40,
+) -> dict:
+    """Read a flower company's quarterly financials and flower revenue share
+    (read-only).
+
+    Stored concepts: ``financials.revenue`` / ``financials.operating_profit``
+    / ``financials.net_income``. The flower revenue share comes from the
+    universe row: ``flower_revenue_share`` is ``null`` when disclosure was
+    not obtained, and the payload then carries ``share_unavailable_reason``.
+    ``null`` is never rendered as 0 and never ranked.
+
+    Segment figures and consolidated figures are **not** additive; this tool
+    returns consolidated financials only and says so.
+
+    Args:
+        entity_id: Stock entity id (preferred when known).
+        ticker: Universe ticker — ``FLWS``, ``1377.T``, ``002200``.
+        limit: Max rows per concept (default 40, cap 5000).
+
+    Returns:
+        ``{company, financials:{revenue:[...], operating_profit:[...],
+        net_income:[...]}, flower_revenue_share, share_unavailable_reason,
+        artifact, unavailable, as_of, notes}``.
+    """
+    if entity_id is None and not ticker:
+        return {"error": "missing_entity",
+                "detail": "pass entity_id or ticker (e.g. FLWS or 002200)"}
+    limit = max(1, min(int(limit), MAX_SERIES_ROWS))
+    s = None
+    try:
+        s = _session()
+        row = _resolve_stock(s, entity_id, ticker)
+        if row is None:
+            return {
+                "error": "unknown_entity",
+                "detail": f"未在花卉宇宙的上市公司中找到 {ticker or entity_id!r}",
+                "hint": "先调 flower_universe 取 7 家公司清单",
+            }
+        meta = row.get("metadata_json") or {}
+        points = _points(s, int(row["id"]), FINANCIAL_CODES, limit)
+        by_concept: dict[str, list[dict]] = {}
+        for p in points:
+            by_concept.setdefault(p["concept"], []).append(p)
+
+        # 分部是**另一条车道**（维度抽取单元），读失败不能把合并口径一起判死：
+        # 合并头条归事件面、分部归维度单元，两者的可用性彼此独立。
+        seg_error: Exception | None = None
+        seg_rows: list[dict] = []
+        seg_truncated = False
         try:
-            s = _session()
-            sql = """
-                SELECT c.code AS concept_code, c.unit AS concept_unit,
-                       o.date, o.value, o.unit, o.source_used, o.granularity,
-                       e.code AS country_code, e.name_zh, e.name_en
+            seg_points, seg_truncated = _segment_points(
+                s, str(meta.get("ticker") or ticker or ""), limit)
+            seg_rows = _segment_rows(seg_points, points)
+        except Exception as exc:  # noqa: BLE001
+            seg_error = exc
+        share = meta.get("flower_revenue_share")
+        lane = str((meta.get("lanes") or ["none"])[0])
+        reason = None
+        if share is None:
+            # 占比不可得与财务不可得是两个原因，分开给
+            reason = R_EDINET if lane == "edinet-api" else R_US_SEGMENT
+        unavailable: list[dict] = []
+        if not points:
+            unavailable.append(_unavailable(
+                _fin_lane_reason(lane) or "该实体在其财务车道内零观测",
+                f"ticker={meta.get('ticker')!r} lane={lane!r}"
+                "（零行≠零营收；原因见 reason）",
+            ))
+        if share is None:
+            share_reason = reason or "花卉营收占比未披露"
+            if unavailable and unavailable[0]["reason"] == share_reason:
+                # 同一原因（如 EDINET key 未申请）既让财务零行又让占比为
+                # null：合成一条，别在渲染层把同一件事列两遍。
+                unavailable[0]["detail"] += (
+                    "；占比同样不可得（同一原因，不把 null 当 0）"
+                )
+            else:
+                unavailable.append(_unavailable(
+                    share_reason,
+                    "占比不可得与占比为 0 是两件事：本工具不把 null 当 0",
+                ))
+        return {
+            "company": {
+                **_entity_brief(row),
+                "ticker": meta.get("ticker"),
+                "region": meta.get("region"),
+                "segment": meta.get("segment"),
+                "tier": meta.get("tier"),
+                # 观测行的 unit 只有 'currency'，币种不在里面：按市场补，
+                # 否则 A股「元」与美股「美元」会被读成同一量纲。
+                "currency": _CURRENCY_BY_REGION.get(str(meta.get("region") or "").upper()),
+            },
+            "financials": {
+                _FINANCIAL_ZH[c]: by_concept.get(c, []) for c in FINANCIAL_CODES
+            },
+            "flower_revenue_share": share,
+            "share_unavailable_reason": reason,
+            "segments": _segment_payload(seg_rows, seg_error, seg_truncated),
+            "artifact": {
+                "verified": meta.get("verified"),
+                "lanes": meta.get("lanes"),
+            },
+            "unavailable": unavailable,
+            "as_of": _today(),
+            "notes": [
+                "合并口径财务：分部口径与合并口径不可相加，分部合计通常小于合并营收",
+                "segments 块的分部收入由维度抽取单元产出（source_used=sec-xbrl-instance，"
+                "成员名来自人工审校口径）；其中的占比是**派生值**，带公式与分子分母，"
+                "分母引用同期合并营收、不作为分部值重复交付",
+                "花卉占比真源为分部/主营构成披露，未披露或口径不可比的一律 null（不写 0、不入排名）",
+                "季频：财务数据期间以各点 date 为准，不是本工具的 as_of",
+            ],
+        }
+    except Exception as exc:  # noqa: BLE001
+        return _session_failure(exc)
+    finally:
+        if s is not None:
+            s.close()
+
+def flower_trade(
+    flow: str | None = None,
+    hs_code: str | None = None,
+    limit: int = 300,
+) -> dict:
+    """Read flower HS6 trade tiers (read-only, annual, USD).
+
+    Three tiers exist and are **never merged** (merging hides the product
+    mix): ``060311`` fresh roses, ``060319`` other fresh cut flowers,
+    ``060120`` bulbs/corms/tubers in growth. ``0602`` live ornamental plants
+    is a different structure and is not part of this surface.
+
+    Export and import are separate flows on purpose: subtracting one from
+    the other mixes FOB and CIF valuation, so the payload reports each flow
+    and never derives a net figure here.
+
+    Args:
+        flow: ``X`` (export) or ``M`` (import); omit for both.
+        hs_code: Optional single tier among the three above.
+        limit: Max rows per tier (default 300, cap 5000).
+
+    Returns:
+        ``{filters, tiers:[{hs_code, label_zh, flow, points}], unavailable,
+        as_of, notes}``.
+    """
+    limit = max(1, min(int(limit), MAX_SERIES_ROWS))
+    f = (flow or "").strip().upper() or None
+    if f not in (None, "X", "M"):
+        return {"error": "bad_flow", "detail": "flow 只能是 X（出口）或 M（进口）"}
+    tiers = [t for t in TRADE_TIERS if not hs_code or t[0] == hs_code.strip()]
+    if not tiers:
+        return {"error": "unknown_hs_code",
+                "detail": f"未知档位 {hs_code!r}；可用 {[t[0] for t in TRADE_TIERS]}"}
+    flows = [f] if f else ["X", "M"]
+    codes = [f"trade.{'export' if x == 'X' else 'import'}_flow.world" for x in flows]
+    s = None
+    try:
+        s = _session()
+        rows = s.execute(
+            text(
+                """
+                SELECT e.code AS hs_code, c.code AS concept_code, c.unit AS concept_unit,
+                       o.date, o.value, o.unit, o.source_used
                 FROM semantic_observations o
                 JOIN concepts c ON c.id = o.concept_id
                 JOIN entities e ON e.id = o.entity_id
-                WHERE c.code = ANY(:codes)
-            """
-            params: dict[str, Any] = {"codes": sorted(want), "lim": limit}
-            if country:
-                sql += " AND e.code = :cc"
-                params["cc"] = country.strip().upper()
-            sql += " ORDER BY c.code, o.date DESC, e.code LIMIT :lim"
-            rows = s.execute(text(sql), params).mappings().all()
+                WHERE e.entity_type = 'hs_code'
+                  AND e.code = ANY(:hs)
+                  AND c.code = ANY(:concepts)
+                ORDER BY e.code, c.code, o.date DESC
+                LIMIT :lim
+                """
+            ),
+            {"hs": [t[0] for t in tiers], "concepts": codes, "lim": limit},
+        ).mappings().all()
+        by_key: dict[tuple[str, str], list[dict]] = {}
+        for r in rows:
+            fl = "X" if "export" in r["concept_code"] else "M"
+            by_key.setdefault((r["hs_code"], fl), []).append({
+                "date": r["date"],
+                "value": _coerce_value(r["value"]),
+                "unit": r["unit"] or r["concept_unit"],
+                "source_used": r["source_used"],
+            })
+        labels = dict(TRADE_TIERS)
+        out_tiers = [
+            {"hs_code": code, "label_zh": labels.get(code), "flow": fl,
+             "points": by_key.get((code, fl), [])}
+            for code, _zh in tiers for fl in flows
+        ]
+        out: dict[str, Any] = {
+            "filters": {"flow": f, "hs_code": hs_code},
+            "tiers": out_tiers,
+            "as_of": _today(),
+            "notes": [
+                "三档恒不合并：合并会掩盖品类结构",
+                "出口 FOB 与进口 CIF 存在运保费差，本工具不派生「净出口」",
+                "只取 partner=world 轴；伙伴国明细需另轮参数化取数，不与世界轴混画",
+            ],
+        }
+        if not rows:
+            out["unavailable"] = [_unavailable(
+                R_TRADE_NOT_SCHEDULED,
+                "三档 HS 实体或观测均未入库；这是车道未开，不是贸易为零",
+            )]
+        return out
+    except Exception as exc:  # noqa: BLE001
+        return _session_failure(exc)
+    finally:
+        if s is not None:
+            s.close()
 
-            by_code = dict(PLANTED_CONCEPTS)
-            out_rows: list[dict] = []
-            years: dict[str, list[int]] = {}
-            countries_seen: set[str] = set()
-            for r in rows:
-                date = r["date"]
-                ref_year = date.year if hasattr(date, "year") else int(str(date)[:4])
-                slug = r["concept_code"].split(".")[2]
-                countries_seen.add(str(r["country_code"]))
-                years.setdefault(slug, []).append(ref_year)
-                out_rows.append({
-                    "product": slug,
-                    "product_zh": by_code.get(r["concept_code"]),
-                    "country": r["country_code"],
-                    "name_zh": r["name_zh"],
-                    "name_en": r["name_en"],
-                    "ref_year": ref_year,
-                    "value": _coerce_value(r["value"]),
-                    "unit": r["unit"] or r["concept_unit"],
-                    "granularity": r["granularity"],
-                    "source_used": r["source_used"],
-                })
-            out: dict[str, Any] = {
-                "filters": {"product": product, "country": country},
-                "count": len(out_rows),
-                "rows": out_rows,
-                "year_range": {k: {"min": min(v), "max": max(v), "distinct": len(set(v))}
-                               for k, v in sorted(years.items())},
-                "countries": sorted(countries_seen),
-                "as_of": _today(),
-                "notes": [
-                    R_AIPH_MIXED,
-                    R_AIPH_TRADE,
-                    "品类落在概念码上（area.flower.<product>.planted），国别落在实体上："
-                    "同一国别同一年可以有多个品类，故品类不能挂实体",
-                    "数值为年鉴报告值，未做单位换算；公顷即上游口径",
-                ],
-            }
-            if not out_rows:
-                out["unavailable"] = [_unavailable(
-                    "该筛选组合在 AIPH 面积章内零行",
-                    "品类或国别可能不在本期年鉴内；这是覆盖事实，不是零面积",
-                )]
-            return out
-        except Exception as exc:  # noqa: BLE001
-            return _session_failure(exc)
-        finally:
-            if s is not None:
-                s.close()
-
-    @mcp.tool(annotations=annotations_for("flower_company_financials"))
-    def flower_company_financials(
-        entity_id: int | None = None,
-        ticker: str | None = None,
-        limit: int = 40,
-    ) -> dict:
-        """Read a flower company's quarterly financials and flower revenue share
-        (read-only).
-
-        Stored concepts: ``financials.revenue`` / ``financials.operating_profit``
-        / ``financials.net_income``. The flower revenue share comes from the
-        universe row: ``flower_revenue_share`` is ``null`` when disclosure was
-        not obtained, and the payload then carries ``share_unavailable_reason``.
-        ``null`` is never rendered as 0 and never ranked.
-
-        Segment figures and consolidated figures are **not** additive; this tool
-        returns consolidated financials only and says so.
-
-        Args:
-            entity_id: Stock entity id (preferred when known).
-            ticker: Universe ticker — ``FLWS``, ``1377.T``, ``002200``.
-            limit: Max rows per concept (default 40, cap 5000).
-
-        Returns:
-            ``{company, financials:{revenue:[...], operating_profit:[...],
-            net_income:[...]}, flower_revenue_share, share_unavailable_reason,
-            artifact, unavailable, as_of, notes}``.
-        """
-        if entity_id is None and not ticker:
-            return {"error": "missing_entity",
-                    "detail": "pass entity_id or ticker (e.g. FLWS or 002200)"}
-        limit = max(1, min(int(limit), MAX_SERIES_ROWS))
-        s = None
-        try:
-            s = _session()
-            row = _resolve_stock(s, entity_id, ticker)
-            if row is None:
-                return {
-                    "error": "unknown_entity",
-                    "detail": f"未在花卉宇宙的上市公司中找到 {ticker or entity_id!r}",
-                    "hint": "先调 flower_universe 取 7 家公司清单",
-                }
-            meta = row.get("metadata_json") or {}
-            points = _points(s, int(row["id"]), FINANCIAL_CODES, limit)
-            by_concept: dict[str, list[dict]] = {}
-            for p in points:
-                by_concept.setdefault(p["concept"], []).append(p)
-
-            # 分部是**另一条车道**（维度抽取单元），读失败不能把合并口径一起判死：
-            # 合并头条归事件面、分部归维度单元，两者的可用性彼此独立。
-            seg_error: Exception | None = None
-            seg_rows: list[dict] = []
-            seg_truncated = False
-            try:
-                seg_points, seg_truncated = _segment_points(
-                    s, str(meta.get("ticker") or ticker or ""), limit)
-                seg_rows = _segment_rows(seg_points, points)
-            except Exception as exc:  # noqa: BLE001
-                seg_error = exc
-            share = meta.get("flower_revenue_share")
-            lane = str((meta.get("lanes") or ["none"])[0])
-            reason = None
-            if share is None:
-                # 占比不可得与财务不可得是两个原因，分开给
-                reason = R_EDINET if lane == "edinet-api" else R_US_SEGMENT
-            unavailable: list[dict] = []
-            if not points:
-                unavailable.append(_unavailable(
-                    _fin_lane_reason(lane) or "该实体在其财务车道内零观测",
-                    f"ticker={meta.get('ticker')!r} lane={lane!r}"
-                    "（零行≠零营收；原因见 reason）",
-                ))
-            if share is None:
-                share_reason = reason or "花卉营收占比未披露"
-                if unavailable and unavailable[0]["reason"] == share_reason:
-                    # 同一原因（如 EDINET key 未申请）既让财务零行又让占比为
-                    # null：合成一条，别在渲染层把同一件事列两遍。
-                    unavailable[0]["detail"] += (
-                        "；占比同样不可得（同一原因，不把 null 当 0）"
-                    )
-                else:
-                    unavailable.append(_unavailable(
-                        share_reason,
-                        "占比不可得与占比为 0 是两件事：本工具不把 null 当 0",
-                    ))
-            return {
-                "company": {
-                    **_entity_brief(row),
-                    "ticker": meta.get("ticker"),
-                    "region": meta.get("region"),
-                    "segment": meta.get("segment"),
-                    "tier": meta.get("tier"),
-                    # 观测行的 unit 只有 'currency'，币种不在里面：按市场补，
-                    # 否则 A股「元」与美股「美元」会被读成同一量纲。
-                    "currency": _CURRENCY_BY_REGION.get(str(meta.get("region") or "").upper()),
-                },
-                "financials": {
-                    _FINANCIAL_ZH[c]: by_concept.get(c, []) for c in FINANCIAL_CODES
-                },
-                "flower_revenue_share": share,
-                "share_unavailable_reason": reason,
-                "segments": _segment_payload(seg_rows, seg_error, seg_truncated),
-                "artifact": {
-                    "verified": meta.get("verified"),
-                    "lanes": meta.get("lanes"),
-                },
-                "unavailable": unavailable,
-                "as_of": _today(),
-                "notes": [
-                    "合并口径财务：分部口径与合并口径不可相加，分部合计通常小于合并营收",
-                    "segments 块的分部收入由维度抽取单元产出（source_used=sec-xbrl-instance，"
-                    "成员名来自人工审校口径）；其中的占比是**派生值**，带公式与分子分母，"
-                    "分母引用同期合并营收、不作为分部值重复交付",
-                    "花卉占比真源为分部/主营构成披露，未披露或口径不可比的一律 null（不写 0、不入排名）",
-                    "季频：财务数据期间以各点 date 为准，不是本工具的 as_of",
-                ],
-            }
-        except Exception as exc:  # noqa: BLE001
-            return _session_failure(exc)
-        finally:
-            if s is not None:
-                s.close()
-
-    @mcp.tool(annotations=annotations_for("flower_trade"))
-    def flower_trade(
-        flow: str | None = None,
-        hs_code: str | None = None,
-        limit: int = 300,
-    ) -> dict:
-        """Read flower HS6 trade tiers (read-only, annual, USD).
-
-        Three tiers exist and are **never merged** (merging hides the product
-        mix): ``060311`` fresh roses, ``060319`` other fresh cut flowers,
-        ``060120`` bulbs/corms/tubers in growth. ``0602`` live ornamental plants
-        is a different structure and is not part of this surface.
-
-        Export and import are separate flows on purpose: subtracting one from
-        the other mixes FOB and CIF valuation, so the payload reports each flow
-        and never derives a net figure here.
-
-        Args:
-            flow: ``X`` (export) or ``M`` (import); omit for both.
-            hs_code: Optional single tier among the three above.
-            limit: Max rows per tier (default 300, cap 5000).
-
-        Returns:
-            ``{filters, tiers:[{hs_code, label_zh, flow, points}], unavailable,
-            as_of, notes}``.
-        """
-        limit = max(1, min(int(limit), MAX_SERIES_ROWS))
-        f = (flow or "").strip().upper() or None
-        if f not in (None, "X", "M"):
-            return {"error": "bad_flow", "detail": "flow 只能是 X（出口）或 M（进口）"}
-        tiers = [t for t in TRADE_TIERS if not hs_code or t[0] == hs_code.strip()]
-        if not tiers:
-            return {"error": "unknown_hs_code",
-                    "detail": f"未知档位 {hs_code!r}；可用 {[t[0] for t in TRADE_TIERS]}"}
-        flows = [f] if f else ["X", "M"]
-        codes = [f"trade.{'export' if x == 'X' else 'import'}_flow.world" for x in flows]
-        s = None
-        try:
-            s = _session()
-            rows = s.execute(
-                text(
-                    """
-                    SELECT e.code AS hs_code, c.code AS concept_code, c.unit AS concept_unit,
-                           o.date, o.value, o.unit, o.source_used
-                    FROM semantic_observations o
-                    JOIN concepts c ON c.id = o.concept_id
-                    JOIN entities e ON e.id = o.entity_id
-                    WHERE e.entity_type = 'hs_code'
-                      AND e.code = ANY(:hs)
-                      AND c.code = ANY(:concepts)
-                    ORDER BY e.code, c.code, o.date DESC
-                    LIMIT :lim
-                    """
-                ),
-                {"hs": [t[0] for t in tiers], "concepts": codes, "lim": limit},
-            ).mappings().all()
-            by_key: dict[tuple[str, str], list[dict]] = {}
-            for r in rows:
-                fl = "X" if "export" in r["concept_code"] else "M"
-                by_key.setdefault((r["hs_code"], fl), []).append({
-                    "date": r["date"],
-                    "value": _coerce_value(r["value"]),
-                    "unit": r["unit"] or r["concept_unit"],
-                    "source_used": r["source_used"],
-                })
-            labels = dict(TRADE_TIERS)
-            out_tiers = [
-                {"hs_code": code, "label_zh": labels.get(code), "flow": fl,
-                 "points": by_key.get((code, fl), [])}
-                for code, _zh in tiers for fl in flows
-            ]
-            out: dict[str, Any] = {
-                "filters": {"flow": f, "hs_code": hs_code},
-                "tiers": out_tiers,
-                "as_of": _today(),
-                "notes": [
-                    "三档恒不合并：合并会掩盖品类结构",
-                    "出口 FOB 与进口 CIF 存在运保费差，本工具不派生「净出口」",
-                    "只取 partner=world 轴；伙伴国明细需另轮参数化取数，不与世界轴混画",
-                ],
-            }
-            if not rows:
-                out["unavailable"] = [_unavailable(
-                    R_TRADE_NOT_SCHEDULED,
-                    "三档 HS 实体或观测均未入库；这是车道未开，不是贸易为零",
-                )]
-            return out
-        except Exception as exc:  # noqa: BLE001
-            return _session_failure(exc)
-        finally:
-            if s is not None:
-                s.close()
 
 
 def _missing_dates(dates: list[str], max_report: int = 10) -> dict:

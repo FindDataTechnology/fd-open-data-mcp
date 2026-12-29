@@ -101,32 +101,17 @@ def _row(eid, etype, code, name_zh, name_en=None, **meta):
             "name_en": name_en or name_zh, "metadata_json": meta}
 
 
-class _FakeMCP:
-    """镜像 FastMCP.tool(annotations=...) 的装饰语义：注册并返回原函数。"""
-
-    def __init__(self):
-        self.tools = {}
-        self.annotations = {}
-
-    def tool(self, *, annotations=None, **kwargs):
-        def deco(fn):
-            self.tools[fn.__name__] = fn
-            self.annotations[fn.__name__] = annotations
-            return fn
-        return deco
-
-
 def _tools(session):
-    """注册一次，返回 {工具名: 可调用}，并把会话换成替身。"""
-    mcp = _FakeMCP()
-    ft.register_flower_tools(mcp)
-
+    """返回 {工具名: 普通控制面函数}，并把会话换成替身。"""
     class _DB:
         def get_session(self):
             return session
 
     ft.get_database = lambda: _DB()  # type: ignore[assignment]
-    return mcp.tools
+    return {name: getattr(ft, name) for name in (
+        "flower_universe", "flower_price_series", "flower_planted_area",
+        "flower_company_financials", "flower_trade",
+    )}
 
 
 _STOCKS = [
@@ -153,16 +138,14 @@ _COUNTRIES = [
 
 
 # ─── 注解 ───────────────────────────────────────────────────────────────────
-def test_flower_tools_are_read_only():
-    from fd_open_data_mcp.annotations import annotations_for
+def test_flower_tools_are_plain_control_handlers_not_mcp_tools():
+    from fd_open_data_mcp.annotations import TOOL_ANNOTATIONS
+    from fd_open_data_mcp.control_plane import CONTROL_HANDLERS
 
     for name in ("flower_universe", "flower_price_series", "flower_planted_area",
                  "flower_company_financials", "flower_trade"):
-        a = annotations_for(name)
-        assert a["readOnlyHint"] is True, name
-        assert a["destructiveHint"] is False, name
-        assert a["idempotentHint"] is True, name
-        assert a["openWorldHint"] is False, name
+        assert name in CONTROL_HANDLERS, name
+        assert name not in TOOL_ANNOTATIONS, name
 
 
 # ─── flower_universe ────────────────────────────────────────────────────────

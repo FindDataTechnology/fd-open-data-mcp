@@ -1,7 +1,7 @@
-"""Authenticated-crawling identity-pool MCP tools (session-pool, task 4.2).
+"""Authenticated-crawling identity-pool control handlers (session-pool, task 4.2).
 
-Exposes the identity pool (``crawl_identities`` / ``crawl_identity_events``)
-as FastMCP tools, following the ``register_*`` pattern of platform_tools:
+Identity pool (``crawl_identities`` / ``crawl_identity_events``) as plain
+Python control-plane handlers, never registered as MCP tools:
 
 - ``auth_status`` — pool overview: per-source identity counts + the five-state
   status distribution (and the in-flight login-station count,
@@ -25,12 +25,10 @@ from __future__ import annotations
 import datetime as dt
 import logging
 
-from fastmcp import FastMCP
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from fd_open_data_mcp import station_ops
-from fd_open_data_mcp.annotations import annotations_for
 from fd_open_data_mcp.db import get_database
 from fd_open_data_mcp.models import CrawlIdentity, CrawlIdentityEvent
 from fd_open_data_mcp.visibility import snapshot as _snapshot
@@ -158,105 +156,98 @@ def launch_login_station(
                                            "created", "previous_status")}, **out}
 
 
-def register_auth_tools(mcp: FastMCP) -> None:
-    """Attach the identity-pool tools to the given FastMCP instance."""
+def _session() -> Session:
+    return get_database().get_session()
 
-    def _session() -> Session:
-        return get_database().get_session()
+def auth_status(source: str | None = None) -> dict:
+    """Authenticated-crawling identity-pool overview.
 
-    @mcp.tool(annotations=annotations_for("auth_status"))
-    def auth_status(source: str | None = None) -> dict:
-        """Authenticated-crawling identity-pool overview.
+    Per source: identity count, the five-state status distribution
+    (login_required / active / cooldown / banned / retired) and the
+    currently-leased count; plus pool-level totals and the in-flight
+    login-station count (``stations.active`` — launching / waiting for
+    operator; login-station-console). With ``source``: also the detail
+    rows for that source's identities (account, status, automation, last
+    login/success, zero-run streak, lease view) — an unknown source
+    returns zero totals and empty rows, not an error. Read-only.
 
-        Per source: identity count, the five-state status distribution
-        (login_required / active / cooldown / banned / retired) and the
-        currently-leased count; plus pool-level totals and the in-flight
-        login-station count (``stations.active`` — launching / waiting for
-        operator; login-station-console). With ``source``: also the detail
-        rows for that source's identities (account, status, automation, last
-        login/success, zero-run streak, lease view) — an unknown source
-        returns zero totals and empty rows, not an error. Read-only.
+    Args:
+        source: restrict to one source (adds the detail rows).
+    """
+    s = _session()
+    try:
+        out = _snapshot.identity_pool_summary(s, source=source)
+        out["stations"] = station_ops.active_stations_summary(s)
+        return out
+    finally:
+        s.close()
 
-        Args:
-            source: restrict to one source (adds the detail rows).
-        """
-        s = _session()
-        try:
-            out = _snapshot.identity_pool_summary(s, source=source)
-            out["stations"] = station_ops.active_stations_summary(s)
-            return out
-        finally:
-            s.close()
+def auth_events(source: str | None = None, limit: int = 20) -> list[dict]:
+    """Identity event stream (crawl_identity_events), newest first: the
+    login/probe/lease audit trail with the identity (source + account
+    alias) attached. Same projection the Console auth panel renders.
 
-    @mcp.tool(annotations=annotations_for("auth_events"))
-    def auth_events(source: str | None = None, limit: int = 20) -> list[dict]:
-        """Identity event stream (crawl_identity_events), newest first: the
-        login/probe/lease audit trail with the identity (source + account
-        alias) attached. Same projection the Console auth panel renders.
+    Args:
+        source: filter to one source's identities.
+        limit: max rows (default 20, hard cap 200).
+    """
+    s = _session()
+    try:
+        return _snapshot.identity_events(s, source=source, limit=limit)
+    finally:
+        s.close()
 
-        Args:
-            source: filter to one source's identities.
-            limit: max rows (default 20, hard cap 200).
-        """
-        s = _session()
-        try:
-            return _snapshot.identity_events(s, source=source, limit=limit)
-        finally:
-            s.close()
+def auth_request_login(source: str, account_alias: str,
+                       automation: str = "assisted") -> dict:
+    """Register or reset an identity as login_required (the 需登录队列).
 
-    @mcp.tool(annotations=annotations_for("auth_request_login"))
-    def auth_request_login(source: str, account_alias: str,
-                           automation: str = "assisted") -> dict:
-        """Register or reset an identity as login_required (the 需登录队列).
+    Only writes ``crawl_identities`` + a ``note`` identity_event — the
+    login itself happens on the login site (headful, via the observation
+    channel); this tool never executes it. An existing identity is reset
+    (status -> login_required, lease cleared); a new one is registered
+    with the given automation level (auto | assisted).
 
-        Only writes ``crawl_identities`` + a ``note`` identity_event — the
-        login itself happens on the login site (headful, via the observation
-        channel); this tool never executes it. An existing identity is reset
-        (status -> login_required, lease cleared); a new one is registered
-        with the given automation level (auto | assisted).
+    Args:
+        source: the source the identity belongs to.
+        account_alias: the account alias in that source's pool.
+        automation: login unit's declared level (default "assisted").
+    """
+    s = _session()
+    try:
+        return request_identity_login(s, source, account_alias,
+                                      automation=automation,
+                                      requested_by="mcp")
+    finally:
+        s.close()
 
-        Args:
-            source: the source the identity belongs to.
-            account_alias: the account alias in that source's pool.
-            automation: login unit's declared level (default "assisted").
-        """
-        s = _session()
-        try:
-            return request_identity_login(s, source, account_alias,
-                                          automation=automation,
-                                          requested_by="mcp")
-        finally:
-            s.close()
+def auth_launch_login(source: str, account_alias: str,
+                      automation: str = "assisted",
+                      egress_ref: str | None = None) -> dict:
+    """Launch a login station for an identity (login-station-console).
 
-    @mcp.tool(annotations=annotations_for("auth_launch_login"))
-    def auth_launch_login(source: str, account_alias: str,
-                          automation: str = "assisted",
-                          egress_ref: str | None = None) -> dict:
-        """Launch a login station for an identity (login-station-console).
+    Registers/resets the identity as login_required with an egress proxy
+    (auto-assigned, or the operator's explicit ``proxy:<id>``), then
+    launches the station (a headful-browser Job + the panel-gated noVNC
+    observation channel). The login itself happens inside the station: the
+    operator completes slider/captcha in the panel's embedded view at
+    ``vnc_url`` (RELATIVE — open it through the panel with your own
+    credential; no token is embedded and the station is reachable only
+    through the panel). Station status then advances
+    launching -> waiting_operator -> completed; see ``auth_status``.
 
-        Registers/resets the identity as login_required with an egress proxy
-        (auto-assigned, or the operator's explicit ``proxy:<id>``), then
-        launches the station (a headful-browser Job + the panel-gated noVNC
-        observation channel). The login itself happens inside the station: the
-        operator completes slider/captcha in the panel's embedded view at
-        ``vnc_url`` (RELATIVE — open it through the panel with your own
-        credential; no token is embedded and the station is reachable only
-        through the panel). Station status then advances
-        launching -> waiting_operator -> completed; see ``auth_status``.
-
-        Args:
-            source: the source the identity belongs to.
-            account_alias: the account alias in that source's pool.
-            automation: login unit's declared level (default "assisted").
-            egress_ref: optional explicit egress ``proxy:<id>`` (login + crawl
-                both go through it; unknown/retired/other-account refs are
-                refused with status invalid/conflict and no station launches).
-        """
-        s = _session()
-        try:
-            return launch_login_station(s, source, account_alias,
-                                        automation=automation,
-                                        requested_by="mcp",
-                                        egress_ref=egress_ref)
-        finally:
-            s.close()
+    Args:
+        source: the source the identity belongs to.
+        account_alias: the account alias in that source's pool.
+        automation: login unit's declared level (default "assisted").
+        egress_ref: optional explicit egress ``proxy:<id>`` (login + crawl
+            both go through it; unknown/retired/other-account refs are
+            refused with status invalid/conflict and no station launches).
+    """
+    s = _session()
+    try:
+        return launch_login_station(s, source, account_alias,
+                                    automation=automation,
+                                    requested_by="mcp",
+                                    egress_ref=egress_ref)
+    finally:
+        s.close()

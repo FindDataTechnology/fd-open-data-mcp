@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import pytest
 
-from fd_open_data_mcp.annotations import TOOL_ANNOTATIONS
 from fd_open_data_mcp.server import crossborder_merchant_status
 
 
@@ -35,6 +34,11 @@ def test_authorized_flips_same_shape(monkeypatch):
     assert set(r) >= {"status", "platform"}  # 同形：status/platform 键恒在
 
 
-def test_tool_is_declared_read_only():
-    """运行时注解契约：新工具必须在 TOOL_ANNOTATIONS 在册（缺声明即 KeyError）。"""
-    assert TOOL_ANNOTATIONS["crossborder_merchant_status"]["readOnlyHint"] is True
+def test_tool_is_internal_not_mcp_face():
+    """内圈商家授权闸是普通内部函数，不占 MCP live surface。"""
+    import fd_open_data_mcp.server as server
+
+    assert callable(server.crossborder_merchant_status)
+    assert "crossborder_merchant_status" not in {
+        tool.name for tool in __import__("asyncio").run(server.mcp.list_tools())
+    }
