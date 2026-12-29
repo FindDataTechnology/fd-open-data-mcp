@@ -54,8 +54,8 @@ def test_registration_is_face_scoped_at_decoration_time(mcp):
     names = registered_tool_names(mcp)
     assert len(names) == 8
     assert len(mcp.skipped_tool_names) > 0
-    assert "policy_create" in mcp.skipped_tool_names
-    assert "data_flow_create" in mcp.skipped_tool_names
+    assert "import_catalog" in mcp.skipped_tool_names
+    assert "update_concept" in mcp.skipped_tool_names
     assert not (set(mcp.skipped_tool_names) & set(names))
 
 

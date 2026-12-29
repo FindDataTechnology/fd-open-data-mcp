@@ -74,99 +74,21 @@ from fd_open_data_mcp.localnode.rpc import register_tool_rpc_route
 
 register_tool_rpc_route(mcp)
 
-# Attach the crawl-policy control-plane tools (add-fund-crawl-control-center).
-from fd_open_data_mcp.policy_tools import register_policy_tools
-
-register_policy_tools(mcp)
-
-# Attach the crawl-platform control tools (crawl-platform 4.3): platform source
-# inventory / run history + the same trigger/cancel operations the panel exposes.
-from fd_open_data_mcp.platform_tools import register_platform_tools
-
-register_platform_tools(mcp)
-
-# Attach the self-serve crawl-intake tools (self-serve-crawl-intake): owner-scoped
-# submit / list / get of CrawlTasks. Commercial surface (safe by construction:
-# writes only the caller's own task row, safety-gated, never canonical). Actual
-# execution stays on the internal run plane; the control plane is not on the
-# execution critical path.
+# ── Live MCP surface boundary ──────────────────────────────────────────────
+# Only the consumer/local capability families are wired into MCP here:
+#   * `intake_tools` → crawl_request / crawl_request_status (consumer) +
+#     crawl_run_task (local face only, for POST /local/rpc);
+#   * the unified six read tools + capabilities/discover/list/get/read/coverage
+#     are declared in this module and live only on consumer/public faces.
+#
+# Management/control-plane modules (policy, platform, source discovery,
+# data-flow, auth, layers, price supply, coverage, visibility, verticals, …)
+# are NOT MCP tool registrars. They are ordinary Python control service
+# handlers consumed by the console/control API/CLI under the RBAC decision
+# point; the MCP process never imports or registers them as tools.
 from fd_open_data_mcp.intake_tools import register_crawl_intake_tools
 
 register_crawl_intake_tools(mcp)
-
-# Attach the self-serve crawler tools (ai-native-substrate W3): source_probe
-# (one page → structural evidence + suggested extraction spec) and
-# source_request (URL → CrawlTask, cadence as UTC cron). Same commercial owner
-# boundary as crawl_intake; execution happens on the local node (localnode).
-from fd_open_data_mcp.source_tools import register_source_tools
-
-register_source_tools(mcp)
-
-# Attach the source-discovery domain tools (fd-scraw-harness convergence):
-# deterministic state for discoveries / candidates / analyses / manifests +
-# DatasourceManifest validation + registration coverage + draft approval.
-# Ops face (scope data:admin); LLM search/browser stay with the Facet agent.
-from fd_open_data_mcp.source_discovery_tools import register_source_discovery_tools
-
-register_source_discovery_tools(mcp)
-
-# Attach the data-flow steward + notify tools (data-flow-steward-pack): owner-scoped
-# create/update/list/get of long-lived monitored flows + a commercial notify
-# surface (IM/webhook/email). Commercial, safe by construction (owner-scoped).
-from fd_open_data_mcp.dataflow_tools import register_dataflow_tools
-
-register_dataflow_tools(mcp)
-
-# Attach the crawl-visibility tools (add-crawl-visibility): on-demand
-# `crawl_status` snapshot, shared with the scan/digest watcher entrypoints.
-from fd_open_data_mcp.visibility_tools import register_visibility_tools
-
-register_visibility_tools(mcp)
-
-# Attach the coverage-expansion tools (expand-crawl-coverage): read-only
-# `coverage_report` gap inventory, shared with the `coverage` CLI and the
-# digest's coverage section.
-from fd_open_data_mcp.coverage_tools import register_coverage_tools
-
-register_coverage_tools(mcp)
-
-# Attach the price-supply freshness matrix (price-supply-recovery): one
-# read-only table of every declared price source — markets, frequency,
-# watermark, license_state, is_stale — plus one row per price family.
-from fd_open_data_mcp.price_supply_tools import register_price_supply_tools
-
-register_price_supply_tools(mcp)
-
-# Attach the authenticated-crawling identity-pool tools (session-pool 4.2):
-# pool overview / event stream / login-required registration. Reads share the
-# aggregations the Console auth panel renders; the write only records rows —
-# logins happen on the login site.
-from fd_open_data_mcp.auth_tools import register_auth_tools
-
-register_auth_tools(mcp)
-
-# Attach the restaurant-vertical read tools (add-restaurant-vertical 4.5):
-# universe / disclosure events / quarterly financials / macro series / SAMR
-# notices. Read-only; unavailable lanes return an explicit reason instead of
-# an empty series.
-from fd_open_data_mcp.hotel_tools import register_hotel_tools
-from fd_open_data_mcp.restaurant_tools import register_restaurant_tools
-# Attach the flower-vertical read tools (add-flower-vertical 5.6): universe /
-# price series / AIPH planted area / company financials / HS6 trade.
-# 5 个只读工具，不可得车道返回显式原因而不是空序列。
-# 漏这一行会让「工具写了、测试绿、活面没有」——本次就是这样漏的（2026-11-08 查实）。
-from fd_open_data_mcp.flower_tools import register_flower_tools
-
-register_restaurant_tools(mcp)
-register_hotel_tools(mcp)
-register_flower_tools(mcp)
-
-# Attach the data-layers read tools (data-layers-contract v0): concept → QueryEnvelope
-# (dataset_version / as_of / watermark / freshness / rows) + dataset health. Reads the
-# local layered store only (L1 raw → L2 dataset/binding); no network, no crawl trigger.
-from fd_open_data_mcp.layer_tools import register_layer_tools
-
-register_layer_tools(mcp)
 
 
 def _session():

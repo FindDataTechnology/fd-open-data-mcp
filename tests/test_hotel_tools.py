@@ -32,16 +32,17 @@ def test_hotel_tools_are_read_only():
         assert a["openWorldHint"] is False, name
 
 
-def test_hotel_tool_surface_is_registered_on_server():
-    """server.py 必须真的把这些工具挂上去 —— 实现了但没挂等于没上牌。"""
+def test_hotel_tool_surface_is_not_registered_on_mcp_server():
+    """酒店垂类已退出 MCP live surface；领域实现留在 hotel_tools，不再由 server.py 挂成 MCP 工具。"""
     from pathlib import Path
 
-    src = (Path(__file__).resolve().parents[1] / "fd_open_data_mcp"
-           / "server.py").read_text(encoding="utf-8")
-    assert "register_hotel_tools" in src
-    assert "register_hotel_tools(mcp)" in src
-    # 酒店工具定义不得直接写进 server.py（与 restaurant/flower 同规矩：模块注册）
+    root = Path(__file__).resolve().parents[1]
+    src = (root / "fd_open_data_mcp" / "server.py").read_text(encoding="utf-8")
+    assert "register_hotel_tools" not in src
+    # 酒店工具定义不得直接写进 server.py
     assert "def hotel_universe" not in src
+    mod = (root / "fd_open_data_mcp" / "hotel_tools.py").read_text(encoding="utf-8")
+    assert "def register_hotel_tools(" in mod
 
 
 class _FakeResult:

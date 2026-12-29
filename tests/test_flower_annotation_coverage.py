@@ -106,15 +106,12 @@ def test_ledger_covers_each_flower_tool_at_least_once():
     assert covered == expected, f"未被不可得声明覆盖的工具：{sorted(expected - covered)}"
 
 
-def test_flower_tools_are_registered_on_the_server_module():
-    """`server.py` 必须 import 并调用 register_flower_tools。
-
-    2026-11-08 实测缺陷：五个工具、契约测试、注释全部就绪，但 `server.py` 只
-    import 了 hotel_tools / restaurant_tools —— 花卉五工具**从未注册**，
-    活面 82 张牌里零命中。本地 `list_tools()` 82→87 就是补这一行的效果。
-    """
+def test_flower_tools_are_not_registered_on_the_mcp_server():
+    """花卉垂类已退出 MCP live surface；领域实现留在 flower_tools，不再由 server.py 挂成 MCP 工具。"""
     from pathlib import Path
-    src = (Path(__file__).resolve().parents[1]
-           / "fd_open_data_mcp" / "server.py").read_text(encoding="utf-8")
-    assert "from fd_open_data_mcp.flower_tools import register_flower_tools" in src
-    assert "register_flower_tools(mcp)" in src
+    root = Path(__file__).resolve().parents[1]
+    src = (root / "fd_open_data_mcp" / "server.py").read_text(encoding="utf-8")
+    assert "from fd_open_data_mcp.flower_tools import register_flower_tools" not in src
+    assert "register_flower_tools(mcp)" not in src
+    mod = (root / "fd_open_data_mcp" / "flower_tools.py").read_text(encoding="utf-8")
+    assert "def register_flower_tools(" in mod
