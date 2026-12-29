@@ -328,7 +328,7 @@ def test_tool_is_registered_and_annotated_read_only():
 def test_tool_returns_the_matrix_from_the_live_session(session):
     from fd_open_data_mcp.server import mcp
 
-    _seed_index_close(session, "000300", "2026-12-24", "3902.8", DEFAULT_SOURCE_ID)
+    _seed_index_close(session, "000300", dt.date.today().isoformat(), "3902.8", DEFAULT_SOURCE_ID)
     payload = _unwrap(asyncio.run(mcp.call_tool("price_supply_matrix", {"stale_after_trading_days": 2})))
     assert payload["schema"] == SCHEMA
     by_id = {r["source_id"]: r for r in payload["sources"]}

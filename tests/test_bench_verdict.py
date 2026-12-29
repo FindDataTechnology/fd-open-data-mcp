@@ -7,7 +7,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 
@@ -41,25 +41,30 @@ from fd_open_data_mcp.layers.query import query_concept
 from fd_open_data_mcp.layers.stores import BindingStore, DatasetStore, RawStore
 
 # ── 夹具：一份通过质量门的 dataset（与 tests/test_data_layers.py 的 seed 同形）──
+# 日期按运行当天生成，避免 freshness 断言随墙上时钟漂移。
 
-SAMPLE_ARTICLE = """<html><head>
-<meta name="ArticleTitle" content="云南昆明斗南花卉市场2026年12月24日花卉价格信息">
-<meta name="PubDate" content="2026-12-25 10:00">
+
+def _article_for(day: date) -> tuple[str, dict]:
+    day_cn = f"{day.year}年{day.month}月{day.day}日"
+    pub = (day + timedelta(days=1)).isoformat()
+    article = f"""<html><head>
+<meta name="ArticleTitle" content="云南昆明斗南花卉市场{day_cn}花卉价格信息">
+<meta name="PubDate" content="{pub} 10:00">
 </head><body>
 <table>
-<tr><td colspan="5">2026年12月24日 斗南花卉市场价格行情</td></tr>
+<tr><td colspan="5">{day_cn} 斗南花卉市场价格行情</td></tr>
 <tr><th>品名</th><th>计量单位</th><th>最高价</th><th>最低价</th><th>均价</th></tr>
 <tr><td>金鱼草</td><td>元/枝</td><td>1.15</td><td>0.94</td><td>1.05</td></tr>
 <tr><td>红玫瑰（单头）</td><td>元/枝</td><td>0.35</td><td>-</td><td>0.27</td></tr>
 <tr><td>洋桔梗</td><td>元/扎</td><td>18.00</td><td>9.00</td><td>13.5</td></tr>
 </table>
 </body></html>"""
-
-META = {
-    "url": "https://nyncj.km.gov.cn/c/2026-12-25/9001.shtml",
-    "title": "斗南花卉市场2026年12月24日花卉价格信息",
-    "publish_date": "2026-12-25",
-}
+    meta = {
+        "url": f"https://nyncj.km.gov.cn/c/{pub}/9001.shtml",
+        "title": f"斗南花卉市场{day_cn}花卉价格信息",
+        "publish_date": pub,
+    }
+    return article, meta
 
 
 def _seed(root):
@@ -67,17 +72,21 @@ def _seed(root):
     ds = DatasetStore(root)
     spec = flower_spec()
     ds.save_spec(spec)
+    today = date.today()
+    day = today - timedelta(days=1)
+    article, meta = _article_for(day)
     body = b"<html>raw article bytes</html>"
+    stamp = f"{today.isoformat()}T01:55:00Z"
     cap = make_capture(
-        source_id="dounan-flower-price", run_id="run_test", url=META["url"],
-        fetched_at="2026-12-26T01:55:00Z", http_status=200,
+        source_id="dounan-flower-price", run_id="run_test", url=meta["url"],
+        fetched_at=stamp, http_status=200,
         content_type="text/html; charset=utf-8", raw=body, encoding="utf-8",
     )
     raw.put_bytes(body)
     raw.put_capture(cap)
-    rows = parse_article(SAMPLE_ARTICLE, META)
+    rows = parse_article(article, meta)
     ver = ds.build_and_save(spec, rows, capture_ids=[cap.capture_id],
-                            built_at="2026-12-26T02:00:00Z")
+                            built_at=f"{today.isoformat()}T02:00:00Z")
     return raw, ds, cap, ver
 
 
@@ -318,17 +327,17 @@ def test_query_envelope_carries_trust_and_health_carries_verdict(tmp_path):
                           confidence=1.0, provenance="pilot-hand", reviewed=True))
 
     env = query_concept("price.avg", dataset_store=ds, binding_store=bs, raw_store=raw,
-                        today=date(2026, 12, 26))
+                        today=date.today())
     assert env["trust"]["verdict"] == "unverified"  # 没判定 → 不假装可信
 
-    health = health_one(ds, raw, DATASET_ID, date(2026, 12, 26))
+    health = health_one(ds, raw, DATASET_ID, date.today())
     assert health["freshness"]["state"] == "fresh"
     res = record_verdict(health, ledger=VerdictLedger(root=root), report=False)
     assert res["verdict"]["outcome"] == "pass"
     assert res["delivery"] == {"reported": False, "reason": "report_disabled"}
 
     env2 = query_concept("price.avg", dataset_store=ds, binding_store=bs, raw_store=raw,
-                         today=date(2026, 12, 26))
+                         today=date.today())
     assert env2["trust"]["verdict"] == "pass"
     assert env2["trust"]["evaluated_version"] == ver.version
     assert env2["trust"]["criteria"]["failed"] == []
