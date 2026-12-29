@@ -158,11 +158,14 @@ def register_crawl_intake_tools(mcp: FastMCP) -> None:
                 return {"status": "rejected", "reason": f"extraction: {exc}", "probe": probe_summary}
         s = _session()
         try:
-            snap = submit_crawl_task(
-                s, owner_kind=owner[0], owner_id=owner[1],
-                target_spec={"url_template": final_url} if final_url else {},
-                extraction_spec=spec, cadence=normalized_cadence, source=source,
-                label=label or (probe_summary or {}).get("title"))
+            try:
+                snap = submit_crawl_task(
+                    s, owner_kind=owner[0], owner_id=owner[1],
+                    target_spec={"url_template": final_url} if final_url else {},
+                    extraction_spec=spec, cadence=normalized_cadence, source=source,
+                    label=label or (probe_summary or {}).get("title"))
+            except PermissionError as exc:
+                return {"error": "crawl_request_rejected", "detail": str(exc)}
             s.commit()
         finally:
             s.close()

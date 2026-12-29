@@ -48,7 +48,19 @@ crawl_request(target_url="https://example.com/data", cadence="daily")
 
 ## 云端执行
 
-`CrawlTask` 由云端采集运行器按 UTC 排期消费，结果写回任务 custody。
+`CrawlTask` 由云平台托管的采集运行器消费：`fd-open-data-crawl-runner`
+（同一镜像、独立 Deployment）常驻执行
+
+```
+python -m fd_open_data_mcp.localnode run-due --watch --interval-seconds 15 --root /tmp/fd-node
+```
+
+每 15 秒扫一次所有 owner 的到期任务（一次性 `submitted` 与周期任务均覆盖），
+执行「安全闸 → 抓取抽取 → 写入任务 custody → 落 `crawl_result_rows`」并把任务
+状态写成 `delivered` / `failed`。用户无需本机在线，`crawl_request_status` 会
+直接返回交付结果。云端部署需开启 `FD_MCP_B_TIER_ENABLED=all`（否则新申请会被
+`b_tier_disabled` 拒绝）。
+
 本地节点仍可用 `ops` face 的 `crawl_run_task(owner_kind, owner_id, task_id)`
 通过 `POST /local/rpc` 做确定性执行（见 `docs/local-node.md`）；消费者面不再
 暴露该执行工具。

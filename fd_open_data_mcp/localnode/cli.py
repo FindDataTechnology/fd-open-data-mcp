@@ -7,6 +7,7 @@
     schedule       把自己名下 CrawlTask 的排期翻成人话（UTC + 本地）
     render-cards   把周期任务渲染成 facet run-card/1（<root>/work/cards/*.json）
     run-due        执行所有到期任务（dry-run 只列不跑），写 runs.jsonl 账本
+                   --watch 常驻轮询（云平台托管 runner 用）
 """
 from __future__ import annotations
 
@@ -103,12 +104,36 @@ def _cmd_render_cards(args) -> int:
     return 0
 
 
+def _print_run_due_cycle(out: dict) -> None:
+    extra = f"  error={out['error']}" if out.get("error") else ""
+    print(f"[{out['now']}] 到期 {out['due_count']} 条  执行 {len(out['executed'])} 条{extra}", flush=True)
+    for rec in out.get("executed") or []:
+        print(f"  执行 #{rec['task_id']} → {rec['status']}"
+              f"{' outcome=' + rec['outcome'] if rec.get('outcome') else ''}"
+              f"{' reason=' + str(rec['reason']) if rec.get('reason') else ''}"
+              f"  下一窗口 UTC {rec.get('next_run_utc') or '-'}", flush=True)
+
+
 def _cmd_run_due(args) -> int:
+    kwargs = dict(
+        now=args.now, owner_kind=args.owner_kind, owner_id=args.owner_id,
+        root=args.root, dry_run=args.dry_run, tz=args.tz)
+    if getattr(args, "watch", False):
+        def _on_cycle(out):
+            if args.json:
+                print(json.dumps(out, ensure_ascii=False, default=str), flush=True)
+            else:
+                _print_run_due_cycle(out)
+        try:
+            runner.run_forever(
+                _session, interval_seconds=max(1, int(args.interval_seconds)),
+                on_cycle=_on_cycle, **kwargs)
+        except KeyboardInterrupt:
+            return 0
+        return 0
     s = _session()
     try:
-        out = runner.run_due(
-            s, now=args.now, owner_kind=args.owner_kind, owner_id=args.owner_id,
-            root=args.root, dry_run=args.dry_run, tz=args.tz)
+        out = runner.run_due(s, **kwargs)
     finally:
         s.close()
     if args.json:
@@ -245,6 +270,10 @@ def build_parser() -> argparse.ArgumentParser:
     _add_scope_args(p_due)
     p_due.add_argument("--dry-run", action="store_true")
     p_due.add_argument("--json", action="store_true")
+    p_due.add_argument("--watch", action="store_true",
+                       help="常驻轮询执行（云平台托管 runner 用）")
+    p_due.add_argument("--interval-seconds", type=int, default=15,
+                       help="--watch 的轮询间隔秒数（默认 15）")
     p_due.set_defaults(func=_cmd_run_due)
     return parser
 

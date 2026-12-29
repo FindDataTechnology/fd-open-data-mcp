@@ -285,3 +285,12 @@ def test_init_local_node_is_idempotent_and_cli_init_runs(tmp_path):
     assert N.load_node(tmp_path / "node2")["node_id"] == "cli-node"
     assert cli_main(["show", "--root", str(tmp_path / "node2")]) == 0
     assert cli_main(["show", "--root", str(tmp_path / "missing")]) == 1
+
+
+def test_run_due_cli_accepts_watch_interval():
+    from fd_open_data_mcp.localnode import cli
+
+    args = cli.build_parser().parse_args(
+        ["run-due", "--watch", "--interval-seconds", "7", "--root", "/tmp/node"])
+    assert args.watch is True and args.interval_seconds == 7
+    assert args.command == "run-due"

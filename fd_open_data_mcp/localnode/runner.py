@@ -246,3 +246,55 @@ def run_due(session, *, now=None, owner_kind: str | None = None,
         "dry_run": bool(dry_run),
         "ledger": str(runs_ledger_path(root)),
     }
+
+
+def run_forever(session_factory, *, interval_seconds: int = 15,
+                max_cycles: int | None = None, stop_event=None,
+                sleep=None, on_cycle=None, **run_due_kwargs) -> dict:
+    """常驻轮询模式：每个周期新建独立 session 调 ``run_due``。
+
+    供云平台托管 runner（K8s Deployment）使用：进程不依赖用户本机；
+    单周期异常不会打断循环，下一周期继续扫到期任务。``max_cycles`` /
+    ``sleep`` / ``stop_event`` 仅用于测试与优雅停机。
+    """
+    if sleep is None:
+        sleep = time.sleep
+    cycles = 0
+    total_executed = 0
+    last_error = None
+    while max_cycles is None or cycles < max_cycles:
+        if stop_event is not None and stop_event.is_set():
+            break
+        cycles += 1
+        session = session_factory()
+        try:
+            out = run_due(session, **run_due_kwargs)
+            last_error = None
+        except Exception as exc:  # noqa: BLE001 — 常驻循环不能因单周期异常退出
+            try:
+                session.rollback()
+            except Exception:  # noqa: BLE001
+                pass
+            last_error = f"{type(exc).__name__}: {exc}"
+            out = {
+                "now": _iso_z(datetime.now(timezone.utc)),
+                "due_count": 0,
+                "due": [],
+                "executed": [],
+                "dry_run": bool(run_due_kwargs.get("dry_run")),
+                "ledger": str(runs_ledger_path(run_due_kwargs.get("root"))),
+                "error": last_error,
+            }
+        finally:
+            session.close()
+        total_executed += len(out.get("executed") or [])
+        if on_cycle is not None:
+            on_cycle(out)
+        if max_cycles is not None and cycles >= max_cycles:
+            break
+        if stop_event is not None:
+            if stop_event.wait(interval_seconds):
+                break
+        else:
+            sleep(interval_seconds)
+    return {"cycles": cycles, "executed": total_executed, "last_error": last_error}
