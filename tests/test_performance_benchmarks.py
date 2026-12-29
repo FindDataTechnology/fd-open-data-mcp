@@ -1,7 +1,7 @@
 """
 Performance benchmarks for graph search and semantic search.
 
-这些基准连**真实** Postgres（DSN 里还是字面量口令占位）并加载真实嵌入模型，两者都
+这些基准连**真实**本机共享 Postgres（默认 5432）并加载真实嵌入模型，两者都
 不是离线/CI 环境具备的条件；模型首次加载要下载权重，下载被阻断时会**永久挂住**
 而不是失败（`get_model()` 没有超时）。按 marker 的既定语义整文件标 `network`。
 """
@@ -23,7 +23,7 @@ class TestGraphPerformance:
         import os
         database_url = os.environ.get(
             "FD_OPEN_DATA_MCP_DATABASE_URL",
-            "postgresql://fd:FD_PG_PASSWORD@127.0.0.1:30432/fd_open_data"
+            "postgresql://fd@127.0.0.1:5432/fd_open_data"
         )
         return EntityGraphManager(database_url=database_url, cache_ttl=300)
 
@@ -131,7 +131,7 @@ class TestSemanticSearchPerformance:
         import os
         database_url = os.environ.get(
             "FD_OPEN_DATA_MCP_DATABASE_URL",
-            "postgresql://fd:FD_PG_PASSWORD@127.0.0.1:30432/fd_open_data"
+            "postgresql://fd@127.0.0.1:5432/fd_open_data"
         )
         return EntitySemanticSearch(database_url=database_url)
 

@@ -2,16 +2,27 @@
 Test script for entity sync engine.
 """
 import os
+
+import pytest
+
 from fd_open_data_mcp.sync.engine import EntitySyncEngine
 
+# Legacy manual script: reads the old `entity_sources` config table, which is not
+# part of the current schema baseline. Sync-engine coverage lives in
+# tests/test_sqlite_compatibility.py.
+@pytest.mark.skip(
+    reason="legacy manual script depends on removed entity_sources table; "
+           "sync engine is covered by tests/test_sqlite_compatibility.py"
+)
 def test_sync():
     """Test the sync engine with a single entity type."""
     print("Testing entity sync engine...")
 
-    # Use the same database URL as the migration script
+    # Point at the local shared PostgreSQL (5432) unless a deployment DSN is supplied.
+    # 30432 was the legacy SSH-tunnel port for the old remote database.
     database_url = os.environ.get(
         "FD_OPEN_DATA_MCP_DATABASE_URL",
-        "postgresql://fd:FD_PG_PASSWORD@127.0.0.1:30432/fd_open_data"
+        "postgresql://fd@127.0.0.1:5432/fd_open_data",
     )
 
     engine = EntitySyncEngine(database_url=database_url)
