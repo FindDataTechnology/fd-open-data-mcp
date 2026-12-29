@@ -1,11 +1,11 @@
-"""Auth identity-pool MCP tool tests (session-pool 4.2).
+"""Auth identity-pool internal tool tests (session-pool 4.2).
 
-Follows the call pattern of test_platform_tools: tools are invoked on the
-global FastMCP instance over the per-test sqlite fixture. Covers the read
-surfaces (auth_status overview + per-source detail, auth_events stream) and
-the one write — auth_request_login registers/resets an identity to
-login_required and only writes rows (a note event lands, no login is
-performed, no other column is clobbered).
+The auth tools are internal control-plane handlers, not MCP-face tools. Tests
+invoke the captured implementation directly over the per-test sqlite fixture:
+auth_status overview + per-source detail, auth_events stream, and the one
+write — auth_request_login registers/resets an identity to login_required and
+only writes rows (a note event lands, no login is performed, no other column is
+clobbered).
 """
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ import datetime as dt
 
 import pytest
 
-from _tool_support import server_face
+from _tool_support import internal_tool
 from fd_open_data_mcp.db import get_database
 from fd_open_data_mcp.models import CrawlIdentity, CrawlIdentityEvent
 
@@ -22,25 +22,8 @@ NOW = dt.datetime.utcnow()
 BASE = NOW - dt.timedelta(days=7)
 
 
-@pytest.fixture(autouse=True, scope="module")
-def _ops_face_module():
-    with server_face("ops"):
-        yield
-
-
-def _unwrap(result):
-    """fastmcp ToolResult — structured_content wraps the value as {'result': …}."""
-    sc = getattr(result, "structured_content", None)
-    if sc is not None:
-        return sc.get("result", sc)
-    if isinstance(result, tuple):
-        return result[1]
-    return getattr(result, "data", result)
-
-
 def _call(name, args):
-    from fd_open_data_mcp.server import mcp
-    return _unwrap(asyncio.run(mcp.call_tool(name, args)))
+    return internal_tool(name)(**(args or {}))
 
 
 def _tools():
@@ -76,10 +59,10 @@ def _event(identity_id, kind, detail=None, lease_token=None,
 
 
 # ── registration ─────────────────────────────────────────────────────────────
-def test_auth_tools_registered():
+def test_auth_tools_are_internal_not_mcp_tools():
     tools = _tools()
-    for name in ("auth_status", "auth_events", "auth_request_login"):
-        assert name in tools
+    for name in ("auth_status", "auth_events", "auth_request_login", "auth_launch_login"):
+        assert name not in tools
 
 
 # ── auth_status ──────────────────────────────────────────────────────────────

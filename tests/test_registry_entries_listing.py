@@ -244,7 +244,7 @@ def test_legacy_tool_is_not_registered_on_any_face():
     """
     from _tool_support import server_face
 
-    for face in ("consumer", "ops"):
+    for face in ("consumer", "public", "local"):
         with server_face(face) as srv:
             names = {t.name for t in asyncio.run(srv.mcp.list_tools())}
         assert "list_registry_entries" not in names

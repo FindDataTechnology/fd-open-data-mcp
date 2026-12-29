@@ -113,9 +113,10 @@ fd-open-data-mcp serve          # FastMCP，stdio 传输
 ```
 
 **默认 consumer 面 `tools/list` = 8 个工具**。注册按 face 隔离：`FaceScopedFastMCP`
-在装饰阶段只把当前 face 声明的工具交给 FastMCP——consumer 8、public 6、ops 65
-（并集 73 = live manifest）；47 个历史兼容处理函数不会注册成 MCP 工具。
-未设置 `FD_OPEN_DATA_FACE` 时默认就是 `consumer`。
+在装饰阶段只把当前 face 声明的工具交给 FastMCP——consumer 8、public 6、local 1
+（并集 9 = live manifest）；管理/控制面实现（目录导入、策略/scope/auth、源发现、
+数据集 layers、价格供给、平台控制等）保留为 panel/CLI 调用的内部 Python API，
+不注册为 MCP 工具；历史兼容处理函数同样不会注册。未设置 `FD_OPEN_DATA_FACE` 时默认就是 `consumer`。
 
 | 工具 | scope | 作用 |
 |------|-------|------|
@@ -131,15 +132,15 @@ fd-open-data-mcp serve          # FastMCP，stdio 传输
 face（`FD_OPEN_DATA_FACE`）：
 
 - `consumer`（默认）——以上 8 个工具；登录委托 grant 会自动把 `grant.sub` 作为申请 owner。
-- `public`——只有六个读工具，并启用数据范围闸（仅 verified、非废弃概念）；云采集与运维工具不可见。
-- `ops`——内部运维/控制面 + 本地执行（65 个工具），不面向消费者 MCP。
+- `public`——只有六个读工具，并启用数据范围闸（仅 verified、非废弃概念）；云采集与管理工具不可见。
+- `local`——只有本地节点执行钩子 `crawl_run_task`（供 `POST /local/rpc` 使用，该服务需设 `FD_OPEN_DATA_FACE=local`），不面向消费者 MCP。
 
 旧工具名（`ai_search`、`semantic_search*`、`list_concepts`、`read_series`、`hotel_*`、
 `restaurant_*`、`flower_*`、`source_probe`、`source_request`、`crawl_tasks`、
 `data_flow_*` 等）已从所有 MCP face 退役：已从 `tool-surface.json` / `tool-scopes.json`
 移除（`data:flow:write` scope 一并退役），启动时不再注册。底层 Python 读取函数在统一
 面复用处保留为内部 helper，`tool_migrations.py` 保留旧名→新名迁移说明；`crawl_run_task`
-只在 `ops` 面供本地节点执行器使用。
+只在 `local` 面供本地节点执行器使用。
 
 ## 指标目录扩容与读取边界
 

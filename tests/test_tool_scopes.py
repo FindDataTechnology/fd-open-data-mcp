@@ -1,11 +1,12 @@
-"""Per-tool scope map + ops face (ai-native-substrate W0).
+"""Per-tool scope map + face declarations (consumer / public / local).
 
 四条不变量，每一条对应一种会静默出错的漂移：
 
 1. 生成器与产物同步：`scripts/gen_tool_scopes.py --check` 必须绿（手改 manifest
    不同步工具表 = 运行时拿到旧 scope）。
 2. 每个 manifest 工具恰好一个已知 scope；词表外/漏配即红。
-3. 面与 scope 互相对齐：consumer 面不含 `data:admin`；ops 面 == internal 组（控制面 + 本地执行）；历史兼容组已从 manifest 删除，不注册任何面。
+3. 面与 scope 互相对齐：live 面只有 consumer 8（统一六读 + 云采集申请）、
+   public 6（只读子集）、local 1（仅 crawl_run_task）；管理/控制面函数不是 MCP 工具。
 4. 随包 `tool-scopes.json` 与仓根 manifest 一致（wheel 里读它做 authz，不能漂）。
 """
 
@@ -16,10 +17,12 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 from fd_open_data_mcp import public_face
 from fd_open_data_mcp.public_face import (
     DEFAULT_CONSUMER_DECLARATION,
-    DEFAULT_OPS_DECLARATION,
+    DEFAULT_LOCAL_DECLARATION,
     declared_tool_names,
     load_public_declaration,
     registered_tool_names,
@@ -36,7 +39,7 @@ AGENT_SCOPES = {"data:read", "data:crawl:request"}
 
 
 def _manifest_tools() -> dict[str, str]:
-    """Tool -> declared level (commercial/internal) for the 73 live tools."""
+    """Tool -> declared level (commercial/internal) for the 9 live tools."""
     out: dict[str, str] = {}
     for g in MANIFEST["tool_groups"]:
         for t in g["tools"]:
@@ -50,7 +53,7 @@ def test_manifest_has_no_retired_compatibility_groups():
         if g.get("compatibility") or str(g.get("group", "")).startswith("legacy_")
     ]
     assert not banned, f"历史兼容组应已删除：{banned}"
-    assert len(_manifest_tools()) == 73
+    assert len(_manifest_tools()) == 9
 
 
 def test_generated_files_are_in_sync():
@@ -73,14 +76,11 @@ def test_every_tool_has_exactly_one_known_scope():
     )
     unknown = {t: s for t, s in scopes.items() if s not in vocab}
     assert not unknown, f"scope 不在词表里：{unknown}"
-    # 级别 ↔ scope 的一致性：internal 必须 admin（本地执行例外见单独断言）；
+    # 级别 ↔ scope 一致性：唯一的 internal live 工具是本地执行钩子（admin）；
     # commercial 只能拿 agent scope。
     for t, level in tools.items():
         if level == "internal":
-            if t == "crawl_run_task":
-                assert scopes[t] == "data:crawl:request"
-            else:
-                assert scopes[t] == ADMIN, f"{t} 是 internal 组却拿到 {scopes[t]}"
+            assert t == "crawl_run_task" and scopes[t] == ADMIN, f"{t} 是 internal 工具却拿到 {scopes[t]}"
         elif level == "commercial":
             assert scopes[t] in AGENT_SCOPES, f"{t} 是 commercial 组却拿到 {scopes[t]}"
         else:
@@ -101,21 +101,26 @@ def test_consumer_face_carries_no_admin_tool():
     assert not bad, f"consumer 面出现 data:admin 工具：{bad}"
 
 
-def test_ops_face_is_exactly_the_internal_set():
-    doc = load_public_declaration(DEFAULT_OPS_DECLARATION)
-    ops = set(declared_tool_names(doc))
+def test_local_face_is_only_the_local_execution_hook():
+    doc = load_public_declaration(DEFAULT_LOCAL_DECLARATION)
+    local = set(declared_tool_names(doc))
     internal = {t for t, level in _manifest_tools().items() if level == "internal"}
-    assert ops == internal, (
-        f"ops 面与 internal 集不一致：多 {sorted(ops - internal)}，漏 {sorted(internal - ops)}"
-    )
-    assert "crawl_run_task" in ops
+    assert local == internal == {"crawl_run_task"}
+    management = {
+        "policy_create", "import_catalog", "platform_trigger", "scope_create",
+        "auth_request_login", "dataset_query", "source_manifest_decide",
+        "price_supply_matrix",
+    }
+    assert not (management & local)
+    assert not (management & set(_manifest_tools()))
 
 
 def test_faces_register_only_their_declared_tools():
     """Reload the server under each face and verify the live provider set.
 
     The proxy registers tools at decoration time, so consumer=8, public=6,
-    ops=65. There is no post-registration trimming and no hidden legacy tier.
+    local=1 (crawl_run_task). There is no post-registration trimming and no
+    hidden legacy tier.
     """
     import importlib
     import os
@@ -125,18 +130,18 @@ def test_faces_register_only_their_declared_tools():
     docs = {
         "consumer": set(declared_tool_names(load_public_declaration(DEFAULT_CONSUMER_DECLARATION))),
         "public": set(declared_tool_names(load_public_declaration())),
-        "ops": set(declared_tool_names(load_public_declaration(DEFAULT_OPS_DECLARATION))),
+        "local": set(declared_tool_names(load_public_declaration(DEFAULT_LOCAL_DECLARATION))),
     }
     assert len(docs["consumer"]) == 8
     assert len(docs["public"]) == 6
-    assert len(docs["ops"]) == 65
+    assert len(docs["local"]) == 1
     assert docs["public"] <= docs["consumer"]
-    assert not (docs["consumer"] & docs["ops"])
-    assert docs["consumer"] | docs["ops"] == set(_manifest_tools())
+    assert not (docs["consumer"] & docs["local"])
+    assert docs["consumer"] | docs["local"] == set(_manifest_tools())
 
     original = os.environ.get(public_face.FACE_ENV)
     try:
-        for face in ("consumer", "public", "ops"):
+        for face in ("consumer", "public", "local"):
             os.environ[public_face.FACE_ENV] = face
             m = importlib.reload(server_module).mcp
             live = set(registered_tool_names(m))
@@ -171,4 +176,6 @@ def test_faces_register_only_their_declared_tools():
             os.environ[public_face.FACE_ENV] = original
         importlib.reload(server_module)
 
-    assert public_face.resolve_face("ops") == "ops"
+    assert public_face.resolve_face("local") == "local"
+    with pytest.raises(public_face.FaceConfigError):
+        public_face.resolve_face("ops")

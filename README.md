@@ -137,9 +137,12 @@ fd-open-data-mcp serve          # FastMCP, stdio transport
 
 **Consumer `tools/list` = 8 tools (default face)**. Registration is face-scoped:
 `FaceScopedFastMCP` forwards only the active face's declared tools to FastMCP at
-decoration time — consumer registers 8, public 6, ops 65 (union 73 = live
-manifest). The 47 retired compatibility handlers are never registered as MCP
-tools; unset `FD_OPEN_DATA_FACE` means `consumer`.
+decoration time — consumer registers 8, public 6, local 1 (union 9 = live
+manifest). Management/control-plane handlers (directory import, policy/scope/auth,
+source discovery, dataset layers, price supply, platform control, …) are internal
+Python APIs called by the panel/CLI and are **not** MCP tools. Retired
+compatibility handlers are never registered either; unset `FD_OPEN_DATA_FACE`
+means `consumer`.
 
 | Tool | Scope | What it does |
 |------|-------|--------------|
@@ -157,9 +160,10 @@ Faces (`FD_OPEN_DATA_FACE`):
 - `consumer` (default) — the 8 tools above; login grants make `grant.sub` the
   request owner automatically.
 - `public` — only the six read tools, with the data-range guard (verified,
-  non-deprecated concepts only). No crawl request, no ops tools.
-- `ops` — internal control-plane + local-execution handlers (65 tools) for
-  operators; not exposed through the consumer MCP.
+  non-deprecated concepts only). No crawl request, no management tools.
+- `local` — only the local-node execution hook `crawl_run_task` used by
+  `POST /local/rpc` (requires `FD_OPEN_DATA_FACE=local` on that server); not
+  exposed through the consumer MCP.
 
 Legacy names (`ai_search`, `semantic_search*`, `list_concepts`, `read_series`,
 `hotel_*`, `restaurant_*`, `flower_*`, `source_probe`, `source_request`,
@@ -168,7 +172,7 @@ removed from `tool-surface.json` / `tool-scopes.json` (the `data:flow:write`
 scope is gone too) and are never registered at startup. Their Python readers
 remain internal helpers where unified surfaces reuse them, and
 `tool_migrations.py` keeps the old→unified name map for documentation. The
-`crawl_run_task` local-execution tool lives only on the `ops` face.
+`crawl_run_task` local-execution tool lives only on the `local` face.
 
 ## Catalog expansion and the read boundary
 

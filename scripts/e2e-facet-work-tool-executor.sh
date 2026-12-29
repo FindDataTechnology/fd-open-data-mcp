@@ -32,6 +32,7 @@ export FD_TEAM_STORE_DIR="$TMP/team"
 export FD_MCP_B_TIER_ENABLED="all"
 export MCP_BEARER_TOKEN="e2e-token"
 export SERVE_PANEL=0
+export FD_OPEN_DATA_FACE=local   # /local/rpc needs crawl_run_task, which lives only on the local face
 
 cd "$REPO"
 $PY - "$TARGET_URL" "$EXTRACT_NAME" "$EXTRACT_SELECTOR" > "$TMP/bootstrap.json" <<'EOF'

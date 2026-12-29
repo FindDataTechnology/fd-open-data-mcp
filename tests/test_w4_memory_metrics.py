@@ -217,22 +217,15 @@ def test_convention_record_tool_roundtrip(tmp_path, monkeypatch):
     monkeypatch.setenv("FD_CONVENTIONS_LEDGER", str(tmp_path / "conventions.jsonl"))
     monkeypatch.delenv("FD_MEMORY_URL", raising=False)
     monkeypatch.delenv("FD_MEMORY_TOKEN", raising=False)
-    from _tool_support import server_face
+    from _tool_support import internal_tool
 
-    with server_face("ops") as srv:
-        mcp = srv.mcp
-        res = asyncio.run(mcp.call_tool("convention_record", {
-            "concept": "price.avg", "note": "均价取均价列", "source_ref": "doc:1"}))
-        sc = getattr(res, "structured_content", None)
-        out = sc.get("result", sc) if sc is not None else getattr(res, "data", res)
-        assert out["record"]["kind"] == "note" and out["record"]["memory"]["ok"] is False
-        assert out["conventions"][0]["concept"] == "price.avg"
-        # 重放幂等
-        res2 = asyncio.run(mcp.call_tool("convention_record", {
-            "concept": "price.avg", "note": "均价取均价列", "source_ref": "doc:1"}))
-        sc2 = getattr(res2, "structured_content", None)
-        out2 = sc2.get("result", sc2) if sc2 is not None else getattr(res2, "data", res2)
-        assert out2["record"].get("unchanged") is True
+    convention_record = internal_tool("convention_record")
+    out = convention_record(concept="price.avg", note="均价取均价列", source_ref="doc:1")
+    assert out["record"]["kind"] == "note" and out["record"]["memory"]["ok"] is False
+    assert out["conventions"][0]["concept"] == "price.avg"
+    # 重放幂等
+    out2 = convention_record(concept="price.avg", note="均价取均价列", source_ref="doc:1")
+    assert out2["record"].get("unchanged") is True
 
 
 # ── metrics / events ────────────────────────────────────────────────────────
@@ -274,15 +267,15 @@ def test_authz_middleware_counts_tool_calls_ok_and_denied():
 
     class _Ctx:
         class message:
-            name = "dataset_query"
+            name = "read"
 
     async def call_next(_ctx):
         return {"ok": True}
 
     asyncio.run(mw.on_call_tool(_Ctx, call_next))
     text = M.render_prometheus()
-    assert 'fd_open_data_mcp_tool_calls_total{outcome="ok",tool="dataset_query"} 1' in text
-    assert 'fd_open_data_mcp_tool_duration_seconds_count{tool="dataset_query"} 1' in text
+    assert 'fd_open_data_mcp_tool_calls_total{outcome="ok",tool="read"} 1' in text
+    assert 'fd_open_data_mcp_tool_duration_seconds_count{tool="read"} 1' in text
 
     # 被拒（无本地 grant 的只读请求：直接构造一个没有 scopes 的 grant → 应被拒）
     deny_grant = Grant(sub="s", scopes=frozenset())
@@ -303,5 +296,5 @@ def test_authz_middleware_counts_tool_calls_ok_and_denied():
     finally:
         authz.current_request_grant = orig
     text2 = M.render_prometheus()
-    assert 'fd_open_data_mcp_tool_calls_total{outcome="denied",tool="dataset_query"} 1' in text2
+    assert 'fd_open_data_mcp_tool_calls_total{outcome="denied",tool="read"} 1' in text2
     M.reset()

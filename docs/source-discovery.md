@@ -18,12 +18,12 @@ discovery（一次发现运行）
 | 工作 | 谁做 |
 |---|---|
 | 联网搜索、开页面、看 DOM/API/表格、起草 DatasourceManifest YAML | Facet work 的 ACP agent（`source-onboarding` 能力卡 / 人工会话） |
-| 落库 discovery/candidate/analysis、协议校验、覆盖率、draft 审批状态 | OpenDataMCP ops 工具（本模块，**不调 LLM、不开浏览器、不抓外网**） |
+| 落库 discovery/candidate/analysis、协议校验、覆盖率、draft 审批状态 | OpenDataMCP 内部管理函数（本模块，scope `data:admin`，**不是 MCP 工具**；**不调 LLM、不开浏览器、不抓外网**） |
 
 这样退役了 fd-scraw-harness 的独立 MCP server、独立 LLM 编排、CLI 审批状态和
 `harness.db`；编排与审批归 FACET（facet work），状态归 OpenDataMCP 单一真源。
 
-## 8 个 ops 工具（scope `data:admin`，属于 ops 面 64 工具）
+## 8 个内部管理函数（scope `data:admin`，不注册为 MCP 工具；经 panel / CLI / 控制 API 调用）
 
 | 工具 | 读/写 | 作用 |
 |---|---|---|

@@ -128,6 +128,9 @@ FACET_WORK_TOOL_NAME=crawl_run_task        # 默认即此；换工具才要改
   仅回环）→ `AuthzMiddleware` 按 scope 裁决）；非 `tools/call` 回 `-32601`，未知工具 `-32000
   permission_denied`，坏 body HTTP 400 `-32700`；回包 `{result:{content:[{type:"text",text}],isError}}`
   对齐 kernel `createToolExecutor` 的解析。
+- **启动 face**：`crawl_run_task` 是唯一的 local face 工具（scope `data:admin`），默认 consumer 面
+  不注册它。供 `/local/rpc` 使用的 server 必须设 `FD_OPEN_DATA_FACE=local`（否则 `tools/call` 报
+  `unknown_tool`）；纯消费数据面用默认 consumer 面即可。
 
 端到端演练（真实抓取 `https://example.com/`，带 `MCP_BEARER_TOKEN`）：
 `facet work declare` 一张 `crawl_task_card` → `facet work tick --once --now <nextAt+5s>` →

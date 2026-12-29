@@ -8,8 +8,8 @@ Four honesty rules, each with the failure it prevents:
 2. An empty declaration means zero tools, never "no filtering = everything".
 3. An unset face defaults to `consumer` (8 tools), never the full registry.
 4. Tools outside the active face are skipped at registration time — a consumer
-   process never builds the ops/legacy tools, and the live provider only holds
-   the declared face.
+   process never builds the management/local tools, and the live provider only
+   holds the declared face.
 """
 
 from __future__ import annotations
@@ -235,7 +235,7 @@ def test_unknown_face_refuses_startup():
     with pytest.raises(FaceConfigError) as exc:
         resolve_face("bogus")
     msg = str(exc.value)
-    assert "bogus" in msg and "consumer" in msg and "public" in msg and "ops" in msg
+    assert "bogus" in msg and "consumer" in msg and "public" in msg and "local" in msg
 
 
 def test_unset_face_is_consumer(monkeypatch):

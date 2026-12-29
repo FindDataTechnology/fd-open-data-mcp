@@ -1,10 +1,10 @@
-"""Platform control MCP tool tests (crawl-platform task 4.3).
+"""Platform control internal tool tests (crawl-platform task 4.3).
 
-Follows the call pattern of the other tool tests (test_data_stats_summary):
-tools are invoked on the global FastMCP instance over the per-test sqlite
-fixture. Covers the read surfaces (sources with stall hints, run history with
-trigger lineage) and the write CAS semantics — and that the MCP trigger is the
-same operation the panel button performs (shared op, identical guardrails).
+The platform control tools are internal handlers, not MCP-face tools. Tests
+invoke the captured implementation directly over the per-test sqlite fixture:
+read surfaces (sources with stall hints, run history with trigger lineage),
+the write CAS semantics, and that the tool trigger is the same operation the
+panel button performs (shared op, identical guardrails).
 """
 from __future__ import annotations
 
@@ -13,32 +13,15 @@ import datetime as dt
 
 import pytest
 
-from _tool_support import server_face
+from _tool_support import internal_tool
 from fd_open_data_mcp.db import get_database
 from fd_open_data_mcp.models import CrawlRun, CrawlSite, CrawlSource, PendingRun
 
 NOW = dt.datetime.utcnow()
 
 
-@pytest.fixture(autouse=True, scope="module")
-def _ops_face_module():
-    with server_face("ops"):
-        yield
-
-
-def _unwrap(result):
-    """fastmcp ToolResult — structured_content wraps the value as {'result': …}."""
-    sc = getattr(result, "structured_content", None)
-    if sc is not None:
-        return sc.get("result", sc)
-    if isinstance(result, tuple):
-        return result[1]
-    return getattr(result, "data", result)
-
-
 def _call(name, args):
-    from fd_open_data_mcp.server import mcp
-    return _unwrap(asyncio.run(mcp.call_tool(name, args)))
+    return internal_tool(name)(**(args or {}))
 
 
 def _tools():
@@ -76,11 +59,11 @@ def _seed_run(source, status, *, started=None, finished=None, rows=0,
 
 
 # ── registration ─────────────────────────────────────────────────────────────
-def test_platform_tools_registered():
+def test_platform_tools_are_internal_not_mcp_tools():
     tools = _tools()
     for name in ("platform_sources", "platform_runs", "platform_trigger",
                  "platform_cancel_run", "platform_cancel_pending"):
-        assert name in tools
+        assert name not in tools
 
 
 # ── reads ────────────────────────────────────────────────────────────────────

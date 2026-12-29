@@ -780,9 +780,9 @@ def discovery_funnel(session: Session, pending_limit: int = 10) -> dict:
     no FK, no schema change (spec source-discovery-pipeline).
 
     Also returns the latest draft manifests (the approval queue — approval
-    itself happens through the OpenDataMCP ops tool source_manifest_decide,
-    scope data:admin; gateway bundle source-discovery calls the same tool —
-    this read is read-only) and the latest approved manifests each with its
+    itself happens through the internal OpenDataMCP handler
+    source_manifest_decide, scope data:admin; it is not an MCP tool — this
+    read is read-only) and the latest approved manifests each with its
     landed flag. Shared by the panel funnel view and MCP tools, like every
     query here.
     """

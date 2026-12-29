@@ -2,7 +2,7 @@
 """工具面自证——薄入口，判据在 `fd_open_data_protocol.surface_selfcheck`。
 
 主面 manifest（仓根 `tool-surface.json`）↔ 各工具面运行时并集的工具名双向一致：
-consumer（8）∪ ops（65）== 73 个 live manifest 工具；public（6）是 consumer 的只读子集。
+consumer（8）∪ local（1）== 9 个 live manifest 工具；public（6）是 consumer 的只读子集。
 旧实现先注册 120 个再裁剪，manifest 也登记历史兼容名；该架构已删除。
 
 验证时按 face 各 reload 一次 server，取并集名称集合交给共享判据，避免把默认
@@ -22,7 +22,7 @@ REPO = Path(__file__).resolve().parents[1]
 
 
 class _AllLiveFaces:
-    """Minimal server adapter whose ``list_tools`` returns consumer ∪ ops."""
+    """Minimal server adapter whose ``list_tools`` returns consumer ∪ local."""
 
     async def list_tools(self):
         from fd_open_data_mcp import public_face
@@ -31,7 +31,7 @@ class _AllLiveFaces:
         names = {}
         original = os.environ.get(public_face.FACE_ENV)
         try:
-            for face in ("consumer", "ops"):
+            for face in ("consumer", "local"):
                 os.environ[public_face.FACE_ENV] = face
                 mcp = importlib.reload(server_module).mcp
                 for tool in await mcp.list_tools():

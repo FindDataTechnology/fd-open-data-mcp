@@ -21,8 +21,8 @@ from fd_open_data_mcp.models import CrawlTask
 
 
 @pytest.fixture(autouse=True, scope="module")
-def _ops_face_module():
-    with server_face("ops"):
+def _local_face_module():
+    with server_face("local"):
         yield
 
 

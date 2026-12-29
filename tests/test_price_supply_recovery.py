@@ -304,35 +304,23 @@ def test_matrix_threshold_is_configurable(session):
     assert {r["source_id"]: r["is_stale"] for r in loose["sources"]}["index_sina_daily"] is False
 
 
-# --------------------------------------------------------------- MCP tool
+# --------------------------------------------------------- internal tool
 
 
-def _unwrap(result):
-    sc = getattr(result, "structured_content", None)
-    if sc is not None:
-        return sc.get("result", sc)
-    if isinstance(result, tuple):
-        return result[1]
-    return getattr(result, "data", result)
+def test_tool_is_internal_not_mcp_face_and_annotated_read_only():
+    from fd_open_data_mcp.server import mcp
 
-
-def test_tool_is_registered_and_annotated_read_only():
-    from _tool_support import server_face
-
-    with server_face("ops") as srv:
-        names = {t.name for t in asyncio.run(srv.mcp.list_tools())}
-    assert "price_supply_matrix" in names
+    names = {t.name for t in asyncio.run(mcp.list_tools())}
+    assert "price_supply_matrix" not in names
     hints = TOOL_ANNOTATIONS["price_supply_matrix"]
     assert hints["readOnlyHint"] is True and hints["destructiveHint"] is False
 
 
 def test_tool_returns_the_matrix_from_the_live_session(session):
-    from _tool_support import server_face
+    from _tool_support import internal_tool
 
     _seed_index_close(session, "000300", dt.date.today().isoformat(), "3902.8", DEFAULT_SOURCE_ID)
-    with server_face("ops") as srv:
-        payload = _unwrap(asyncio.run(srv.mcp.call_tool(
-            "price_supply_matrix", {"stale_after_trading_days": 2})))
+    payload = internal_tool("price_supply_matrix")(stale_after_trading_days=2)
     assert payload["schema"] == SCHEMA
     by_id = {r["source_id"]: r for r in payload["sources"]}
     assert by_id["index_sina_daily"]["watermark"]["status"] == "ok"

@@ -1,0 +1,13 @@
+{
+  "schema": "mcp-tool-surface/v1",
+  "server": "open-data-local",
+  "entry_path": "/fd-open-data-mcp",
+  "description": "local face: the single local-node execution hook crawl_run_task used by POST /local/rpc （facet work tool executor / 本地节点；不面向 consumers）。",
+  "tools": [
+    {
+      "name": "crawl_run_task",
+      "group": "local_execution",
+      "why": "本地节点执行闸（POST /local/rpc 与 localnode 使用）：crawl_run_task 只执行 owner 作用域内的 CrawlTask；不进入消费者 tools/list。"
+    }
+  ]
+}

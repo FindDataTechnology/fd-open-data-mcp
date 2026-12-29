@@ -24,7 +24,7 @@ from fd_open_data_mcp.search_cache import cached_search
 
 # Resolve the active face BEFORE the first @mcp.tool decorator executes. The
 # proxy forwards only declared tools to FastMCP, so a consumer process never
-# builds the other 112 tools at all (public: 6, ops: 65, consumer: 8).
+# builds any tools outside the active declaration (public: 6, local: 1, consumer: 8).
 mcp = FaceScopedFastMCP(
     FastMCP(
         name="fd-open-data-mcp",
@@ -2634,7 +2634,7 @@ def _apply_configured_face() -> str:
 
     Tool registration is already face-scoped by ``FaceScopedFastMCP``: absent or
     blank ``FD_OPEN_DATA_FACE`` registers only the 8 ``consumer`` tools;
-    ``public`` registers 6 and ``ops`` registers 65. This startup pass is an
+    ``public`` registers 6 and ``local`` registers 1 (``crawl_run_task``). This startup pass is an
     integrity check (declared tool missing / stray tool would fail fast before
     any transport opens), not a 120-tool trimming step.
     """

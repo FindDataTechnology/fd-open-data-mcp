@@ -1,6 +1,6 @@
 """Source-discovery pipeline domain layer (former fd-scraw-harness, converged).
 
-把 fd-scraw-harness 的领域能力并入 OpenDataMCP，作为 **ops face** 的确定性
+把 fd-scraw-harness 的领域能力并入 OpenDataMCP，作为**内部管理面（非 MCP 工具）**的确定性
 工具后端（scope ``data:admin``）：
 
     discovery（一次发现运行）

@@ -5,11 +5,12 @@ Three things must hold, or a client's auto-approval policy is built on sand:
 1. **Completeness** — every tool registered on the active face carries all four
    hints. The runtime registry is read from the live provider (consumer face by
    default = 8 tools), never by counting decorators.
-2. **Coverage of every declared face tool** — all 73 tools in the
-   consumer/public/ops declarations have entries in ``TOOL_ANNOTATIONS``, and
-   the runtime surface is a subset of the table. Retired compatibility names
-   remain in the table only because their Python functions are still used as
-   internal readers; they are never registered on any face.
+2. **Coverage of every declared face tool** — all 9 live tools in the
+   consumer/public/local declarations have entries in ``TOOL_ANNOTATIONS``, and
+   the runtime surface is a subset of the table. Internal/control-plane and
+   retired compatibility names remain in the table only because skipped
+   ``@mcp.tool`` expressions and internal readers still reference them; they are
+   never registered on any face.
 3. **Agreement with the implementation** — no tool that writes persistent
    state may be marked read-only. The expected-write set below is written by
    hand from reading the implementations, so changing a tool's side effects
@@ -127,12 +128,12 @@ def test_every_declared_face_tool_has_annotations():
     for path in (
         public_face.DEFAULT_CONSUMER_DECLARATION,
         public_face.DEFAULT_DECLARATION,
-        public_face.DEFAULT_OPS_DECLARATION,
+        public_face.DEFAULT_LOCAL_DECLARATION,
     ):
         declared |= set(public_face.declared_tool_names(public_face.load_public_declaration(path)))
     missing = declared - set(TOOL_ANNOTATIONS)
     assert not missing, f"declared face tools missing annotations: {sorted(missing)}"
-    assert len(declared) == 73
+    assert len(declared) == 9
 
 
 def test_unknown_tool_raises_instead_of_defaulting():

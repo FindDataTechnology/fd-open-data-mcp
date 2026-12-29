@@ -43,7 +43,7 @@ MIGRATIONS: dict[str, dict[str, dict[str, str | None]]] = {'fd-open-data-mcp': {
                       'crawl_run_task': {'target': None,
                                          'tool': None,
                                          'example': None,
-                                         'note': '本地节点执行/ops 面（localnode run-due / FD_OPEN_DATA_FACE=ops）；已退出数据 MCP '
+                                         'note': '本地节点执行/本地执行面（localnode run-due / FD_OPEN_DATA_FACE=local）；不是数据 MCP 工具'
                                                  '消费者面',
                                          'status': 'ok'},
                       'crawl_task': {'target': None,

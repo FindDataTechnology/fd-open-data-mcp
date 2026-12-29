@@ -122,13 +122,13 @@ EN_ENTRIES: dict[str, str] = {
     "发现 → 候选 → 分析 → 生成 manifest 的各阶段计数与最新待批准清单，来自中央流水线表。"
     "Stage counts and the latest approval queue over the central pipeline tables.":
         "Stage counts and the latest approval queue over the central pipeline tables.",
-    "审批通过 OpenDataMCP ops 工具 source_manifest_decide 完成（需 data:admin scope；"
-    "网关 bundle source-discovery 调同一工具），此处只读。"
-    "Approval is performed through the OpenDataMCP ops tool source_manifest_decide "
-    "(scope data:admin; the gateway bundle source-discovery calls the same tool); "
+    "审批通过 OpenDataMCP 内部管理函数 source_manifest_decide 完成（需 data:admin scope；"
+    "非 MCP 工具，经面板/控制 API 调用），此处只读。"
+    "Approval is performed through the internal OpenDataMCP management function source_manifest_decide "
+    "(scope data:admin; not an MCP tool; called by the panel/control API); "
     "this view is read-only.":
-        "Approval is performed through the OpenDataMCP ops tool source_manifest_decide "
-        "(scope data:admin; the gateway bundle source-discovery calls the same tool); "
+        "Approval is performed through the internal OpenDataMCP management function source_manifest_decide "
+        "(scope data:admin; not an MCP tool; called by the panel/control API); "
         "this view is read-only.",
     "加载中 loading…": "loading…",
 

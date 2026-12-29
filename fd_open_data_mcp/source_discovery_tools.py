@@ -1,4 +1,4 @@
-"""Source-discovery pipeline MCP tools (ops face, scope ``data:admin``).
+"""Source-discovery pipeline internal handlers (scope ``data:admin``; not MCP tools).
 
 Domain tools that replace fd-scraw-harness's standalone MCP server + CLI
 approval state. They only do deterministic state / validation / coverage:

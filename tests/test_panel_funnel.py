@@ -159,9 +159,9 @@ def test_funnel_page_shell_polling_and_readonly_note(session):
     # the shell carries the polled region; the page itself never queries
     assert 'hx-get="/panel/partials/funnel"' in page
     assert "every 15s" in page
-    # approval is ops-tool only — stated bilingually
-    assert "审批通过 OpenDataMCP ops 工具 source_manifest_decide 完成" in page
-    assert "bundle source-discovery" in page
+    # approval is an internal handler (not an MCP tool) — stated bilingually
+    assert "审批通过 OpenDataMCP 内部管理函数 source_manifest_decide 完成" in page
+    assert "not an MCP tool" in page
     assert "this view is read-only" in page
     # nav entry from the home cockpit
     assert 'href="/panel/funnel"' in client.get("/panel").text

@@ -1,25 +1,24 @@
 #!/usr/bin/env python3
-"""Generate the per-tool scope map + the ops face declaration.
+"""Generate the per-tool scope map + consumer/local face declarations.
 
-AI-native 改版 W0（`docs/ai-native-substrate.md`）的唯一真源是仓根
-`tool-surface.json` 的 `tool_groups`：本脚本由它派生三样东西，避免手抄漂移：
+真源是仓根 `tool-surface.json` 的 `tool_groups`：本脚本由它派生产物，避免手抄漂移：
 
 1. `tool-surface.json` 的 `scopes`（词表）、`tool_scopes`（工具 → 所需 scope）与规则工具清单；
 2. 随包发货的 `fd_open_data_mcp/tool-scopes.json`（运行时 authz 读它，wheel 里也有）；
-3. 消费者面声明 `fd_open_data_mcp/tool-surface.consumer.json`（commercial 组，默认面）；
-4. 运维面声明 `fd_open_data_mcp/tool-surface.ops.json`（internal 组，`FD_OPEN_DATA_FACE=ops`）。
+3. 消费者面声明 `fd_open_data_mcp/tool-surface.consumer.json`（commercial 组，默认面，8 个）；
+4. 本地执行面声明 `fd_open_data_mcp/tool-surface.local.json`（仅 `crawl_run_task`，`FD_OPEN_DATA_FACE=local`）。
 
 映射规则（按级别与组，不按工具名逐个拍脑袋）：
 
-- 组 `local_execution`（internal，仅本地节点/RPC）→ `data:crawl:request`；
-- 其他 `level == "internal"` → `data:admin`（控制面，只对 operator / 服务主体开放）；
+- 组 `local_execution`（internal，仅本地节点/RPC）→ `data:admin`（本地执行仅服务主体可调）；
+- 其他 `level == "internal"` → 报错：管理面能力不再注册成 MCP 工具；
 - `level == "commercial"`：
   - 组 `read` → `data:read`；
   - 组 `crawl_intake` → `data:crawl:request`。
 
 用法::
 
-    python scripts/gen_tool_scopes.py           # 写入三份产物
+    python scripts/gen_tool_scopes.py           # 写入产物
     python scripts/gen_tool_scopes.py --check   # 只对拍，有漂移退出 1（CI 用）
 """
 from __future__ import annotations
@@ -33,7 +32,7 @@ REPO = Path(__file__).resolve().parents[1]
 MANIFEST = REPO / "tool-surface.json"
 PKG = REPO / "fd_open_data_mcp"
 PKG_SCOPES = PKG / "tool-scopes.json"
-OPS_DECLARATION = PKG / "tool-surface.ops.json"
+LOCAL_DECLARATION = PKG / "tool-surface.local.json"
 CONSUMER_DECLARATION = PKG / "tool-surface.consumer.json"
 
 SCHEMA_SCOPES = "mcp-tool-scopes/v1"
@@ -42,12 +41,12 @@ SCHEMA_SCOPES = "mcp-tool-scopes/v1"
 SCOPES: dict[str, str] = {
     "data:read": "检索与取数：概念/实体/关系/语义/图谱/垂类读数、覆盖与数据统计。",
     "data:crawl:request": "提交并查看自己名下的抓取任务（crawl_intake，owner 作用域，只落库不抓取）。",
-    "data:admin": "控制面（ops face）：目录导入、绑定审核、策略/平台/scope/auth、刷新与排程（仅 operator / 服务主体）。",
+    "data:admin": "本地执行（local face）：crawl_run_task，仅本地节点 / POST /local/rpc 执行 crawl task（仅服务主体 / 本地回环）。",
 }
 
-OPS_DECLARATION_DESCRIPTION = (
-    "ops face: internal control-plane and local-execution tools only. 运维/控制面与本地节点执行"
-    "（operator / 服务主体）；agent 面（consumer）不可达。"
+LOCAL_DECLARATION_DESCRIPTION = (
+    "local face: the single local-node execution hook crawl_run_task used by POST /local/rpc "
+    "（facet work tool executor / 本地节点；不面向 consumers）。"
 )
 
 CONSUMER_DECLARATION_DESCRIPTION = (
@@ -65,9 +64,12 @@ def scope_for(level: str, group: str, tool: str) -> str:
     registered at all.
     """
     if group == "local_execution":
-        return "data:crawl:request"
-    if level == "internal":
         return "data:admin"
+    if level == "internal":
+        raise SystemExit(
+            f"internal group {group!r} (tool {tool!r}) must not be a live MCP tool; "
+            "management/control functions stay internal Python APIs (panel/CLI)"
+        )
     if group == "read":
         return "data:read"
     if group == "crawl_intake":
@@ -80,7 +82,7 @@ def scope_for(level: str, group: str, tool: str) -> str:
 
 def derive(manifest: dict) -> dict:
     tool_scopes: dict[str, str] = {}
-    ops_tools: list[dict] = []
+    local_tools: list[dict] = []
     consumer_tools: list[dict] = []
     commercial_names: list[str] = []
     internal_names: list[str] = []
@@ -98,7 +100,7 @@ def derive(manifest: dict) -> dict:
                 raise SystemExit(f"tool {t!r} is listed twice in tool_groups")
             tool_scopes[t] = scope_for(level, group, t)
             if level == "internal":
-                ops_tools.append({"name": t, "group": group, "why": notes})
+                local_tools.append({"name": t, "group": group, "why": notes})
                 internal_names.append(t)
             else:
                 consumer_tools.append({"name": t, "group": group, "why": notes})
@@ -106,7 +108,7 @@ def derive(manifest: dict) -> dict:
     return {
         "scopes": SCOPES,
         "tool_scopes": dict(sorted(tool_scopes.items())),
-        "ops_tools": ops_tools,
+        "local_tools": local_tools,
         "consumer_tools": consumer_tools,
         "commercial_names": sorted(commercial_names),
         "internal_names": sorted(internal_names),
@@ -122,13 +124,13 @@ def scopes_doc(manifest: dict, derived: dict) -> dict:
     }
 
 
-def ops_doc(derived: dict) -> dict:
+def local_doc(derived: dict) -> dict:
     return {
         "schema": "mcp-tool-surface/v1",
-        "server": "open-data-ops",
+        "server": "open-data-local",
         "entry_path": "/fd-open-data-mcp",
-        "description": OPS_DECLARATION_DESCRIPTION,
-        "tools": derived["ops_tools"],
+        "description": LOCAL_DECLARATION_DESCRIPTION,
+        "tools": derived["local_tools"],
     }
 
 
@@ -166,8 +168,8 @@ def main(argv: list[str] | None = None) -> int:
         (MANIFEST, _dump(want_manifest), want_manifest != manifest),
         (PKG_SCOPES, _dump(scopes_doc(manifest, derived)), not PKG_SCOPES.is_file()
          or json.loads(PKG_SCOPES.read_text(encoding="utf-8")) != scopes_doc(manifest, derived)),
-        (OPS_DECLARATION, _dump(ops_doc(derived)), not OPS_DECLARATION.is_file()
-         or json.loads(OPS_DECLARATION.read_text(encoding="utf-8")) != ops_doc(derived)),
+        (LOCAL_DECLARATION, _dump(local_doc(derived)), not LOCAL_DECLARATION.is_file()
+         or json.loads(LOCAL_DECLARATION.read_text(encoding="utf-8")) != local_doc(derived)),
         (CONSUMER_DECLARATION, _dump(consumer_doc(derived)), not CONSUMER_DECLARATION.is_file()
          or json.loads(CONSUMER_DECLARATION.read_text(encoding="utf-8")) != consumer_doc(derived)),
     ]
@@ -177,9 +179,9 @@ def main(argv: list[str] | None = None) -> int:
         for p in drift:
             print(f"DRIFT: {p.relative_to(REPO)} is out of date — run scripts/gen_tool_scopes.py")
         if not drift:
-            print(f"OK: scopes + consumer/ops declarations in sync "
+            print(f"OK: scopes + consumer/local declarations in sync "
                   f"({len(derived['tool_scopes'])} tools, {len(derived['consumer_tools'])} consumer, "
-                  f"{len(derived['ops_tools'])} ops)")
+                  f"{len(derived['local_tools'])} local)")
         return 1 if drift else 0
 
     for path, body, changed in targets:
@@ -187,7 +189,7 @@ def main(argv: list[str] | None = None) -> int:
             path.write_text(body, encoding="utf-8")
             print(f"wrote {path.relative_to(REPO)}")
     print(f"scopes: {len(derived['scopes'])}; tools: {len(derived['tool_scopes'])}; "
-          f"ops tools: {len(derived['ops_tools'])}")
+          f"local tools: {len(derived['local_tools'])}")
     return 0
 
 

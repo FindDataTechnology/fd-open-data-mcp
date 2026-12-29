@@ -23,18 +23,12 @@ from starlette.websockets import WebSocketDisconnect
 
 import pytest
 
-from _tool_support import server_face
+from _tool_support import internal_tool
 import fd_open_data_mcp.panel.app as appmod
 from fd_open_data_mcp import station_ops
 from fd_open_data_mcp.db import get_database
 from fd_open_data_mcp.models import CrawlIdentity, CrawlLoginStation
 from fd_open_data_mcp.panel.app import app
-
-
-@pytest.fixture(autouse=True, scope="module")
-def _ops_face_module():
-    with server_face("ops"):
-        yield
 from test_station_ops import (  # shared doubles + seed helpers (same dir)
     NOW, FakeStationClient, _ident, _proxy, _source, _station,
 )
@@ -687,33 +681,17 @@ def test_websockify_requires_panel_auth(session, monkeypatch):
 
 
 # ── MCP auth_launch_login (task 3.4) ────────────────────────────────────────
-def _unwrap(result):
-    sc = getattr(result, "structured_content", None)
-    if sc is not None:
-        return sc.get("result", sc)
-    if isinstance(result, tuple):
-        return result[1]
-    return getattr(result, "data", result)
-
-
 def _call(name, args):
-    from fd_open_data_mcp.server import mcp
-
-    return _unwrap(asyncio.run(mcp.call_tool(name, args)))
+    return internal_tool(name)(**(args or {}))
 
 
-def test_auth_launch_login_tool_registered():
-    tools = asyncio.run(_tools())
-    assert "auth_launch_login" in tools
-
-
-def _tools():
+def test_auth_launch_login_is_internal_not_mcp_tool():
     from fd_open_data_mcp.server import mcp
 
     async def run():
         return {t.name for t in await mcp.list_tools()}
 
-    return run()
+    assert "auth_launch_login" not in asyncio.run(run())
 
 
 def test_auth_launch_login_launches_station_with_relative_url(session,
