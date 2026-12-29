@@ -50,6 +50,7 @@ def _probe_summary(probe: dict) -> dict:
         "suggested_pagination": probe.get("suggested_pagination"),
         "preview_rows": (probe.get("preview_rows") or [])[:3],
         "needs_fields": probe.get("needs_fields"),
+        "json_script_selector": probe.get("json_script_selector"),
     }
 
 

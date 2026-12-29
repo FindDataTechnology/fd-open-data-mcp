@@ -171,6 +171,7 @@ def register_crawl_intake_tools(mcp: FastMCP) -> None:
         final_url = target_url
         effective_item_selector = item_selector
         effective_next_selector = next_selector
+        effective_json_script_selector = None
         if target_url and (fields is None or dry_run):
             probe = probe_source(
                 target_url, respect_robots=respect_robots,
@@ -189,6 +190,9 @@ def register_crawl_intake_tools(mcp: FastMCP) -> None:
                         "stage": probe.get("stage"), "probe": probe_summary}
             final_url = probe.get("final_url") or target_url
             collection = probe.get("suggested_collection") or {}
+            effective_json_script_selector = (
+                collection.get("json_script_selector")
+                or probe.get("json_script_selector"))
             if fields is not None:
                 spec = fields
             elif collection:
@@ -227,6 +231,8 @@ def register_crawl_intake_tools(mcp: FastMCP) -> None:
         if effective_next_selector:
             target_spec["next_selector"] = effective_next_selector
             target_spec["max_pages"] = eff_max_pages
+        if effective_json_script_selector:
+            target_spec["json_script_selector"] = effective_json_script_selector
         s = _session()
         try:
             try:

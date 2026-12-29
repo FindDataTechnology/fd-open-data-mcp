@@ -28,10 +28,15 @@ ponytail: 新逻辑带测试 ``tests/test_user_target.py``（MockTransport，不
 from __future__ import annotations
 
 import html.parser
+import json
 import re
 import urllib.parse
 from typing import Optional
 
+from fd_open_data_mcp.json_source import (
+    JSON_MISSING, extract_json_rows, field_has_json_path,
+    find_json_next_url, is_json_selector, parse_json_path, spec_uses_json,
+)
 from fd_open_data_mcp.target_safety import (
     check_target, check_redirect, robots_allows,
 )
@@ -146,8 +151,12 @@ def validate_extraction_spec(spec) -> None:
         has_const = "const" in f
         has_col = f.get("col") is not None
         has_self = bool(f.get("self"))
-        if not (has_selector or has_const or has_col or has_self):
-            raise ValueError(f"field {name!r} has neither selector, const, col nor self")
+        has_json = field_has_json_path(f)
+        if "json_path" in f and not has_json:
+            raise ValueError(f"field {name!r} json_path must be a non-empty string")
+        if not (has_selector or has_const or has_col or has_self or has_json):
+            raise ValueError(
+                f"field {name!r} has neither selector, const, col, self nor json_path")
         if has_col:
             col = f.get("col")
             if not isinstance(col, int) or isinstance(col, bool) or col < 0:
@@ -157,19 +166,27 @@ def validate_extraction_spec(spec) -> None:
             raise ValueError(f"field {name!r} attr must be a non-empty string")
         if has_selector:
             _parse_selector_chain(f["selector"])
+        if has_json:
+            parse_json_path(f["json_path"])
 
 
 def validate_item_selector(selector: str) -> None:
-    """多行抽取的条目容器选择器必须是可解析的非空选择器。"""
+    """多行抽取的条目容器选择器：CSS 选择器或 $ 开头的 JSON 路径。"""
     if not isinstance(selector, str) or not selector.strip():
         raise ValueError("item_selector must be a non-empty selector")
+    if is_json_selector(selector):
+        parse_json_path(selector)
+        return
     _parse_selector_chain(selector)
 
 
 def validate_next_selector(selector: str) -> None:
-    """翻页「下一页」链接选择器必须是可解析的非空选择器。"""
+    """翻页「下一页」选择器：CSS 选择器或 $ 开头的 JSON 路径。"""
     if not isinstance(selector, str) or not selector.strip():
         raise ValueError("next_selector must be a non-empty selector")
+    if is_json_selector(selector):
+        parse_json_path(selector)
+        return
     _parse_selector_chain(selector)
 
 
@@ -356,6 +373,80 @@ def _cell_elements(row: _Element) -> list[_Element]:
     return [c for c in row.children if c.tag in ("td", "th")]
 
 
+def _span_int(raw, default: int = 1) -> int:
+    try:
+        n = int(str(raw).strip())
+    except (TypeError, ValueError):
+        return default
+    return max(1, min(n, 50))
+
+
+def _expanded_cells_by_row(elements: list[_Element]) -> dict[int, list[_Element]]:
+    """按表格展开 rowspan/colspan，返回 id(tr) -> 展开后的单元格元素列表。"""
+    cache: dict[int, list[_Element]] = {}
+    for table_el in elements:
+        if table_el.tag != "table":
+            continue
+        trs = []
+        for d in _descendants(table_el):
+            if d.tag != "tr":
+                continue
+            p = d.parent
+            while p is not None and p.tag != "table":
+                p = p.parent
+            if p is table_el:
+                trs.append(d)
+        if not trs:
+            continue
+        pending: dict[int, dict] = {}
+        for tr in trs:
+            raw_cells = _cell_elements(tr)
+            expanded: list[_Element] = []
+            col = 0
+
+            def _flush(c: int) -> int:
+                while c in pending:
+                    entry = pending[c]
+                    expanded.append(entry["cell"])
+                    entry["left"] -= 1
+                    if entry["left"] <= 0:
+                        del pending[c]
+                    c += 1
+                return c
+
+            for cell in raw_cells:
+                col = _flush(col)
+                colspan = _span_int(cell.attrs.get("colspan"))
+                rowspan = _span_int(cell.attrs.get("rowspan"))
+                for j in range(colspan):
+                    idx = col + j
+                    expanded.append(cell)
+                    if rowspan > 1:
+                        pending[idx] = {"cell": cell, "left": rowspan - 1}
+                col += colspan
+            _flush(col)
+            for c in sorted(k for k in list(pending) if k >= col):
+                while len(expanded) < c:
+                    expanded.append(_Element("td", {}))
+                if c not in pending:
+                    continue
+                entry = pending[c]
+                expanded.append(entry["cell"])
+                entry["left"] -= 1
+                if entry["left"] <= 0:
+                    del pending[c]
+            cache[id(tr)] = expanded
+    return cache
+
+
+def _first_tr(el: _Element | None) -> _Element | None:
+    if el is None:
+        return None
+    if el.tag == "tr":
+        return el
+    return next((d for d in _descendants(el) if d.tag == "tr"), None)
+
+
 def _has_ancestor_tag(el: _Element | None, tag: str) -> bool:
     p = el.parent if el is not None else None
     while p is not None:
@@ -393,7 +484,8 @@ def _maybe_resolve_url(value, attr, base_url: Optional[str]):
 
 def _field_value(item: Optional[_Element], f: dict,
                  col_elements: list[_Element],
-                 base_url: Optional[str] = None) -> object:
+                 base_url: Optional[str] = None,
+                 row_cells: list[_Element] | None = None) -> object:
     if "const" in f:
         return f.get("const")
     if f.get("self"):
@@ -410,7 +502,7 @@ def _field_value(item: Optional[_Element], f: dict,
             (el for el in _descendants(item) if el.tag == "tr"), None)
         if row is None:
             return None
-        cells = _cell_elements(row)
+        cells = row_cells if row_cells is not None else _cell_elements(row)
         idx = int(f["col"])
         if idx < 0 or idx >= len(cells):
             return None
@@ -443,9 +535,20 @@ def extract_fields(html: str, spec, *, base_url: Optional[str] = None) -> dict:
     col = _Collector()
     col.feed(html or "")
     base_url = _effective_base_url(col.elements, base_url)
+    cells_cache = {}
+    first_row_cells = None
+    if any(f.get("col") is not None for f in spec):
+        cells_cache = _expanded_cells_by_row(col.elements)
+        tr = next((el for el in col.elements
+                   if el.tag == "tr" and any(c.tag == "td" for c in _cell_elements(el))),
+                  None)
+        if tr is not None:
+            first_row_cells = cells_cache.get(id(tr))
     out = {}
     for f in spec:
-        out[f["name"]] = _field_value(None, f, col.elements, base_url=base_url)
+        out[f["name"]] = _field_value(
+            None, f, col.elements, base_url=base_url,
+            row_cells=first_row_cells if f.get("col") is not None else None)
     return out
 
 
@@ -464,25 +567,38 @@ def extract_rows(html: str, spec, *, item_selector: str | None = None,
     base_url = _effective_base_url(col.elements, base_url)
     if not item_selector:
         if any(f.get("col") is not None for f in spec):
+            cells_cache = _expanded_cells_by_row(col.elements)
             row = next((el for el in col.elements
                         if el.tag == "tr" and any(c.tag == "td" for c in _cell_elements(el))),
                        None)
-            return [{f["name"]: _field_value(row, f, col.elements, base_url=base_url)
-                     for f in spec}]
+            row_cells = cells_cache.get(id(row)) if row is not None else None
+            return [{f["name"]: _field_value(
+                row, f, col.elements, base_url=base_url,
+                row_cells=row_cells if f.get("col") is not None else None)
+                for f in spec}]
         return [{f["name"]: _field_value(None, f, col.elements, base_url=base_url)
                  for f in spec}]
 
     validate_item_selector(item_selector)
     chain = _parse_selector_chain(item_selector)
     items = _select_document(col.elements, chain)
+    cells_cache = (_expanded_cells_by_row(col.elements)
+                   if any(f.get("col") is not None for f in spec) else {})
     rows: list[dict] = []
     for item in items:
         if item.tag == "tr":
             cells = _cell_elements(item)
             if (cells and all(c.tag == "th" for c in cells)) or _has_ancestor_tag(item, "thead"):
                 continue  # 表头行不作为数据
-        row = {f["name"]: _field_value(item, f, col.elements, base_url=base_url)
-               for f in spec}
+        row_cells = None
+        if cells_cache:
+            tr = _first_tr(item)
+            if tr is not None:
+                row_cells = cells_cache.get(id(tr))
+        row = {f["name"]: _field_value(
+            item, f, col.elements, base_url=base_url,
+            row_cells=row_cells if f.get("col") is not None else None)
+            for f in spec}
         if not any(v not in (None, "") for v in row.values()):
             continue
         rows.append(row)
@@ -491,27 +607,227 @@ def extract_rows(html: str, spec, *, item_selector: str | None = None,
     return rows
 
 
-def find_next_url(html: str, next_selector: str, base_url: str) -> str | None:
-    """按选择器找「下一页」链接并解析为绝对 URL；找不到返回 None。
+_NEXT_HREF_ATTRS = ("href", "data-href", "data-url", "data-next",
+                    "data-next-url", "data-page-url", "data-pageurl", "data-link")
+_PAGE_QUERY_KEYS = {
+    "page", "p", "pageno", "pagenum", "pageindex", "pn", "pg",
+    "curpage", "currentpage", "page_no", "page_num", "page_index",
+}
 
-    跳过空 href / 锚点 / javascript: 与禁用链接（disabled / aria-disabled）。
-    """
-    validate_next_selector(next_selector)
-    col = _Collector()
-    col.feed(html or "")
-    base_url = _effective_base_url(col.elements, base_url)
-    chain = _parse_selector_chain(next_selector)
-    for el in _select_document(col.elements, chain):
-        href = (el.attrs.get("href") or "").strip()
-        if not href or href.startswith("#") or href.lower().startswith(
-                ("javascript:", "mailto:", "tel:")):
+
+def _clean_next_value(raw) -> str | None:
+    value = (raw or "").strip()
+    if not value or value.startswith("#") or value.lower().startswith(
+            ("javascript:", "mailto:", "tel:")):
+        return None
+    if value.lower() in {"true", "false", "1", "0", "null", "none"}:
+        return None
+    return value
+
+
+def _next_attr_value(el: _Element) -> str | None:
+    for attr in _NEXT_HREF_ATTRS:
+        value = _clean_next_value(el.attrs.get(attr))
+        if value:
+            return value
+    return None
+
+
+def _page_num_from_url(url: str | None) -> int | None:
+    if not url:
+        return None
+    try:
+        parsed = urllib.parse.urlsplit(url)
+    except ValueError:
+        return None
+    for k, v in urllib.parse.parse_qsl(parsed.query, keep_blank_values=True):
+        if k.strip().lower() in _PAGE_QUERY_KEYS and re.fullmatch(r"\d{1,5}", v.strip()):
+            return int(v.strip())
+    path = parsed.path or ""
+    m = re.search(r"/(?:page|p)/(\d+)(?:/|$)", path, re.I)
+    if m:
+        return int(m.group(1))
+    m = re.search(r"(?:^|[-_/])page[-_]?(\d+)(?:\.html?)?$", path, re.I)
+    if m:
+        return int(m.group(1))
+    return None
+
+
+def _select_option_raw(opt: _Element) -> str:
+    raw = (opt.attrs.get("value") or "").strip()
+    return raw if raw else _all_text(opt).strip()
+
+
+def _resolve_select_value(select_el: _Element, value: str,
+                          base_url: str | None) -> str | None:
+    raw = (value or "").strip()
+    if not raw or raw.startswith("#") or raw.lower().startswith(
+            ("javascript:", "mailto:", "tel:")):
+        return None
+    template = (select_el.attrs.get("data-url-template")
+                or select_el.attrs.get("data-href-template")
+                or "").strip()
+    if template and ("{value}" in template or "%s" in template):
+        if "{value}" in template:
+            target = template.replace("{value}", raw)
+        else:
+            try:
+                target = template % raw
+            except (TypeError, ValueError):
+                target = template
+        return urllib.parse.urljoin(base_url or "", target)
+    if raw.startswith(("http://", "https://", "//", "/", "./", "../", "?")) or (
+            "=" in raw or ".html" in raw or ".htm" in raw):
+        return urllib.parse.urljoin(base_url or "", raw)
+    if raw.isdigit():
+        name = (select_el.attrs.get("name") or "page").strip() or "page"
+        if base_url:
+            parsed = urllib.parse.urlsplit(base_url)
+            new_path = re.sub(r"(/page/)\d+(?=/|$)", rf"\g<1>{raw}", parsed.path)
+            if new_path != parsed.path:
+                return urllib.parse.urlunsplit((
+                    parsed.scheme, parsed.netloc, new_path, parsed.query,
+                    parsed.fragment))
+            query = dict(urllib.parse.parse_qsl(parsed.query, keep_blank_values=True))
+            query[name] = raw
+            return urllib.parse.urlunsplit((
+                parsed.scheme, parsed.netloc, parsed.path,
+                urllib.parse.urlencode(query), parsed.fragment))
+        return f"?{name}={raw}"
+    return urllib.parse.urljoin(base_url or "", raw)
+
+
+def _active_page_number(container: _Element) -> int | None:
+    current_classes = {"active", "current", "selected", "is-active", "is-current",
+                       "on", "cur"}
+    for el in _descendants_inclusive(container):
+        classes = {c.lower() for c in el.classes}
+        aria = (el.attrs.get("aria-current") or "").lower()
+        if not (aria in ("page", "true") or bool(classes & current_classes)):
+            continue
+        text = _all_text(el).strip()
+        if re.fullmatch(r"\d{1,5}", text):
+            return int(text)
+    return None
+
+
+def _find_numbered_next_in_container(container: _Element, base_url: str) -> str | None:
+    """分页容器内有多个页码链接时，按当前页（URL 或 active 标记）选下一个更大页码。"""
+    candidates: list[tuple[int, str]] = []
+    for el in _descendants(container):
+        if el.tag not in ("a", "button"):
             continue
         if el.attrs.get("disabled") is not None or (
                 el.attrs.get("aria-disabled") or "").lower() == "true":
             continue
         if any(c.lower() in ("disabled", "is-disabled") for c in el.classes):
             continue
-        return urllib.parse.urljoin(base_url, href)
+        value = _next_attr_value(el)
+        if not value:
+            continue
+        text = _all_text(el).strip()
+        page_num = int(text) if re.fullmatch(r"\d{1,5}", text) else None
+        if page_num is None:
+            abs_url = urllib.parse.urljoin(base_url, value)
+            page_num = _page_num_from_url(abs_url)
+        if page_num is None or page_num < 1:
+            continue
+        candidates.append((page_num, urllib.parse.urljoin(base_url, value)))
+    if not candidates:
+        return None
+    current = _page_num_from_url(base_url)
+    if current is None:
+        current = _active_page_number(container)
+    if current is None:
+        current = 1
+    greater = [item for item in candidates if item[0] > current]
+    if not greater:
+        return None
+    greater.sort(key=lambda item: item[0])
+    return greater[0][1]
+
+
+def _select_next_url(select_el: _Element, base_url: str) -> str | None:
+    options = [d for d in _descendants(select_el) if d.tag == "option"]
+    if len(options) < 2:
+        return None
+    resolved = []
+    for opt in options:
+        raw = _select_option_raw(opt)
+        if "disabled" in opt.attrs:
+            resolved.append(None)
+            continue
+        resolved.append(_resolve_select_value(select_el, raw, base_url))
+    current_idx = next(
+        (i for i, opt in enumerate(options) if "selected" in opt.attrs), None)
+    if current_idx is None:
+        base_key = (base_url or "").split("#", 1)[0]
+        for i, url in enumerate(resolved):
+            if url and url.split("#", 1)[0] == base_key:
+                current_idx = i
+                break
+    if current_idx is None:
+        base_num = _page_num_from_url(base_url)
+        if base_num is not None:
+            for i, url in enumerate(resolved):
+                if url and _page_num_from_url(url) == base_num:
+                    current_idx = i
+                    break
+    if current_idx is not None:
+        for url in resolved[current_idx + 1:]:
+            if url and url.split("#", 1)[0] != (base_url or "").split("#", 1)[0]:
+                return url
+        return None
+    base_num = _page_num_from_url(base_url)
+    if base_num is None and base_url:
+        base_num = 1
+    if base_num is not None:
+        candidates = []
+        for url in resolved:
+            if not url:
+                continue
+            num = _page_num_from_url(url)
+            if num is not None and num > base_num:
+                candidates.append((num, url))
+        if candidates:
+            return min(candidates, key=lambda x: x[0])[1]
+    for url in resolved:
+        if url and url.split("#", 1)[0] != (base_url or "").split("#", 1)[0]:
+            return url
+    return None
+
+
+def find_next_url(html: str, next_selector: str, base_url: str) -> str | None:
+    """按选择器找「下一页」链接/控件并解析为绝对 URL；找不到返回 None。
+
+    支持 a/button/元素的 href 与 data-href/data-url/data-next/data-next-url，
+    以及 ``<select>`` 页码下拉（选中项/当前 URL 后的下一项）。跳过空值、锚点、
+    javascript: 与禁用控件。
+    """
+    validate_next_selector(next_selector)
+    if is_json_selector(next_selector):
+        return None
+    col = _Collector()
+    col.feed(html or "")
+    base_url = _effective_base_url(col.elements, base_url)
+    chain = _parse_selector_chain(next_selector)
+    for el in _select_document(col.elements, chain):
+        if el.tag == "select":
+            target = _select_next_url(el, base_url)
+            if target:
+                return target
+            continue
+        if el.attrs.get("disabled") is not None or (
+                el.attrs.get("aria-disabled") or "").lower() == "true":
+            continue
+        if any(c.lower() in ("disabled", "is-disabled") for c in el.classes):
+            continue
+        value = _next_attr_value(el)
+        if value:
+            return urllib.parse.urljoin(base_url, value)
+        target = _find_numbered_next_in_container(el, base_url)
+        if target:
+            return target
     return None
 
 
@@ -550,6 +866,46 @@ def _pins_for(url: str, resolved_ips) -> dict[str, str]:
     return {host: (ipv4 or resolved_ips)[0]}
 
 
+def _load_json_root(page_text: str, script_selector: str | None = None):
+    """解析 JSON 根：script_selector 存在时先从 HTML 中定位并解析脚本 JSON。"""
+    if script_selector:
+        if not isinstance(script_selector, str) or not script_selector.strip():
+            return JSON_MISSING
+        col = _Collector()
+        try:
+            col.feed(page_text or "")
+        except Exception:  # noqa: BLE001 — 坏 HTML 解析失败按无 JSON 处理
+            return JSON_MISSING
+        try:
+            chain = _parse_selector_chain(script_selector)
+        except ValueError:
+            return JSON_MISSING
+        for hit in _select_document(col.elements, chain):
+            raw = "".join(hit.text).strip()
+            if not raw:
+                continue
+            try:
+                return json.loads(raw)
+            except Exception:  # noqa: BLE001 — 尝试下一个匹配脚本
+                continue
+        return JSON_MISSING
+    raw = (page_text or "").lstrip("\ufeff \t\r\n")
+    if not raw:
+        return JSON_MISSING
+    try:
+        return json.loads(raw)
+    except Exception:  # noqa: BLE001 — 不是 JSON 正文
+        return JSON_MISSING
+
+
+def _row_signature(row: dict) -> str:
+    payload = {k: v for k, v in row.items() if not str(k).startswith("_")}
+    try:
+        return json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str)
+    except Exception:  # noqa: BLE001 — 非标准值退回字符串表示
+        return str(sorted((str(k), str(v)) for k, v in payload.items()))
+
+
 def fetch_and_extract(target_spec: dict, extraction_spec,
                       *, client=None, proxy_client=None,
                       owner_kind=None, owner_id=None,
@@ -579,6 +935,14 @@ def fetch_and_extract(target_spec: dict, extraction_spec,
             validate_next_selector(next_selector)
         except ValueError:
             return {"ok": False, "reason": "invalid_next_selector", "url": url}
+    is_json = spec_uses_json(extraction_spec)
+    json_script_selector = (target_spec or {}).get("json_script_selector")
+    item_selector_check = (target_spec or {}).get("item_selector")
+    if item_selector_check:
+        if is_json and not is_json_selector(item_selector_check):
+            return {"ok": False, "reason": "invalid_item_selector", "url": url}
+        if not is_json and is_json_selector(item_selector_check):
+            return {"ok": False, "reason": "invalid_item_selector", "url": url}
     try:
         max_pages = max(1, min(int((target_spec or {}).get("max_pages") or 5), 20))
     except (TypeError, ValueError):
@@ -623,6 +987,8 @@ def fetch_and_extract(target_spec: dict, extraction_spec,
         pages_fetched = 0
         partial_reason = None
         seen_pages: set[str] = set()
+        seen_signatures: set[str] = set()
+        deduped_rows = 0
         current = url
         first_failure: dict | None = None
         while pages_fetched < max_pages:
@@ -690,9 +1056,32 @@ def fetch_and_extract(target_spec: dict, extraction_spec,
                 break
             page_html = _response_text(resp)
             remaining = limit - len(rows)
-            page_rows = extract_rows(page_html, extraction_spec,
-                                     item_selector=item_selector,
-                                     max_rows=remaining, base_url=page_url)
+            parsed_root = JSON_MISSING
+            if is_json:
+                parsed_root = _load_json_root(page_html, json_script_selector)
+                if parsed_root is JSON_MISSING:
+                    if pages_fetched == 0:
+                        return {"ok": False, "reason": "invalid_json", "url": page_url}
+                    partial_reason = "invalid_json"
+                    break
+                page_rows = extract_json_rows(
+                    parsed_root, extraction_spec,
+                    item_selector=item_selector, max_rows=max(remaining, 1))
+            else:
+                page_rows = extract_rows(page_html, extraction_spec,
+                                         item_selector=item_selector,
+                                         max_rows=remaining, base_url=page_url)
+            page_signatures: set[str] = set()
+            kept_rows: list[dict] = []
+            for row in page_rows:
+                sig = _row_signature(row)
+                if sig in seen_signatures:
+                    deduped_rows += 1
+                    continue
+                kept_rows.append(row)
+                page_signatures.add(sig)
+            seen_signatures.update(page_signatures)
+            page_rows = kept_rows
             if next_selector:
                 for row in page_rows:
                     row["_page"] = pages_fetched + 1
@@ -704,14 +1093,18 @@ def fetch_and_extract(target_spec: dict, extraction_spec,
             outcome = "ok"
             if len(rows) >= limit or not next_selector:
                 break
-            next_url = find_next_url(page_html, next_selector, page_url)
+            if is_json and is_json_selector(next_selector):
+                next_url = find_json_next_url(parsed_root, next_selector, page_url)
+            else:
+                next_url = find_next_url(page_html, next_selector, page_url)
             if not next_url or next_url in seen_pages:
                 break
             current = next_url
         if first_failure is not None and not rows:
             return first_failure
         result = {"ok": True, "rows": rows,
-                  "url": page_url if pages_fetched <= 1 else url}
+                  "url": page_url if pages_fetched <= 1 else url,
+                  "deduped_rows": deduped_rows}
         if next_selector:
             result["pages"] = pages_fetched
             if partial_reason:

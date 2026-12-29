@@ -23,6 +23,11 @@ import urllib.parse
 from datetime import datetime, timezone
 from pathlib import Path
 
+from fd_open_data_mcp.json_source import (
+    JSON_MISSING,
+    analyze_json_payload,
+    try_parse_json_text,
+)
 from fd_open_data_mcp.target_safety import (
     check_redirect,
     check_target,
@@ -102,6 +107,65 @@ def append_probe_record(record: dict, *, path=None) -> Path:
     return target
 
 
+def _parse_span_attr(raw) -> int:
+    try:
+        n = int(str(raw).strip())
+    except (TypeError, ValueError):
+        return 1
+    if n < 1:
+        return 1
+    return min(n, 50)
+
+
+def _expand_table_row(table: dict, raw_cells: list[dict]) -> tuple[list[str], list[str]]:
+    """展开 rowspan/colspan：跨列复制文本、跨行用占位队列补齐后续行。"""
+    if not raw_cells:
+        return [], []
+    pending = table.setdefault("pending", {})
+    texts: list[str] = []
+    tags: list[str] = []
+    col = 0
+
+    def _fill_pending(c: int) -> int:
+        while c in pending:
+            entry = pending[c]
+            texts.append(entry.get("text") or "")
+            tags.append(entry.get("tag") or "td")
+            entry["left"] = int(entry.get("left") or 0) - 1
+            if entry["left"] <= 0:
+                del pending[c]
+            c += 1
+        return c
+
+    for cell in raw_cells:
+        col = _fill_pending(col)
+        colspan = max(1, int(cell.get("colspan") or 1))
+        rowspan = max(1, int(cell.get("rowspan") or 1))
+        text = cell.get("text") or ""
+        tag = cell.get("tag") or "td"
+        for j in range(colspan):
+            idx = col + j
+            texts.append(text)
+            tags.append(tag)
+            if rowspan > 1:
+                pending[idx] = {"text": text, "tag": tag, "left": rowspan - 1}
+        col += colspan
+    col = _fill_pending(col)
+    for c in sorted(k for k in list(pending) if k >= col):
+        while len(texts) < c:
+            texts.append("")
+            tags.append("td")
+        if c not in pending:
+            continue
+        entry = pending[c]
+        texts.append(entry.get("text") or "")
+        tags.append(entry.get("tag") or "td")
+        entry["left"] = int(entry.get("left") or 0) - 1
+        if entry["left"] <= 0:
+            del pending[c]
+    return texts, tags
+
+
 # ── HTML 结构分析（纯函数）───────────────────────────────────────────────────
 class _StructureParser(html.parser.HTMLParser):
     """一遍扫完：title、表格（行→单元格文本）、带 id/class 的元素文本候选。"""
@@ -135,21 +199,33 @@ class _StructureParser(html.parser.HTMLParser):
             self._in_title = True
         el = self._add_element(tag, attr, push=True)
         if tag == "table":
-            self._table_stack.append({"rows": [], "row": None, "row_tags": [],
-                                      "cell": None, "cell_tag": None, "el": el,
-                                      "thead_depth": 0, "row_in_thead": False,
-                                      "rows_in_thead": []})
+            self._table_stack.append({
+                "rows": [], "row": None, "row_tags": [], "row_cells": [],
+                "rows_tr_idx": [], "rows_raw_tags": [], "tr_index": 0,
+                "pending": {}, "cell": None, "cell_tag": None, "el": el,
+                "thead_depth": 0, "row_in_thead": False,
+                "rows_in_thead": []})
         elif tag == "thead" and self._table_stack:
             self._table_stack[-1]["thead_depth"] = (
                 self._table_stack[-1].get("thead_depth", 0) + 1)
         elif tag == "tr" and self._table_stack:
-            self._table_stack[-1]["row"] = []
-            self._table_stack[-1]["row_tags"] = []
-            self._table_stack[-1]["row_in_thead"] = (
-                self._table_stack[-1].get("thead_depth", 0) > 0)
+            table = self._table_stack[-1]
+            table["row"] = []
+            table["row_tags"] = []
+            table["row_cells"] = []
+            table["tr_index"] = table.get("tr_index", 0) + 1
+            table["row_tr_idx"] = table["tr_index"]
+            table["row_in_thead"] = (
+                table.get("thead_depth", 0) > 0)
         elif tag in ("td", "th") and self._table_stack and self._table_stack[-1]["row"] is not None:
-            self._table_stack[-1]["cell"] = []
-            self._table_stack[-1]["cell_tag"] = tag
+            table = self._table_stack[-1]
+            table["cell"] = []
+            table["cell_tag"] = tag
+            table["cell_meta"] = {
+                "tag": tag,
+                "colspan": _parse_span_attr(attr.get("colspan")),
+                "rowspan": _parse_span_attr(attr.get("rowspan")),
+            }
 
     def handle_startendtag(self, tag, attrs):
         attr = {k: (v or "") for k, v in attrs}
@@ -173,21 +249,36 @@ class _StructureParser(html.parser.HTMLParser):
         if tag in ("td", "th") and self._table_stack:
             table = self._table_stack[-1]
             if table["cell"] is not None:
+                meta = table.get("cell_meta") or {}
                 table["row"].append(_clean(" ".join(table["cell"])))
                 table["row_tags"].append(table["cell_tag"] or tag)
+                table.setdefault("row_cells", []).append({
+                    "text": _clean(" ".join(table["cell"])),
+                    "tag": table["cell_tag"] or tag,
+                    "colspan": meta.get("colspan", 1),
+                    "rowspan": meta.get("rowspan", 1),
+                })
                 table["cell"] = None
                 table["cell_tag"] = None
+                table["cell_meta"] = None
         elif tag == "tr" and self._table_stack:
             table = self._table_stack[-1]
             if table["row"] is not None:
-                if any(c for c in table["row"]):
-                    table["rows"].append(table["row"])
+                raw_cells = table.get("row_cells") or []
+                texts, tags = _expand_table_row(table, raw_cells)
+                if any(c for c in texts):
+                    table["rows"].append(texts)
                     # row_tags / rows_in_thead 与 rows 对齐：只保留有内容的行
-                    table.setdefault("rows_tags", []).append(table.get("row_tags") or [])
+                    table.setdefault("rows_tags", []).append(tags)
                     table.setdefault("rows_in_thead", []).append(
                         bool(table.get("row_in_thead")))
+                    table.setdefault("rows_tr_idx", []).append(
+                        table.get("row_tr_idx") or table.get("tr_index", 1))
+                    table.setdefault("rows_raw_tags", []).append(
+                        [c.get("tag") or "td" for c in raw_cells])
                 table["row"] = None
                 table["row_tags"] = []
+                table["row_cells"] = []
                 table["row_in_thead"] = False
         elif tag == "thead" and self._table_stack:
             table = self._table_stack[-1]
@@ -710,6 +801,107 @@ def _collect_repeat_groups(parser: _StructureParser) -> list[tuple[str, list[dic
     return groups
 
 
+def _kv_field_name(raw_key: str, used: set[str]) -> str:
+    base = _clean(raw_key)
+    base = re.sub(r"[^0-9A-Za-z_\u4e00-\u9fff-]+", "_", base).strip("_")[:40]
+    return _unique_name(base or "field", used)
+
+
+def _kv_table_spec(table: dict) -> dict | None:
+    """详情页键值规格表：每行 ``<th>键</th><td>值</td>`` → 拍平成单行字段。"""
+    rows = table.get("rows") or []
+    if len(rows) < 2:
+        return None
+    tags_rows = table.get("rows_tags") or []
+    raw_tags = table.get("rows_raw_tags") or []
+    rows_in_thead = table.get("rows_in_thead") or []
+    first_tags = raw_tags[0] if raw_tags else (tags_rows[0] if tags_rows else [])
+    if first_tags and all(t == "th" for t in first_tags):
+        return None  # 正常列表的表头行，不是键值表
+    if rows_in_thead and rows_in_thead[0]:
+        return None
+    pairs = []
+    for i, row in enumerate(rows[:80]):
+        row_tags = raw_tags[i] if i < len(raw_tags) else (
+            tags_rows[i] if i < len(tags_rows) else [])
+        if len(row) < 2 or not row_tags or row_tags[0] != "th":
+            return None
+        key = _clean(row[0])
+        if not key:
+            return None
+        value_idx = None
+        for ci in range(1, len(row)):
+            tag = row_tags[ci] if ci < len(row_tags) else ""
+            if tag == "td" and _clean(row[ci]):
+                value_idx = ci
+                break
+        if value_idx is None:
+            return None
+        pairs.append((i, key, value_idx, _clean(row[value_idx]), row_tags))
+        if len(pairs) >= 12:
+            break
+    if len(pairs) < 2:
+        return None
+    keys = [p[1] for p in pairs]
+    if len(keys) != len(set(keys)):
+        return None
+    table_sel = _table_selector(table)
+    tr_indices = table.get("rows_tr_idx") or []
+    used: set[str] = set()
+    fields: list[dict] = []
+    preview: dict = {}
+    for i, key, vidx, val, row_tags in pairs:
+        tr_idx = tr_indices[i] if i < len(tr_indices) else (i + 1)
+        cell_tag = row_tags[vidx] if vidx < len(row_tags) and row_tags[vidx] else "td"
+        nth = sum(1 for t in row_tags[:vidx + 1] if t == cell_tag) or 1
+        selector = f"{table_sel} tr:nth-of-type({tr_idx}) {cell_tag}:nth-of-type({nth})"
+        name = _kv_field_name(key, used)
+        fields.append({"name": name, "selector": selector})
+        preview[name] = val
+    return {"fields": fields, "preview_row": preview, "row_count": len(pairs)}
+
+
+def _script_selector(el: dict) -> str:
+    if el.get("id"):
+        return f"script#{el['id']}"
+    root = el
+    while root.get("parent") is not None:
+        root = root["parent"]
+    return _path_selector_to(el, root)
+
+
+def _embedded_json_analysis(parser: _StructureParser) -> tuple[str, dict] | None:
+    """扫描 JSON/JSON-LD/__NEXT_DATA__ 脚本，挑一个结构最丰富的分析结果。"""
+    best = None
+    best_score = 0
+    for el in parser.elements:
+        if el.get("tag") != "script":
+            continue
+        attrs = el.get("attrs") or {}
+        typ = (attrs.get("type") or "").lower()
+        el_id = (el.get("id") or "").strip()
+        if "json" not in typ and el_id not in (
+                "__NEXT_DATA__", "__INITIAL_STATE__", "__APOLLO_STATE__"):
+            continue
+        raw = "".join(el.get("text") or []).strip()
+        if not raw or len(raw) > 2_000_000:
+            continue
+        parsed = try_parse_json_text(raw)
+        if parsed is JSON_MISSING:
+            continue
+        sel = _script_selector(el)
+        res = analyze_json_payload(parsed, script_selector=sel)
+        coll = res.get("suggested_collection")
+        if coll:
+            score = coll["row_count"] * (10 + len(coll["fields"]))
+        else:
+            score = len(res.get("suggested_extraction_spec") or []) + (
+                5 if res.get("preview_rows") else 0)
+        if score > best_score:
+            best_score, best = score, (sel, res)
+    return best
+
+
 def analyze_html(html: str, *, max_tables: int = 5, max_candidates: int = 12,
                  base_url: str | None = None) -> dict:
     """从 HTML 里抽结构证据 + 初始字段建议（纯函数，不联网）。
@@ -717,6 +909,7 @@ def analyze_html(html: str, *, max_tables: int = 5, max_candidates: int = 12,
     除了兼容旧契约的 ``suggested_extraction_spec``，还识别两类多行列表：
     带表头的数据表（``mode=table``）与重复卡片/条目（``mode=cards``），放在
     ``suggested_collection`` 里并附前 3 行 ``preview_rows`` 作为「先证可用」样本。
+    详情页键值规格表会拍平成单行字段；HTML 结构弱时回退分析嵌入式 JSON 脚本。
     """
     parser = _StructureParser()
     try:
@@ -739,6 +932,30 @@ def analyze_html(html: str, *, max_tables: int = 5, max_candidates: int = 12,
             "sample_rows": rows[1:4],
             "selector": _table_selector(table),
         })
+
+    # 键值规格表优先于列表/卡片：详情页常见「价格：199 / 材质：棉」拍平成单行。
+    kv_spec = None
+    for table in sorted(parser.tables,
+                        key=lambda t: (len(t["rows"]),
+                                       max((len(r) for r in t["rows"]), default=0)),
+                        reverse=True):
+        kv_spec = _kv_table_spec(table)
+        if kv_spec:
+            break
+    if kv_spec:
+        pagination = _next_link_candidate(parser, base_url=base_url)
+        return {
+            "title": title,
+            "tables": tables,
+            "field_candidates": [],
+            "suggested_extraction_spec": kv_spec["fields"],
+            "suggested_collection": None,
+            "suggested_item_selector": None,
+            "suggested_fields": None,
+            "suggested_pagination": pagination,
+            "preview_rows": [kv_spec["preview_row"]],
+            "json_script_selector": None,
+        }
 
     grouped: dict[str, dict] = {}
     for el in parser.elements:
@@ -810,9 +1027,8 @@ def analyze_html(html: str, *, max_tables: int = 5, max_candidates: int = 12,
             suggested.append(field)
             existing.add(cand["selector"])
 
-    pagination = _next_link_candidate(parser)
-
-    return {
+    pagination = _next_link_candidate(parser, base_url=base_url)
+    result = {
         "title": title,
         "tables": tables,
         "field_candidates": candidates,
@@ -822,8 +1038,27 @@ def analyze_html(html: str, *, max_tables: int = 5, max_candidates: int = 12,
         "suggested_fields": collection["fields"] if collection else None,
         "suggested_pagination": pagination,
         "preview_rows": collection["preview_rows"] if collection else [],
+        "json_script_selector": None,
     }
-
+    if collection is None and len(suggested) <= 1:
+        embedded = _embedded_json_analysis(parser)
+        if embedded:
+            sel, jres = embedded
+            if jres.get("suggested_collection") or jres.get("suggested_extraction_spec"):
+                coll = jres.get("suggested_collection")
+                if coll:
+                    coll = dict(coll)
+                    coll["json_script_selector"] = sel
+                result["suggested_extraction_spec"] = jres.get("suggested_extraction_spec") or []
+                result["suggested_collection"] = coll
+                result["suggested_item_selector"] = jres.get("suggested_item_selector")
+                result["suggested_fields"] = jres.get("suggested_fields")
+                result["suggested_pagination"] = (
+                    jres.get("suggested_pagination") or result["suggested_pagination"])
+                result["preview_rows"] = jres.get("preview_rows") or []
+                result["json_script_selector"] = sel
+                result["title"] = result["title"] or jres.get("title")
+    return result
 
 # ── 抓取（安全闸 + 连接钉 IP + robots + 逐跳重定向复核）────────────────────
 def _nth_of_type_part(el: dict) -> str:
@@ -887,34 +1122,293 @@ def _label_says_next(label: str) -> bool:
     return bool(re.search(r"(^|[^a-z])next([^a-z]|$)", label)) or "下一页" in label or "下页" in label
 
 
-def _next_link_candidate(parser: "_StructureParser") -> dict | None:
-    """从页面链接里找「下一页」候选，并给出可复用的选择器。
+_PAGE_QUERY_KEYS = {
+    "page", "p", "pageno", "pagenum", "pageindex", "pn", "pg",
+    "curpage", "currentpage", "page_no", "page_num", "page_index",
+}
+_NEXT_DATA_ATTRS = ("href", "data-href", "data-url", "data-next", "data-next-url",
+                    "data-page-url", "data-pageurl", "data-link")
+_LOAD_MORE_CLASS_RE = re.compile(
+    r"(^|[-_])(load|show|view)[-_]?more($|[-_])|loadmore|btn[-_]more|more[-_]btn", re.I)
+_LOAD_MORE_TEXT_RE = re.compile(
+    r"load\s*more|show\s*more|view\s*more|加载更多|查看更多|显示更多", re.I)
 
-    信号：rel=next、next 类/id/aria-label/title、分页容器（祖先最多 4 层，兼容
-    Bootstrap 的 ul.pagination > li > a「Next」）内的下一页文案，或 head 中的
-    ``<link rel=next>``。禁用/空链接跳过。
+
+def _usable_link_value(value) -> str | None:
+    raw = (value or "").strip()
+    if not raw or raw.startswith("#") or raw.lower().startswith(
+            ("javascript:", "mailto:", "tel:")):
+        return None
+    if raw.lower() in {"true", "false", "1", "0", "null", "none"}:
+        return None
+    return raw
+
+
+def _usable_option_value(value) -> str | None:
+    raw = (value or "").strip()
+    if not raw or raw.startswith("#") or raw.lower().startswith(
+            ("javascript:", "mailto:", "tel:")):
+        return None
+    return raw
+
+
+def _usable_href_from_attrs(attrs: dict, *, allow_data: bool = True) -> str | None:
+    attr_names = _NEXT_DATA_ATTRS if allow_data else ("href",)
+    for name in attr_names:
+        val = _usable_link_value(attrs.get(name))
+        if val:
+            return val
+    return None
+
+
+def _page_num_from_url(url: str | None) -> int | None:
+    if not url:
+        return None
+    try:
+        parsed = urllib.parse.urlsplit(url)
+    except ValueError:
+        return None
+    for k, v in urllib.parse.parse_qsl(parsed.query, keep_blank_values=True):
+        if k.strip().lower() in _PAGE_QUERY_KEYS and re.fullmatch(r"\d{1,5}", v.strip()):
+            return int(v.strip())
+    path = parsed.path or ""
+    m = re.search(r"/(?:page|p)/(\d+)(?:/|$)", path, re.I)
+    if m:
+        return int(m.group(1))
+    m = re.search(r"(?:^|[-_/])page[-_]?(\d+)(?:\.html?)?$", path, re.I)
+    if m:
+        return int(m.group(1))
+    return None
+
+
+def _visible_current_page(parser: "_StructureParser") -> int | None:
+    current_classes = {"active", "current", "selected", "is-active", "is-current",
+                       "on", "cur"}
+    for el in parser.elements:
+        attrs = el.get("attrs") or {}
+        classes = {c.lower() for c in (el.get("classes") or ())}
+        aria = (attrs.get("aria-current") or "").lower()
+        is_current = (aria in ("page", "true") or bool(classes & current_classes))
+        if not is_current:
+            continue
+        text = _clean(" ".join(el.get("text") or []))
+        if re.fullmatch(r"\d{1,5}", text):
+            return int(text)
+    return None
+
+
+def _pager_selector(el: dict, pager_ancestor: dict | None,
+                    preferred_classes: list[str] | None = None) -> str | None:
+    tag = el.get("tag") or "a"
+    parent = el.get("parent") or None
+    if el.get("id"):
+        return f"{tag}#{el['id']}"
+    if preferred_classes:
+        token = sorted(preferred_classes, key=lambda c: (len(c), c))[0]
+        if re.fullmatch(r"[A-Za-z0-9_-]+", token):
+            return f"{tag}.{token}"
+    rel = ((el.get("attrs") or {}).get("rel") or "").lower().split()
+    if tag == "a" and "next" in rel and rel == ["next"]:
+        return "a[rel=next]"
+    parent_next = False
+    if parent:
+        parent_classes = [c.lower() for c in (parent.get("classes") or [])]
+        parent_id = (parent.get("id") or "").lower()
+        parent_next = bool(
+            parent_id == "next" or "next" in parent_id.split("-")
+            or "next" in parent_id.split("_")
+            or any(c in {"next", "nextpage", "next-page", "page-next",
+                         "pager-next", "pagination-next", "next-btn",
+                         "next-link"} or re.search(r"(^|[-_])next($|[-_])", c)
+                   for c in parent_classes)
+        )
+    if parent_next and parent:
+        parent_sel = None
+        if parent.get("id"):
+            parent_sel = f"{parent.get('tag', 'div')}#{parent['id']}"
+        elif parent.get("classes"):
+            token = sorted(parent["classes"], key=lambda c: (len(c), c))[0]
+            if re.fullmatch(r"[A-Za-z0-9_-]+", token):
+                parent_sel = f"{parent.get('tag', 'div')}.{token}"
+        if parent_sel:
+            siblings = [c for c in (parent.get("children") or [])
+                        if c.get("tag") == tag]
+            idx = next((i for i, c in enumerate(siblings, 1) if c is el), 1)
+            return f"{parent_sel} {tag}:nth-of-type({idx})"
+    if pager_ancestor is not None:
+        return _path_selector_to(el, pager_ancestor)
+    if parent:
+        parent_sel = None
+        if parent.get("id"):
+            parent_sel = f"{parent.get('tag', 'div')}#{parent['id']}"
+        elif parent.get("classes"):
+            token = sorted(parent["classes"], key=lambda c: (len(c), c))[0]
+            if re.fullmatch(r"[A-Za-z0-9_-]+", token):
+                parent_sel = f"{parent.get('tag', 'div')}.{token}"
+        if parent_sel:
+            siblings = [c for c in (parent.get("children") or [])
+                        if c.get("tag") == tag]
+            idx = next((i for i, c in enumerate(siblings, 1) if c is el), 1)
+            return f"{parent_sel} {tag}:nth-of-type({idx})"
+    root = el
+    while root.get("parent") is not None:
+        root = root["parent"]
+    return _path_selector_to(el, root)
+
+
+def _select_pager_candidate(el: dict, base_url: str | None) -> dict | None:
+    attrs = el.get("attrs") or {}
+    hint = " ".join([
+        (el.get("id") or ""),
+        attrs.get("name") or "",
+        *[c for c in (el.get("classes") or ())],
+    ]).lower()
+    in_pager = _nearest_pager_ancestor(el) is not None
+    if not re.search(r"(pag(e|es|ing|er)|fenye)", hint) and not in_pager:
+        return None
+    if re.search(r"(page[-_]?size|per[-_]?page|limit|pagesize)", hint):
+        return None
+    options = [c for c in (el.get("children") or []) if c.get("tag") == "option"]
+    if len(options) < 2:
+        return None
+    usable = []
+    for opt in options:
+        raw = ((opt.get("attrs") or {}).get("value") or "").strip()
+        if not raw:
+            raw = _clean(" ".join(opt.get("text") or []))
+        if not _usable_option_value(raw):
+            continue
+        usable.append((opt, raw))
+    if len(usable) < 2:
+        return None
+    selected_idx = next(
+        (i for i, opt in enumerate(options)
+         if (opt.get("attrs") or {}).get("selected") is not None), None)
+    next_raw = None
+    if selected_idx is not None:
+        for opt in options[selected_idx + 1:]:
+            raw = ((opt.get("attrs") or {}).get("value") or "").strip()
+            if not raw:
+                raw = _clean(" ".join(opt.get("text") or []))
+            if _usable_option_value(raw):
+                next_raw = raw
+                break
+    else:
+        current = _page_num_from_url(base_url) or (1 if base_url else None)
+        if current is not None:
+            candidates = []
+            for i, (opt, raw) in enumerate(usable):
+                num = int(raw) if raw.isdigit() else _page_num_from_url(
+                    urllib.parse.urljoin(base_url or "", raw))
+                if num is not None and num > current:
+                    candidates.append((num, i, raw))
+            if candidates:
+                next_raw = min(candidates, key=lambda x: (x[0], x[1]))[2]
+        if next_raw is None:
+            next_raw = usable[1][1]
+    if next_raw is None:
+        return None
+    select_sel = None
+    if el.get("id"):
+        select_sel = f"select#{el['id']}"
+    elif attrs.get("name"):
+        name = attrs["name"].strip()
+        if re.fullmatch(r"[A-Za-z0-9_-]+", name):
+            select_sel = f"select[name={name}]"
+    if not select_sel:
+        pager_ancestor = _nearest_pager_ancestor(el)
+        if pager_ancestor is not None:
+            select_sel = _path_selector_to(el, pager_ancestor)
+        else:
+            root = el
+            while root.get("parent") is not None:
+                root = root["parent"]
+            select_sel = _path_selector_to(el, root)
+    sample = next_raw
+    template = attrs.get("data-url-template") or attrs.get("data-href-template") or ""
+    if template and ("{value}" in template or "%s" in template):
+        template = template.replace("{value}", next_raw) if "{value}" in template else template % next_raw
+        sample = urllib.parse.urljoin(base_url or "", template)
+    elif next_raw.isdigit():
+        name = attrs.get("name") or "page"
+        if base_url:
+            parsed = urllib.parse.urlsplit(base_url)
+            q = dict(urllib.parse.parse_qsl(parsed.query, keep_blank_values=True))
+            q[name] = next_raw
+            sample = urllib.parse.urlunsplit((
+                parsed.scheme, parsed.netloc, parsed.path,
+                urllib.parse.urlencode(q), parsed.fragment))
+        else:
+            sample = f"?{name}={next_raw}"
+    else:
+        sample = urllib.parse.urljoin(base_url or "", next_raw)
+    return {"next_selector": select_sel, "sample_next_href": sample,
+            "text": f"select:{next_raw}"[:40]}
+
+
+def _next_link_candidate(parser: "_StructureParser", *,
+                         base_url: str | None = None) -> dict | None:
+    """从页面链接/控件里找「下一页」候选，并给出可复用的选择器。
+
+    信号优先级：rel=next / next 类或文案 / load more / head link；无显式 next 时
+    回退数字页码列表（按当前页推断下一个页码）、``<select>`` 页码下拉；
+    并支持按钮/元素的 ``data-href`` / ``data-url`` / ``data-next`` 等属性。
     """
     head_next = None
+    select_candidate = None
+    more_candidate = None
+    numbered: list[dict] = []
     for el in parser.elements:
-        tag = el.get("tag")
-        if tag not in ("a", "link"):
-            continue
+        tag = el.get("tag") or ""
         attrs = el.get("attrs") or {}
-        href = (attrs.get("href") or "").strip()
-        if not href or href.startswith("#") or href.lower().startswith(
-                ("javascript:", "mailto:", "tel:")):
+        if tag == "select":
+            if select_candidate is None:
+                select_candidate = _select_pager_candidate(el, base_url)
             continue
-        rel = (attrs.get("rel") or "").lower().split()
         if tag == "link":
-            if "next" in rel and head_next is None:
+            href = _usable_link_value(attrs.get("href"))
+            rel = (attrs.get("rel") or "").lower().split()
+            if href and "next" in rel and head_next is None:
                 head_next = {"next_selector": "link[rel=next]",
                              "sample_next_href": href, "text": None}
             continue
-        classes = [c.lower() for c in (el.get("classes") or [])]
-        if attrs.get("disabled") is not None or (
-                attrs.get("aria-disabled") or "").lower() == "true" or                 any(c in ("disabled", "is-disabled") for c in classes):
+        if tag not in ("a", "button", "div", "li", "span"):
             continue
+        allow_data = tag != "a" or True
+        data_href = _usable_href_from_attrs(attrs, allow_data=allow_data)
+        is_anchor = tag == "a"
+        if tag not in ("a", "button"):
+            if not data_href:
+                continue
+        classes_l = [c.lower() for c in (el.get("classes") or ())]
+        disabled = (attrs.get("disabled") is not None or
+                    (attrs.get("aria-disabled") or "").lower() == "true" or
+                    any(c in ("disabled", "is-disabled") for c in classes_l))
         text = _clean(" ".join(el.get("text") or [])).lower()
+        pager_ancestor = _nearest_pager_ancestor(el)
+        in_pager = pager_ancestor is not None
+        # 数字页码链接（无显式 next 时的回退）
+        if is_anchor and data_href and not disabled and len(text) <= 4 and re.fullmatch(r"\d{1,5}", text):
+            href_abs = urllib.parse.urljoin(base_url, data_href) if base_url else data_href
+            href_page = _page_num_from_url(href_abs)
+            parent = el.get("parent") or {}
+            numeric_siblings = [c for c in (parent.get("children") or [])
+                                if c.get("tag") == "a" and re.fullmatch(
+                                    r"\d{1,5}", _clean(" ".join(c.get("text") or [])))]
+            pager_like = in_pager or href_page is not None or len(numeric_siblings) >= 2
+            if pager_like:
+                numbered.append({
+                    "page": int(text), "href": data_href, "el": el,
+                    "pager": pager_ancestor, "text": text,
+                })
+        # 无可用 URL 的控件无法翻页（纯 JS 按钮跳过）
+        if not data_href or disabled:
+            continue
+        if tag not in ("a", "button") and not (
+                text or any(c in ("next", "load-more", "loadmore") for c in classes_l)
+                or in_pager):
+            continue
+        rel = (attrs.get("rel") or "").lower().split()
         parent = el.get("parent") or {}
         parent_classes = [c.lower() for c in (parent.get("classes") or [])]
         parent_id = (parent.get("id") or "").lower()
@@ -926,7 +1420,7 @@ def _next_link_candidate(parser: "_StructureParser") -> dict | None:
                          "next-link"} or re.search(r"(^|[-_])next($|[-_])", c)
                    for c in parent_classes)
         )
-        next_classes = [c for c in classes if c in {
+        next_classes = [c for c in classes_l if c in {
             "next", "nextpage", "next-page", "page-next", "pager-next",
             "pagination-next", "next-btn", "next-link",
         } or re.search(r"(^|[-_])next($|[-_])", c)]
@@ -936,62 +1430,82 @@ def _next_link_candidate(parser: "_StructureParser") -> dict | None:
         }
         aria_next = _label_says_next(attrs.get("aria-label") or "")
         title_next = _label_says_next(attrs.get("title") or "")
-        pager_ancestor = _nearest_pager_ancestor(el)
-        in_pager = pager_ancestor is not None
         strong = ("next" in rel or bool(next_classes) or parent_next
                   or chinese_next or aria_next or title_next
-                  or (other_text and in_pager))
-        if not strong:
+                  or (other_text and (in_pager or tag == "button")))
+        more_classes = [c for c in classes_l if _LOAD_MORE_CLASS_RE.search(c)]
+        more_text = bool(_LOAD_MORE_TEXT_RE.search(text))
+        is_more = bool(more_classes or more_text)
+        if not strong and not is_more:
             continue
+        preferred = next_classes
         selector = None
         if el.get("id"):
-            selector = f"a#{el['id']}"
-        elif next_classes:
-            token = sorted(next_classes, key=lambda c: (len(c), c))[0]
+            selector = f"{tag}#{el['id']}"
+        elif preferred:
+            token = sorted(preferred, key=lambda c: (len(c), c))[0]
             if re.fullmatch(r"[A-Za-z0-9_-]+", token):
-                selector = f"a.{token}"
-        if not selector and "next" in rel and rel == ["next"]:
+                selector = f"{tag}.{token}"
+        if not selector and "next" in rel and rel == ["next"] and tag == "a":
             selector = "a[rel=next]"
-        if not selector and parent_next:
-            parent_sel = None
-            if parent.get("id"):
-                parent_sel = f"{parent.get('tag', 'div')}#{parent['id']}"
-            elif parent.get("classes"):
-                token = sorted(parent["classes"], key=lambda c: (len(c), c))[0]
-                if re.fullmatch(r"[A-Za-z0-9_-]+", token):
-                    parent_sel = f"{parent.get('tag', 'div')}.{token}"
-            if parent_sel:
-                siblings = [c for c in (parent.get("children") or [])
-                            if c.get("tag") == "a"]
-                idx = next((i for i, c in enumerate(siblings, 1) if c is el), 1)
-                selector = f"{parent_sel} a:nth-of-type({idx})"
-        if not selector and pager_ancestor is not None:
-            selector = _path_selector_to(el, pager_ancestor)
-        if not selector and parent:
-            parent_sel = None
-            if parent.get("id"):
-                parent_sel = f"{parent.get('tag', 'div')}#{parent['id']}"
-            elif parent.get("classes"):
-                token = sorted(parent["classes"], key=lambda c: (len(c), c))[0]
-                if re.fullmatch(r"[A-Za-z0-9_-]+", token):
-                    parent_sel = f"{parent.get('tag', 'div')}.{token}"
-            if parent_sel:
-                siblings = [c for c in (parent.get("children") or [])
-                            if c.get("tag") == "a"]
-                idx = next((i for i, c in enumerate(siblings, 1) if c is el), 1)
-                selector = f"{parent_sel} a:nth-of-type({idx})"
         if not selector:
-            root = el
-            while root.get("parent") is not None:
-                root = root["parent"]
-            selector = _path_selector_to(el, root)
+            selector = _pager_selector(el, pager_ancestor, preferred)
         if not selector:
             continue
-        return {"next_selector": selector, "sample_next_href": href,
+        cand = {"next_selector": selector, "sample_next_href": data_href,
                 "text": text[:40] or None}
-    return head_next
+        if strong:
+            return cand
+        if is_more and more_candidate is None:
+            more_candidate = cand
 
-
+    if head_next:
+        return head_next
+    if numbered:
+        current = _visible_current_page(parser)
+        if current is None:
+            current = _page_num_from_url(base_url) if base_url else None
+        if current is None and base_url:
+            current = 1
+        pages: dict[int, dict] = {}
+        for item in numbered:
+            pages.setdefault(item["page"], item)
+        ordered = [pages[k] for k in sorted(pages)]
+        chosen = None
+        if current is not None:
+            greater = [it for it in ordered if it["page"] > current]
+            if greater:
+                chosen = greater[0]
+        else:
+            if len(ordered) >= 2:
+                chosen = ordered[1] if ordered[0]["page"] == 1 else ordered[0]
+        if chosen is not None:
+            # 数字页码没有稳定的「下一页」锚点（当前页常被替换成 span，锚点序号会漂移），
+            # 返回分页容器选择器，由运行期按当前 URL 页码动态选下一个更大的页码链接。
+            container = chosen.get("pager")
+            if container is None:
+                parent = chosen["el"].get("parent")
+                siblings = [c for c in (parent.get("children") or [])
+                            if c.get("tag") == "a" and re.fullmatch(
+                                r"\d{1,5}", _clean(" ".join(c.get("text") or [])))] if parent else []
+                if parent is not None and len(siblings) >= 2:
+                    container = parent
+            if container is not None and container is not chosen["el"]:
+                selector = _selector_for(container)
+                if not selector:
+                    root = container
+                    while root.get("parent") is not None:
+                        root = root["parent"]
+                    selector = _path_selector_to(container, root)
+            else:
+                selector = _pager_selector(chosen["el"], chosen["pager"], None)
+            if selector:
+                return {"next_selector": selector,
+                        "sample_next_href": chosen["href"],
+                        "text": chosen["text"] or None}
+    if select_candidate:
+        return select_candidate
+    return more_candidate
 def _fetch_html(url: str, *, client=None, respect_robots: bool = True,
                 resolver=None, max_redirects: int = _MAX_REDIRECTS) -> dict:
     import httpx
@@ -1087,13 +1601,21 @@ def probe_source(url: str, *, client=None, respect_robots: bool = True,
                 "requests_sent": fetched.get("requests_sent", 0),
             }
         else:
-            analysis = analyze_html(fetched["text"], base_url=fetched["final_url"])
+            raw_text = fetched["text"]
+            content_type = fetched.get("content_type", "") or ""
+            parsed_json = JSON_MISSING
+            if "json" in content_type.lower() or raw_text.lstrip()[:1] in ("{", "["):
+                parsed_json = try_parse_json_text(raw_text)
+            if parsed_json is not JSON_MISSING and isinstance(parsed_json, (dict, list)):
+                analysis = analyze_json_payload(parsed_json)
+            else:
+                analysis = analyze_html(raw_text, base_url=fetched["final_url"])
             result = {
                 "schema": PROBE_SCHEMA, "ok": True, "stage": "ok",
                 "url": url, "final_url": fetched["final_url"],
                 "status_code": fetched["status_code"],
-                "content_type": fetched["content_type"],
-                "bytes": len(fetched["text"].encode("utf-8", "ignore")),
+                "content_type": content_type,
+                "bytes": len(raw_text.encode("utf-8", "ignore")),
                 "robots_allowed": fetched.get("robots_allowed"),
                 "resolved_ips": fetched.get("resolved_ips", []),
                 "requests_sent": fetched.get("requests_sent", 1),

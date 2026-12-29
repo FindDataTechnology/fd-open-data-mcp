@@ -448,3 +448,41 @@ def test_crawl_request_dry_run_probe_http_error_is_probe_failed(session, grant, 
     assert out["status"] == "probe_failed"
     assert out["stage"] == "http" and out["reason"] == "http_403"
     assert out["probe"]["status_code"] == 403
+
+
+
+def test_crawl_request_propagates_embedded_json_script_and_json_selectors(
+        session, grant, monkeypatch):
+    fields = [{"name": "name", "json_path": "$.name"}]
+    probe = _fake_probe(
+        spec=fields,
+        suggested_collection={
+            "mode": "json_list",
+            "item_selector": "$.props.products",
+            "json_script_selector": "script#__NEXT_DATA__",
+            "fields": fields,
+            "preview_rows": [{"name": "苹果"}],
+            "row_count": 2,
+        },
+        json_script_selector="script#__NEXT_DATA__",
+        suggested_pagination={
+            "next_selector": "$.next",
+            "sample_next_href": "/page?p=2",
+            "text": None,
+        },
+    )
+    monkeypatch.setattr(
+        "fd_open_data_mcp.source_probe.probe_source",
+        lambda *a, **k: probe,
+    )
+
+    out = _payload(_call_tool(
+        "crawl_request", {"target_url": "https://example.com/catalog"}))
+    assert out["status"] == "submitted"
+    target = out["task"]["target_spec"]
+    assert out["mode"] == "list"
+    assert target["item_selector"] == "$.props.products"
+    assert target["json_script_selector"] == "script#__NEXT_DATA__"
+    assert target["next_selector"] == "$.next"
+    assert out["task"]["extraction_spec"] == fields
+    assert out["probe"]["json_script_selector"] == "script#__NEXT_DATA__"

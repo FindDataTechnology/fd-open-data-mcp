@@ -5,20 +5,39 @@
 爬虫运行器按排期抓取；结果按调用者自己的 custody 交付，不写 canonical。
 页面是数据表或重复卡片列表时，probe 会自动识别条目容器并给出多行抽取规格
 （前 3 行 `preview_rows` 可直接预览），云端一次返回整页列表而不是单条记录。
+详情页的键值规格表（`<tr><th>价格</th><td>199</td></tr>`）会拍平成单行字段；
 没有重复列表的详情页等单行页面，也会从唯一的语义字段（标题、价格、时间、主图
 等）给出 `suggested_extraction_spec`，不再只抽 `<title>`；表格用
 `<thead><tr><td>` 声明表头时同样能识别表头并从数据行开始抽取。
-卡片的无 class/id 标签（如 `<h3><a href=...>书名</a></h3>`）会自动补全路径选择器；
-嵌套包装层会被子字段去重、不重抽整块聚合文本；`href`/`src` 等相对地址按当前页
-URL 绝对化，`preview_rows` 与最终结果一致。卡片图片兼容懒加载与响应式写法
+数据表里的 `rowspan`/`colspan` 会按网格展开（跨列复制单元格文本、跨行用占位
+补齐后续行），表头与数据行保持对齐。卡片无 class/id 标签（如
+`<h3><a href=...>书名</a></h3>`）会自动补全路径选择器；嵌套包装层会被子字段
+去重、不重抽整块聚合文本；`href`/`src` 等相对地址按当前页 URL 绝对化，
+`preview_rows` 与最终结果一致。卡片图片兼容懒加载与响应式写法
 （`data-src`/`data-original`/`data-lazy-src`/`data-url`/`srcset` 首项）；
 数据表里含链接的列会自动追加 `<列名>_link`（`col` + `attr=href`）字段。
-页面带「下一页」链接（`rel=next`、next 类/id、`aria-label`/`title` 含 next，
-或分页容器里的「下一页」/`Next`，兼容 Bootstrap 的 `ul.pagination > li > a`；
-无正文链接时回退 `<link rel=next>`）时，probe 还会给出
-`suggested_pagination.next_selector`，云端默认最多翻 5 页合并结果（每页安全闸/
-robots 复核，行带 `_page`）。相对地址解析遵守页面 `<base href>`；响应未在 HTTP
-头声明编码时按 HTML `<meta charset>` 解码（兼容 GBK/GB2312 中文站点）。
+
+JSON 来源：直接返回 JSON 的接口（`application/json` 或正文为 `{`/`[`）会按
+JSON 结构识别列表/单对象；HTML 结构弱时回退分析嵌入式 JSON 脚本（
+`<script type="application/json">`、`application/ld+json`、`#__NEXT_DATA__`），
+并把脚本选择器放进 `target_spec.json_script_selector`。JSON 列表的
+`item_selector` 是 `$` 开头的 JSON 路径（如 `$` / `$.data.items`），字段用
+`{"name": "标题", "json_path": "$.title"}`（相对条目，`$` 表示条目自身），
+分页则识别响应里的 `next`/`next_url` 等字段并写成 JSON 路径 `next_selector`
+（如 `$.data.next`）。
+
+分页形态：页面带显式「下一页」链接（`rel=next`、next 类/id、`aria-label`/
+`title` 含 next、分页容器里的「下一页」/`Next`，兼容 Bootstrap
+`ul.pagination > li > a`；无正文链接时回退 `<link rel=next>`），或 load more
+按钮/元素（`data-href`/`data-url`/`data-next` 等属性），或没有显式 next 的数字
+页码列表（probe 返回分页容器选择器，运行期按 URL 当前页/高亮项动态选下一个更大
+页码），或页码 `<select>`（选中项后的下一项，支持数字 value 与
+`data-url-template="/list?page={value}"`）时，probe 都会给出
+`suggested_pagination.next_selector`。云端默认最多翻 5 页合并结果（每页安全闸/
+robots 复核，行带 `_page`）；跨页会去掉之前页面已出现过的完全重复行（同页内
+重复行保留），并在结果里返回 `deduped_rows` 统计。相对地址解析遵守页面
+`<base href>`；响应未在 HTTP 头声明编码时按 HTML `<meta charset>` 解码（兼容
+GBK/GB2312 中文站点）。
 
 ## 工具面（默认 consumer 面的一部分）
 
@@ -29,17 +48,24 @@ robots 复核，行带 `_page`）。相对地址解析遵守页面 `<base href>`
 
 多行抽取契约：
 
-- `item_selector`：重复条目容器选择器（如 `table.quotes tr`、`div.card`）。
+- `item_selector`：重复条目容器选择器（如 `table.quotes tr`、`div.card`）；
+  JSON 来源写 `$` 开头的 JSON 路径（如 `$.data.items` / `$`）。
   probe 识别到列表时放在 `probe.suggested_collection.item_selector`，不传时自动采用。
 - `fields` 在容器内查找（支持 tag / `.class` / `#id` / 空格后代 / `[attr=val]` /
-  `:nth-of-type(n)`）；表格列可写 `{"name": "均价", "col": 1}`，条目自身文本可写
-  `{"name": "label", "self": true}`；取属性加 `"attr": "href"`。
+  `:nth-of-type(n)`）；表格列可写 `{"name": "均价", "col": 1}`（自动按
+  `rowspan`/`colspan` 展开网格），条目自身文本可写
+  `{"name": "label", "self": true}`；取属性加 `"attr": "href"`；JSON 字段写
+  `{"name": "标题", "json_path": "$.title"}`。
 - `max_rows` 默认 200、上限 1000。多行模式会跳过全 `<th>` 表头行与全空条目。
-- `next_selector`：可选「下一页」链接选择器；probe 识别到分页时放在
-  `probe.suggested_pagination.next_selector`，不传时自动采用（仅多行列表）。
+- `next_selector`：可选「下一页」选择器（CSS 选择器、分页容器选择器，或 JSON
+  路径）；probe 识别到分页时放在 `probe.suggested_pagination.next_selector`，
+  不传时自动采用（仅多行列表）。嵌入式 JSON 来源还会把脚本选择器放在
+  `probe.suggested_collection.json_script_selector` / `probe.json_script_selector`，
+  提交任务时自动写入 `target_spec.json_script_selector`。
 - `max_pages` 默认 5、上限 20；每页都重新过安全闸、robots、逐跳重定向复核，
   循环/已访问页自动停止；直到取满 `max_rows` 或没有下一页。结果行会带 `_page`
-  （单页不翻页时不加）。后续页失败时保留已取到的行，任务 `outcome=partial`、
+  （单页不翻页时不加）；跨页重复行去除数量见结果 `deduped_rows`（同页内重复
+  保留）。后续页失败时保留已取到的行，任务 `outcome=partial`、
   `reason=partial: <原因>`，不静默当成全量成功。
 
 探测口径（与执行面一致）：
@@ -65,8 +91,9 @@ robots 复核，行带 `_page`）。相对地址解析遵守页面 `<base href>`
 
 ```
 crawl_request(target_url="https://example.com/list", cadence="daily")
-  1. probe_source(target_url) → 结构证据 + 多行列表建议（suggested_collection /
-     preview_rows）+ 分页候选 suggested_pagination，或旧单行字段建议 suggested_extraction_spec
+  1. probe_source(target_url) → 结构证据 + 多行列表/JSON 列表建议
+     （suggested_collection / preview_rows）+ 分页候选 suggested_pagination，
+     或单行字段建议 suggested_extraction_spec（含键值表拍平 / 嵌入式 JSON）
   2. 有结构 → 建 CrawlTask（UTC cron），返回 mode（list/single）/ request_id /
      schedule.human；没有结构 → status="needs_fields"（让用户给字段，不要硬造规则）
      ok=False → probe_failed（带 stage / reason）
