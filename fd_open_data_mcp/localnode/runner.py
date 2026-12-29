@@ -169,6 +169,12 @@ def run_task_local(session, task, *, client=None, proxy_client=None, now=None,
 
     row = session.get(CrawlTask, task_id)
     if row is not None:
+        # 执行器异常（未走到 run_crawl_task 的失败分支）时兜底落 failed，
+        # 避免任务停在 submitted/running 让用户和周期调度都误判。
+        if result.get("status") == "failed" and row.status not in ("failed", "blocked", "rejected"):
+            row.status = "failed"
+            row.outcome = "runner_error"
+            row.reason = result.get("reason")
         # CrawlTask.updated_at 没有 onupdate：周期任务的「上次运行」基准靠这里写。
         row.updated_at = now_utc
         session.commit()

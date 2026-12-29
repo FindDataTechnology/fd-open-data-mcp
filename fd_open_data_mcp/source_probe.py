@@ -38,6 +38,21 @@ _CANDIDATE_TAGS = frozenset({
 })
 _MAX_REDIRECTS = 5
 _MAX_TEXT_SAMPLE = 80
+_VOID_TAGS = frozenset({
+    "area", "base", "br", "col", "embed", "hr", "img", "input", "link",
+    "meta", "param", "source", "track", "wbr",
+})
+_GENERIC_CLASSES = frozenset({
+    "container", "wrapper", "row", "col", "cols", "grid", "flex", "block",
+    "inner", "content", "main", "page", "section", "box", "wrap", "clearfix",
+    "active", "hidden",
+})
+_CONTAINER_TAGS = frozenset({"div", "li", "article", "section", "figure"})
+_FIELD_TAGS = ("h1", "h2", "h3", "h4", "h5", "h6", "a", "span", "p", "strong",
+               "em", "time", "small", "code", "img")
+_EXCLUDE_ANCESTOR_TAGS = frozenset({"nav", "header", "footer", "aside", "script",
+                                    "style", "select", "svg", "noscript"})
+_LINK_TEXTS = frozenset({"详情", "更多", "查看", "了解详情", "详情 >", "more", "detail", "read more"})
 
 
 def probe_ledger_path(path=None) -> Path:
@@ -71,21 +86,38 @@ class _StructureParser(html.parser.HTMLParser):
         self.elements: list[dict] = []
         self._open: list[dict] = []
 
+    def _add_element(self, tag, attr, *, push: bool):
+        parent = self._open[-1] if self._open else None
+        el = {"tag": tag, "id": attr.get("id", ""), "classes": tuple(
+            c for c in attr.get("class", "").split() if c), "text": [],
+            "depth": len(self._open), "attrs": attr,
+            "parent": parent, "children": []}
+        if parent is not None:
+            parent["children"].append(el)
+        self.elements.append(el)
+        if push and tag not in _VOID_TAGS:
+            self._open.append(el)
+        return el
+
     # -- title --
     def handle_starttag(self, tag, attrs):
         attr = {k: (v or "") for k, v in attrs}
         if tag == "title":
             self._in_title = True
+        el = self._add_element(tag, attr, push=True)
         if tag == "table":
-            self._table_stack.append({"rows": [], "row": None, "cell": None})
+            self._table_stack.append({"rows": [], "row": None, "row_tags": [],
+                                      "cell": None, "cell_tag": None, "el": el})
         elif tag == "tr" and self._table_stack:
             self._table_stack[-1]["row"] = []
+            self._table_stack[-1]["row_tags"] = []
         elif tag in ("td", "th") and self._table_stack and self._table_stack[-1]["row"] is not None:
             self._table_stack[-1]["cell"] = []
-        el = {"tag": tag, "id": attr.get("id", ""), "classes": tuple(
-            c for c in attr.get("class", "").split() if c), "text": [], "depth": len(self._open)}
-        self.elements.append(el)
-        self._open.append(el)
+            self._table_stack[-1]["cell_tag"] = tag
+
+    def handle_startendtag(self, tag, attrs):
+        attr = {k: (v or "") for k, v in attrs}
+        self._add_element(tag, attr, push=False)
 
     def handle_data(self, data):
         if self._in_title:
@@ -100,17 +132,24 @@ class _StructureParser(html.parser.HTMLParser):
     def handle_endtag(self, tag):
         if tag == "title":
             self._in_title = False
+        if tag in _VOID_TAGS:
+            return
         if tag in ("td", "th") and self._table_stack:
             table = self._table_stack[-1]
             if table["cell"] is not None:
                 table["row"].append(_clean(" ".join(table["cell"])))
+                table["row_tags"].append(table["cell_tag"] or tag)
                 table["cell"] = None
+                table["cell_tag"] = None
         elif tag == "tr" and self._table_stack:
             table = self._table_stack[-1]
             if table["row"] is not None:
                 if any(c for c in table["row"]):
                     table["rows"].append(table["row"])
+                    # row_tags 与 rows 对齐：只保留有内容的行
+                    table.setdefault("rows_tags", []).append(table.get("row_tags") or [])
                 table["row"] = None
+                table["row_tags"] = []
         elif tag == "table" and self._table_stack:
             self.tables.append(self._table_stack.pop())
         # 弹栈：从栈顶往下找最近的同名元素（容忍未闭合标签）
@@ -118,9 +157,6 @@ class _StructureParser(html.parser.HTMLParser):
             if self._open[i]["tag"] == tag:
                 del self._open[i:]
                 break
-
-    def handle_startendtag(self, tag, attrs):  # <br/> 等自闭合
-        return
 
 
 def _clean(text: str) -> str:
@@ -144,8 +180,229 @@ def _selector_for(el: dict) -> str | None:
     return None
 
 
+def _walk_descendants(el: dict):
+    for child in el.get("children", []):
+        yield child
+        yield from _walk_descendants(child)
+
+
+def _table_selector(table: dict) -> str:
+    el = table["el"]
+    sel = _selector_for(el)
+    if sel:
+        return sel
+    parent = el.get("parent")
+    siblings = [c for c in (parent["children"] if parent else [el]) if c["tag"] == "table"]
+    idx = next((i for i, c in enumerate(siblings, 1) if c is el), 1)
+    return f"table:nth-of-type({idx})"
+
+
+def _unique_name(base: str, used: set[str]) -> str:
+    name, n = base, 2
+    while name in used:
+        name = f"{base}_{n}"
+        n += 1
+    used.add(name)
+    return name
+
+
+def _table_collection(table: dict, html: str) -> dict | None:
+    from fd_open_data_mcp.user_target import extract_rows
+
+    rows = table["rows"]
+    if len(rows) < 2:
+        return None
+    cols = max((len(r) for r in rows), default=0)
+    if cols < 2:
+        return None
+    tags_rows = table.get("rows_tags") or []
+    first_tags = tags_rows[0] if tags_rows else []
+    has_th_header = bool(first_tags) and all(t == "th" for t in first_tags)
+    data_rows = len(rows) - 1 if has_th_header else len(rows)
+    if data_rows < 2:
+        return None
+    used: set[str] = set()
+    if has_th_header:
+        names = []
+        for i in range(cols):
+            raw = _clean(rows[0][i]) if i < len(rows[0]) else ""
+            base = _unique_name(raw[:40] if raw else f"col_{i + 1}", used)
+            names.append(base)
+    else:
+        names = [_unique_name(f"col_{i + 1}", used) for i in range(cols)]
+    fields = [{"name": name, "col": i} for i, name in enumerate(names)]
+    item_selector = f"{_table_selector(table)} tr"
+    try:
+        all_rows = extract_rows(html, fields, item_selector=item_selector, max_rows=1000)
+    except Exception:  # noqa: BLE001 — 探测阶段不因单个表结构异常中断
+        return None
+    if not all_rows:
+        return None
+    return {
+        "mode": "table",
+        "item_selector": item_selector,
+        "fields": fields,
+        "preview_rows": all_rows[:3],
+        "row_count": len(all_rows),
+    }
+
+
+def _is_repeated_container(el: dict, parent: dict | None) -> str | None:
+    tag = el["tag"]
+    if tag not in _CONTAINER_TAGS:
+        return None
+    classes = tuple(el.get("classes") or ())
+    meaningful = [c for c in classes if c.lower() not in _GENERIC_CLASSES]
+    if classes and meaningful:
+        return tag + "." + ".".join(sorted(classes))
+    if classes and not meaningful:
+        return None  # 只有布局类名的 div 通常是容器壳，不是一条数据
+    if tag == "article":
+        return "article"
+    if tag == "li" and parent is not None and parent["tag"] in ("ul", "ol"):
+        return "li"
+    return None
+
+
+def _in_excluded_ancestor(el: dict) -> bool:
+    p = el.get("parent")
+    while p is not None:
+        if p["tag"] in _EXCLUDE_ANCESTOR_TAGS:
+            return True
+        p = p.get("parent")
+    return False
+
+
+def _field_name_for(el: dict, used: set[str]) -> str:
+    tag = el["tag"]
+    classes = [c for c in (el.get("classes") or ()) if c.lower() not in _GENERIC_CLASSES]
+    raw = sorted(classes)[0] if classes else None
+    if raw:
+        base = _slug(raw, "field")
+    else:
+        base = {"h1": "title", "h2": "title", "h3": "title", "h4": "title",
+                "h5": "title", "h6": "title", "a": "link", "img": "image",
+                "time": "time", "p": "text", "span": "text",
+                "strong": "text", "em": "text", "small": "text",
+                "code": "code"}.get(tag, tag)
+    return _unique_name(base, used)
+
+
+def _card_collection(group: list[dict], selector: str, html: str) -> dict | None:
+    from fd_open_data_mcp.user_target import extract_rows
+
+    items = group[:5]  # 用前 5 条抽样推断字段，真实行数由 extract_rows 决定
+    per_item: list[dict[str, dict]] = []
+    for item in items:
+        item_text = _clean(" ".join(item["text"]))
+        seen: dict[str, dict] = {}
+        for el in _walk_descendants(item):
+            if _in_excluded_ancestor(el):
+                continue
+            sel = _selector_for(el)
+            if not sel:
+                continue
+            text = _clean(" ".join(el["text"]))
+            attrs = el.get("attrs") or {}
+            is_img = el["tag"] == "img" and bool(attrs.get("src"))
+            if not text and not is_img:
+                continue
+            # 抽到整张卡片文本的容器是包装层，不是字段
+            if text and text == item_text:
+                continue
+            if len(text) > 240:
+                continue
+            seen.setdefault(sel, {"selector": sel, "tag": el["tag"],
+                                  "text": text, "attrs": attrs})
+        per_item.append(seen)
+    if not per_item:
+        return None
+    selectors: dict[str, int] = {}
+    for seen in per_item:
+        for sel in seen:
+            selectors[sel] = selectors.get(sel, 0) + 1
+    candidates = []
+    seen_values: set[tuple] = set()
+    for sel, count in selectors.items():
+        if count < 2 or count < len(items) - 1:
+            continue
+        sample_els = [seen[sel] for seen in per_item if sel in seen]
+        if sample_els[0]["tag"] == "img":
+            vals = [str((e["attrs"].get("src") or "").strip()) for e in sample_els]
+            vals = [v for v in vals if v]
+            spec_extra = {"attr": "src"}
+        else:
+            vals = [e["text"] for e in sample_els if e["text"]]
+            spec_extra = {}
+            if all(v.lower() in _LINK_TEXTS for v in vals if v):
+                continue  # 全是「详情/更多」这类按钮文案，没有区分度
+        if not vals or len(set(vals)) <= 1:
+            continue
+        if tuple(vals) in seen_values:
+            continue  # 父容器与子元素抽到完全相同的值，只留一个字段
+        seen_values.add(tuple(vals))
+        candidates.append({"selector": sel, "tag": sample_els[0]["tag"],
+                           "count": count, "has_class": "." in sel,
+                           "extra": spec_extra})
+    if not candidates:
+        return None
+    candidates.sort(key=lambda c: (-c["count"], not c["has_class"], c["selector"]))
+    used: set[str] = set()
+    fields = []
+    for cand in candidates[:6]:
+        name = _field_name_for({"tag": cand["tag"],
+                                "classes": tuple(cand["selector"].split(".", 1)[1].split(".")
+                                                 if "." in cand["selector"] else ())},
+                               used)
+        fields.append({"name": name, "selector": cand["selector"], **cand["extra"]})
+    try:
+        all_rows = extract_rows(html, fields, item_selector=selector, max_rows=1000)
+    except Exception:  # noqa: BLE001
+        return None
+    if not all_rows:
+        return None
+    return {
+        "mode": "cards",
+        "item_selector": selector,
+        "fields": fields,
+        "preview_rows": all_rows[:3],
+        "row_count": len(all_rows),
+        "sample_size": len(group),
+    }
+
+
+def _collect_repeat_groups(parser: _StructureParser) -> list[tuple[str, list[dict]]]:
+    groups: list[tuple[str, list[dict]]] = []
+    for parent in parser.elements:
+        by_sig: dict[tuple, list[dict]] = {}
+        for child in parent.get("children", []):
+            if _in_excluded_ancestor(child):
+                continue
+            sig = (child["tag"], child.get("id", ""), tuple(sorted(child.get("classes") or ())))
+            by_sig.setdefault(sig, []).append(child)
+        for sig, items in by_sig.items():
+            if len(items) < 2:
+                continue
+            tag, el_id, _ = sig
+            if el_id:
+                continue
+            selector = _is_repeated_container(items[0], parent)
+            if not selector:
+                continue
+            avg_len = sum(len(_clean(" ".join(it["text"]))) for it in items) / len(items)
+            if avg_len <= 0 or avg_len > 800:
+                continue
+            groups.append((selector, items))
+    return groups
+
+
 def analyze_html(html: str, *, max_tables: int = 5, max_candidates: int = 12) -> dict:
-    """从 HTML 里抽结构证据 + 初始字段建议（纯函数，不联网）。"""
+    """从 HTML 里抽结构证据 + 初始字段建议（纯函数，不联网）。
+
+    除了兼容旧契约的 ``suggested_extraction_spec``，还识别两类多行列表：
+    带表头的数据表（``mode=table``）与重复卡片/条目（``mode=cards``），放在
+    ``suggested_collection`` 里并附前 3 行 ``preview_rows`` 作为「先证可用」样本。
+    """
     parser = _StructureParser()
     try:
         parser.feed(html or "")
@@ -165,6 +422,7 @@ def analyze_html(html: str, *, max_tables: int = 5, max_candidates: int = 12) ->
             "cols": cols,
             "headers": rows[0][:12] if rows else [],
             "sample_rows": rows[1:4],
+            "selector": _table_selector(table),
         })
 
     grouped: dict[str, dict] = {}
@@ -202,11 +460,36 @@ def analyze_html(html: str, *, max_tables: int = 5, max_candidates: int = 12) ->
         if len(suggested) >= 5:
             break
 
+    # 多行集合优先：数据表（有表头 + ≥2 数据行）→ 重复卡片/条目。
+    collection = None
+    for table in sorted(parser.tables,
+                        key=lambda t: (len(t["rows"]),
+                                       max((len(r) for r in t["rows"]), default=0)),
+                        reverse=True):
+        collection = _table_collection(table, html)
+        if collection:
+            break
+    if collection is None:
+        best = None
+        best_score = 0
+        for selector, items in _collect_repeat_groups(parser):
+            col = _card_collection(items, selector, html)
+            if not col:
+                continue
+            score = len(items) * len(col["fields"])
+            if score > best_score:
+                best, best_score = col, score
+        collection = best
+
     return {
         "title": title,
         "tables": tables,
         "field_candidates": candidates,
         "suggested_extraction_spec": suggested,
+        "suggested_collection": collection,
+        "suggested_item_selector": collection["item_selector"] if collection else None,
+        "suggested_fields": collection["fields"] if collection else None,
+        "preview_rows": collection["preview_rows"] if collection else [],
     }
 
 
@@ -297,7 +580,8 @@ def probe_source(url: str, *, client=None, respect_robots: bool = True,
                 "requests_sent": fetched.get("requests_sent", 1),
                 **analysis,
             }
-            result["needs_fields"] = not result["suggested_extraction_spec"]
+            result["needs_fields"] = not (
+                result.get("suggested_collection") or result["suggested_extraction_spec"])
 
     if record:
         line = {k: v for k, v in result.items() if k not in ("tables", "field_candidates")}

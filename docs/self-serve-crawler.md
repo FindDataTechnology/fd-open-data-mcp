@@ -3,13 +3,24 @@
 面向用户的**内置**云采集申请能力。用户不需要会写爬虫、不需要有自己的电脑：
 登录后把目标 URL 交给平台，平台先 probe 页面结构，再创建采集申请并交给云端
 爬虫运行器按排期抓取；结果按调用者自己的 custody 交付，不写 canonical。
+页面是数据表或重复卡片列表时，probe 会自动识别条目容器并给出多行抽取规格
+（前 3 行 `preview_rows` 可直接预览），云端一次返回整页列表而不是单条记录。
 
 ## 工具面（默认 consumer 面的一部分）
 
 | 工具 | scope | 说明 |
 |------|-------|------|
-| `crawl_request(owner_kind?, owner_id?, target_url?, source?, fields?, cadence?, label?, respect_robots?, dry_run?)` | `data:crawl:request` | 只给 `target_url` 即可：先 probe，成功且有结构时自动建 `CrawlTask`；`dry_run=True` 只返回 probe 证据不建任务 |
-| `crawl_request_status(owner_kind?, owner_id?, task_id?, limit?, offset?, include_result?)` | `data:crawl:request` | 不传 `task_id` 列自己的申请；传 `task_id` 返回任务详情，并在 `include_result` 时附带 `read_crawl_result` 交付数据 |
+| `crawl_request(owner_kind?, owner_id?, target_url?, source?, fields?, cadence?, label?, respect_robots?, dry_run?, item_selector?, max_rows?)` | `data:crawl:request` | 只给 `target_url` 即可：先 probe，自动识别表格/重复卡片并生成多行抽取规格后建 `CrawlTask`；`dry_run=True` 只返回 probe 证据与 `preview_rows` 不建任务 |
+| `crawl_request_status(owner_kind?, owner_id?, task_id?, limit?, offset?, include_result?)` | `data:crawl:request` | 不传 `task_id` 列自己的申请；传 `task_id` 返回任务详情，并在 `include_result` 时附带 `read_crawl_result` 交付数据（支持分页） |
+
+多行抽取契约：
+
+- `item_selector`：重复条目容器选择器（如 `table.quotes tr`、`div.card`）。
+  probe 识别到列表时放在 `probe.suggested_collection.item_selector`，不传时自动采用。
+- `fields` 在容器内查找（支持 tag / `.class` / `#id` / 空格后代 / `[attr=val]` /
+  `:nth-of-type(n)`）；表格列可写 `{"name": "均价", "col": 1}`，条目自身文本可写
+  `{"name": "label", "self": true}`；取属性加 `"attr": "href"`。
+- `max_rows` 默认 200、上限 1000。多行模式会跳过全 `<th>` 表头行与全空条目。
 
 旧名 `source_probe` / `source_request` / `crawl_tasks` / `crawl_task` /
 `crawl_result` / `crawl_run_task` 不再出现在 `tools/list`，只保留兼容派发与
@@ -27,16 +38,18 @@
 ## 流程
 
 ```
-crawl_request(target_url="https://example.com/data", cadence="daily")
-  1. probe_source(target_url) → 结构证据 + suggested_extraction_spec
-  2. 有结构 → 建 CrawlTask（UTC cron），返回 request_id / schedule.human
-     无结构 → status="needs_fields"（让用户给字段，不要硬造规则）
+crawl_request(target_url="https://example.com/list", cadence="daily")
+  1. probe_source(target_url) → 结构证据 + 多行列表建议（suggested_collection /
+     preview_rows）或旧单行字段建议 suggested_extraction_spec
+  2. 有结构 → 建 CrawlTask（UTC cron），返回 mode（list/single）/ request_id /
+     schedule.human；没有结构 → status="needs_fields"（让用户给字段，不要硬造规则）
      ok=False → probe_failed（带 stage / reason）
   3. crawl_request_status(task_id=...) 跟踪，include_result=True 取回数据
 ```
 
 - `dry_run=True`：只跑 probe 并返回 `tables` / `field_candidates` /
-  `suggested_extraction_spec`，不建任务，适合先给用户看结构证据。
+  `suggested_extraction_spec` / `suggested_collection` / `preview_rows`，不建任务，
+  适合先给用户看结构证据与将拿到的数据预览。
 - 显式 `source`（已有抽取规格）时跳过 probe 直接建申请；`fields` 可覆盖或补齐
   缺的字段。没有任何结构且没有字段时返回 `needs_fields`。
 - `cadence` 接受 `hourly` / `daily` / `weekly` 或 5 段 **UTC** cron；返回里的
@@ -57,7 +70,9 @@ python -m fd_open_data_mcp.localnode run-due --watch --interval-seconds 15 --roo
 
 每 15 秒扫一次所有 owner 的到期任务（一次性 `submitted` 与周期任务均覆盖），
 执行「安全闸 → 抓取抽取 → 写入任务 custody → 落 `crawl_result_rows`」并把任务
-状态写成 `delivered` / `failed`。用户无需本机在线，`crawl_request_status` 会
+状态写成 `delivered` / `failed`。抓取异常或 HTTP 错误会落 `failed`（带
+`outcome=fetch_failed` 与 `reason`），一次性任务失败后不会每个周期无限重试；
+周期任务到下一个窗口继续重试。用户无需本机在线，`crawl_request_status` 会
 直接返回交付结果。云端部署需开启 `FD_MCP_B_TIER_ENABLED=all`（否则新申请会被
 `b_tier_disabled` 拒绝）。
 

@@ -3,11 +3,20 @@
 B 档的核心执行原语：给一个 target_spec（URL）+ extraction_spec（字段↔选择器），
 过目标安全闸 → 逐跳复核定重定向 → 抓取 → 按选择器抽字段，产出可投递的行。
 
+支持两种形态：
+* 单行（无 ``item_selector``）：每个字段在整页取第一个匹配，返回一行；兼容
+  既有 ``crawl_request(target_url=...)`` 自动规格。
+* 多行（``item_selector`` 给出重复条目容器，如 ``table.quotes tr`` /
+  ``div.card``）：对每个容器抽一行，字段选择器在容器内查找；表格列可直接用
+  ``{"name": "...", "col": 0}``，条目自身文本用 ``{"name": "...", "self": true}``。
+  结果行数上限由 ``target_spec.max_rows`` 控制（默认 200，最大 1000）。
+
 设计取舍
 --------
-* 抽选用**最小 CSS 子集**（tag / .class / #id / 组合 / [attr=val]），只为把契约
-  跑通与可测；生产执行面用 fd-industry-data 的 scrapling 做完整抽选，本模块的
-  ``extract_fields`` 是可替换的抽取器。不在这里手搓完整 CSS 引擎。
+* 抽选用**最小 CSS 子集**（tag / .class / #id / 后代（空格）/ [attr=val] /
+  :nth-of-type(n) / :nth-child(n)），只为把契约跑通与可测；生产执行面可用
+  fd-industry-data 的 scrapling 做完整抽选，本模块的 ``extract_fields`` /
+  ``extract_rows`` 是可替换的抽取器。不在这里手搓完整 CSS 引擎。
 * 连接用 ``check_target`` 校验过的 IP：``_PinnedBackend`` 在 TCP connect 时把
   目标 host 换成 ``resolved_ips`` 里的 IP（URL 不变，故 Host/SNI/TLS 校验仍按
   原域名），杜绝「校验时公网、连接时重解析到私网」的 DNS 重绑定。经代理的请求
@@ -19,6 +28,7 @@ ponytail: 新逻辑带测试 ``tests/test_user_target.py``（MockTransport，不
 from __future__ import annotations
 
 import html.parser
+import re
 import urllib.parse
 from typing import Optional
 
@@ -27,11 +37,16 @@ from fd_open_data_mcp.target_safety import (
 )
 
 _MAX_REDIRECTS = 5
+_VOID_TAGS = frozenset({
+    "area", "base", "br", "col", "embed", "hr", "img", "input", "link",
+    "meta", "param", "source", "track", "wbr",
+})
+_NTH_RE = re.compile(r":(nth-of-type|nth-child)\((\d+)\)\s*$")
 
 
 # ── extraction spec 结构校验（复用「先证可用」纪律的结构面）───────────────────
 def validate_extraction_spec(spec) -> None:
-    """抽取规格必须非空、每字段有 name 与 selector。空/无区分度即判不可用。
+    """抽取规格必须非空、每字段有 name 与 selector/const/col/self。
 
     这是结构门；「会在真实数据上抽到非空且可区分」由执行面的 golden 样本门把关。
     """
@@ -47,34 +62,66 @@ def validate_extraction_spec(spec) -> None:
         if name in seen:
             raise ValueError(f"duplicate extraction field {name!r}")
         seen.add(name)
-        if not (f.get("selector") or f.get("const")):
-            raise ValueError(f"field {name!r} has neither selector nor const")
+        has_selector = isinstance(f.get("selector"), str) and f["selector"].strip()
+        has_const = "const" in f
+        has_col = f.get("col") is not None
+        has_self = bool(f.get("self"))
+        if not (has_selector or has_const or has_col or has_self):
+            raise ValueError(f"field {name!r} has neither selector, const, col nor self")
+        if has_col:
+            col = f.get("col")
+            if not isinstance(col, int) or isinstance(col, bool) or col < 0:
+                raise ValueError(f"field {name!r} col must be a non-negative integer")
+        if f.get("attr") is not None and not (
+                isinstance(f.get("attr"), str) and f["attr"].strip()):
+            raise ValueError(f"field {name!r} attr must be a non-empty string")
+        if has_selector:
+            _parse_selector_chain(f["selector"])
+
+
+def validate_item_selector(selector: str) -> None:
+    """多行抽取的条目容器选择器必须是可解析的非空选择器。"""
+    if not isinstance(selector, str) or not selector.strip():
+        raise ValueError("item_selector must be a non-empty selector")
+    _parse_selector_chain(selector)
 
 
 # ── 最小选择器引擎 ───────────────────────────────────────────────────────────
 class _Element:
-    __slots__ = ("tag", "attrs", "classes", "id", "text")
+    __slots__ = ("tag", "attrs", "classes", "id", "text", "parent", "children")
 
-    def __init__(self, tag, attrs):
+    def __init__(self, tag, attrs, parent=None):
         self.tag = tag
         self.attrs = attrs
         self.classes = set((attrs.get("class") or "").split())
         self.id = attrs.get("id")
         self.text = []
+        self.parent = parent
+        self.children: list["_Element"] = []
 
 
 def _parse_selector(sel: str):
-    """解析为 dict(tag,id,classes,attr=(name,val|None))。"""
-    tag = sel
+    """解析单个复合选择器：tag / #id / .class... / [attr=val] / :nth-*(n)。"""
+    raw = (sel or "").strip()
+    if not raw:
+        raise ValueError("empty selector part")
+    pseudo_kind = None
+    pseudo_n = None
+    m = _NTH_RE.search(raw)
+    if m:
+        pseudo_kind, pseudo_n = m.group(1), int(m.group(2))
+        raw = raw[:m.start()]
     attr = None
-    if "[" in sel and sel.endswith("]"):
-        tag, rest = sel.split("[", 1)
+    if "[" in raw and raw.endswith("]"):
+        tag, rest = raw.split("[", 1)
         inner = rest[:-1]
         if "=" in inner:
             n, v = inner.split("=", 1)
             attr = (n.strip(), v.strip().strip("'\""))
         else:
             attr = (inner.strip(), None)
+    else:
+        tag = raw
     el_id = None
     if "#" in tag:
         tag, el_id = tag.split("#", 1)
@@ -82,7 +129,31 @@ def _parse_selector(sel: str):
     if "." in tag:
         parts = tag.split(".")
         tag, classes = parts[0], set(parts[1:])
-    return {"tag": tag or None, "id": el_id, "classes": classes, "attr": attr}
+    if not tag and not el_id and not classes and not attr and not pseudo_kind:
+        raise ValueError(f"invalid selector part: {sel!r}")
+    return {"tag": tag or None, "id": el_id, "classes": classes,
+            "attr": attr, "pseudo_kind": pseudo_kind, "pseudo_n": pseudo_n}
+
+
+def _parse_selector_chain(sel: str) -> list[dict]:
+    """空格分隔的后代选择器链（如 ``table.quotes tr``）。"""
+    if not isinstance(sel, str) or not sel.strip():
+        raise ValueError("selector must be a non-empty string")
+    return [_parse_selector(part) for part in sel.split()]
+
+
+def _sibling_elements(el: _Element) -> list[_Element]:
+    if el.parent is not None:
+        return el.parent.children
+    return [el]
+
+
+def _pseudo_index(el: _Element, kind: str) -> int:
+    siblings = _sibling_elements(el)
+    if kind == "nth-child":
+        return next((i for i, x in enumerate(siblings, 1) if x is el), 1)
+    same = [x for x in siblings if x.tag == el.tag]
+    return next((i for i, x in enumerate(same, 1) if x is el), 1)
 
 
 def _matches(el: _Element, q) -> bool:
@@ -98,19 +169,33 @@ def _matches(el: _Element, q) -> bool:
             return False
         if val is not None and el.attrs.get(name) != val:
             return False
+    if q.get("pseudo_kind"):
+        if _pseudo_index(el, q["pseudo_kind"]) != q["pseudo_n"]:
+            return False
     return True
 
 
 class _Collector(html.parser.HTMLParser):
     def __init__(self):
-        super().__init__()
+        super().__init__(convert_charrefs=True)
         self.stack: list[_Element] = []
         self.elements: list[_Element] = []
 
-    def handle_starttag(self, tag, attrs):
-        el = _Element(tag, dict(attrs))
-        self.stack.append(el)
+    def _add(self, tag, attrs, *, push: bool):
+        parent = self.stack[-1] if self.stack else None
+        el = _Element(tag, dict(attrs), parent=parent)
+        if parent is not None:
+            parent.children.append(el)
         self.elements.append(el)
+        if push and tag not in _VOID_TAGS:
+            self.stack.append(el)
+        return el
+
+    def handle_starttag(self, tag, attrs):
+        self._add(tag, attrs, push=True)
+
+    def handle_startendtag(self, tag, attrs):
+        self._add(tag, attrs, push=False)
 
     def handle_data(self, data):
         # 追加到栈上每个元素，使祖先元素的文本包含子孙文本（简化 DOM 文本聚合）。
@@ -118,6 +203,8 @@ class _Collector(html.parser.HTMLParser):
             el.text.append(data)
 
     def handle_endtag(self, tag):
+        if tag in _VOID_TAGS:
+            return
         if self.stack and self.stack[-1].tag == tag:
             self.stack.pop()
         else:
@@ -128,32 +215,144 @@ class _Collector(html.parser.HTMLParser):
 
 
 def _all_text(el: _Element) -> str:
-    # 本元素 + 子孙文本：元素在 elements 里按开启顺序，文本已挂在各自元素；
-    # 为简单起见取所有「最近一次 publish 的历史」不做 DOM 树重建，改用文档序
-    # 收集：由外层在抽到时按元素自身被开启后到闭合之间的文本拼接。
     return " ".join(t.strip() for t in el.text if t.strip())
 
 
+def _descendants(el: _Element):
+    for child in el.children:
+        yield child
+        yield from _descendants(child)
+
+
+def _descendants_inclusive(el: _Element):
+    yield el
+    yield from _descendants(el)
+
+
+def _select_document(elements: list[_Element], chain: list[dict]) -> list[_Element]:
+    matches = [el for el in elements if _matches(el, chain[0])]
+    for q in chain[1:]:
+        seen = set()
+        nxt = []
+        for m in matches:
+            for el in _descendants(m):
+                if id(el) in seen:
+                    continue
+                if _matches(el, q):
+                    seen.add(id(el))
+                    nxt.append(el)
+        matches = nxt
+        if not matches:
+            break
+    return matches
+
+
+def _select_within(item: _Element, chain: list[dict]) -> list[_Element]:
+    matches = [el for el in _descendants_inclusive(item) if _matches(el, chain[0])]
+    for q in chain[1:]:
+        seen = set()
+        nxt = []
+        for m in matches:
+            for el in _descendants(m):
+                if id(el) in seen:
+                    continue
+                if _matches(el, q):
+                    seen.add(id(el))
+                    nxt.append(el)
+        matches = nxt
+        if not matches:
+            break
+    return matches
+
+
+def _cell_elements(row: _Element) -> list[_Element]:
+    return [c for c in row.children if c.tag in ("td", "th")]
+
+
+def _field_value(item: Optional[_Element], f: dict,
+                 col_elements: list[_Element]) -> object:
+    if "const" in f:
+        return f.get("const")
+    if f.get("self"):
+        el = item
+        if el is None:
+            return None
+        if f.get("attr"):
+            return el.attrs.get(f["attr"])
+        return _all_text(el)
+    if f.get("col") is not None:
+        if item is None:
+            return None
+        row = item if item.tag == "tr" else next(
+            (el for el in _descendants(item) if el.tag == "tr"), None)
+        if row is None:
+            return None
+        cells = _cell_elements(row)
+        idx = int(f["col"])
+        if idx < 0 or idx >= len(cells):
+            return None
+        cell = cells[idx]
+        if f.get("attr"):
+            return cell.attrs.get(f["attr"])
+        return _all_text(cell)
+    chain = _parse_selector_chain(f["selector"])
+    hits = (_select_document(col_elements, chain) if item is None
+            else _select_within(item, chain))
+    if not hits:
+        return None
+    hit = hits[0]
+    if f.get("attr"):
+        return hit.attrs.get(f["attr"])
+    return _all_text(hit)
+
+
 def extract_fields(html: str, spec) -> dict:
-    """按 extraction_spec 抽字段，返回 {name: value}。selector 未命中返回 None。"""
+    """按 extraction_spec 抽字段，返回 {name: value}（整页单行，兼容旧契约）。"""
     validate_extraction_spec(spec)
     col = _Collector()
     col.feed(html or "")
     out = {}
     for f in spec:
-        if f.get("const") is not None:
-            out[f["name"]] = f["const"]
-            continue
-        q = _parse_selector(f["selector"])
-        hit: Optional[_Element] = next(
-            (el for el in col.elements if _matches(el, q)), None)
-        if hit is None:
-            out[f["name"]] = None
-        elif f.get("attr"):
-            out[f["name"]] = hit.attrs.get(f["attr"])
-        else:
-            out[f["name"]] = _all_text(hit)
+        out[f["name"]] = _field_value(None, f, col.elements)
     return out
+
+
+def extract_rows(html: str, spec, *, item_selector: str | None = None,
+                 max_rows: int = 200) -> list[dict]:
+    """按 extraction_spec 抽取行：多行列表（item_selector）或整页单行。
+
+    多行模式会跳过表头行（整行都是 ``<th>`` 的 ``tr``）与所有字段都为空的
+    条目；结果最多 ``max_rows`` 行（clamp 1..1000）。单行模式保持旧行为：
+    永远返回一行。
+    """
+    validate_extraction_spec(spec)
+    limit = max(1, min(int(max_rows or 200), 1000))
+    col = _Collector()
+    col.feed(html or "")
+    if not item_selector:
+        if any(f.get("col") is not None for f in spec):
+            row = next((el for el in col.elements
+                        if el.tag == "tr" and any(c.tag == "td" for c in _cell_elements(el))),
+                       None)
+            return [{f["name"]: _field_value(row, f, col.elements) for f in spec}]
+        return [{f["name"]: _field_value(None, f, col.elements) for f in spec}]
+
+    validate_item_selector(item_selector)
+    chain = _parse_selector_chain(item_selector)
+    items = _select_document(col.elements, chain)
+    rows: list[dict] = []
+    for item in items:
+        if item.tag == "tr":
+            cells = _cell_elements(item)
+            if cells and all(c.tag == "th" for c in cells):
+                continue  # 表头行不作为数据
+        row = {f["name"]: _field_value(item, f, col.elements) for f in spec}
+        if not any(v not in (None, "") for v in row.values()):
+            continue
+        rows.append(row)
+        if len(rows) >= limit:
+            break
+    return rows
 
 
 # ── 抓取 + 逐跳复核定重定向 ─────────────────────────────────────────────────
@@ -197,6 +396,8 @@ def fetch_and_extract(target_spec: dict, extraction_spec,
                       respect_robots: bool = True) -> dict:
     """抓一个用户目标并按规格抽取。返回 ``{"ok", "rows"|"reason", "url"}``。
 
+    ``target_spec.item_selector`` 存在时按多行列表抽取，``target_spec.max_rows``
+    控制上限（默认 200）；否则保持单行行为。
     ``client`` 是 httpx.Client（测试注入 MockTransport）；``proxy_client`` 给出时
     按 (owner,target) 取出口并注入 httpx。重定向逐跳 `check_redirect` 复核。
     """
@@ -261,8 +462,15 @@ def fetch_and_extract(target_spec: dict, extraction_spec,
                 pins.update(_pins_for(nxt, rv["resolved_ips"]))
                 current = nxt
                 continue
-            rows = [dict(extract_fields(resp.text, extraction_spec),
-                         _url=current)]
+            if resp.status_code >= 400:
+                return {"ok": False, "reason": f"http_{resp.status_code}",
+                        "url": current}
+            item_selector = (target_spec or {}).get("item_selector")
+            max_rows = (target_spec or {}).get("max_rows", 200)
+            rows = extract_rows(resp.text, extraction_spec,
+                                item_selector=item_selector, max_rows=max_rows)
+            for row in rows:
+                row["_url"] = current
             outcome = "ok"
             return {"ok": True, "rows": rows, "url": current}
         outcome = "blocked"

@@ -227,9 +227,16 @@ def run_crawl_task(session, task_id: int, *, client=None, proxy_client=None) -> 
 
     task.status = "running"
     session.flush()
-    res = fetch_and_extract(task.target_spec, task.extraction_spec,
-                            client=client, proxy_client=proxy_client,
-                            owner_kind=task.owner_kind, owner_id=task.owner_id)
+    try:
+        res = fetch_and_extract(task.target_spec, task.extraction_spec,
+                                client=client, proxy_client=proxy_client,
+                                owner_kind=task.owner_kind, owner_id=task.owner_id)
+    except Exception as exc:  # noqa: BLE001 — 传输/解析异常必须落终态，不能悬在 running
+        task.status = "failed"
+        task.outcome = "fetch_failed"
+        task.reason = f"exception: {exc}"
+        session.flush()
+        return {"status": "failed", "reason": task.reason}
     if not res["ok"]:
         task.status = "failed"
         task.outcome = "fetch_failed"

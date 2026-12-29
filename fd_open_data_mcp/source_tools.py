@@ -44,6 +44,10 @@ def _probe_summary(probe: dict) -> dict:
         "tables": probe.get("tables") or [],
         "field_candidates": (probe.get("field_candidates") or [])[:5],
         "suggested_extraction_spec": probe.get("suggested_extraction_spec") or [],
+        "suggested_collection": probe.get("suggested_collection"),
+        "suggested_item_selector": probe.get("suggested_item_selector"),
+        "suggested_fields": probe.get("suggested_fields"),
+        "preview_rows": (probe.get("preview_rows") or [])[:3],
         "needs_fields": probe.get("needs_fields"),
     }
 

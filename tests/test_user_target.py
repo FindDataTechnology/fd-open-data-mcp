@@ -259,3 +259,83 @@ def test_fetch_ships_dark_is_clean_noop(monkeypatch):
                             proxy_client=proxy_client, owner_kind="internal",
                             owner_id="team-a")
     assert res["ok"]  # direct sentinel；release 在未配置时 no-op，不出网
+
+
+# ── 多行列表/表格抽取（item_selector + col/self）────────────────────────────
+TABLE_HTML = """
+<html><body><table class="quotes">
+  <tr><th>品种</th><th>均价</th><th>涨跌</th></tr>
+  <tr><td class="name">玫瑰</td><td>12.5</td><td>+0.4</td></tr>
+  <tr><td class="name">百合</td><td>18.0</td><td>-0.2</td></tr>
+</table></body></html>"""
+
+CARD_HTML = """
+<html><body>
+  <div class="card"><h3 class="title">A公寓</h3><span class="price">3200</span><a class="link" href="/a">详情</a></div>
+  <div class="card"><h3 class="title">B公寓</h3><span class="price">4500</span><a class="link" href="/b">详情</a></div>
+</body></html>"""
+
+
+def test_extract_rows_table_cols_skips_header():
+    from fd_open_data_mcp.user_target import extract_rows
+
+    spec = [{"name": "品种", "col": 0}, {"name": "均价", "col": 1}, {"name": "涨跌", "col": 2}]
+    rows = extract_rows(TABLE_HTML, spec, item_selector="table.quotes tr")
+    assert rows == [
+        {"品种": "玫瑰", "均价": "12.5", "涨跌": "+0.4"},
+        {"品种": "百合", "均价": "18.0", "涨跌": "-0.2"},
+    ]
+
+
+def test_extract_rows_cards_and_self_field():
+    from fd_open_data_mcp.user_target import extract_rows
+
+    spec = [
+        {"name": "title", "selector": "h3.title"},
+        {"name": "price", "selector": "span.price"},
+        {"name": "href", "selector": "a.link", "attr": "href"},
+    ]
+    rows = extract_rows(CARD_HTML, spec, item_selector="div.card")
+    assert [r["title"] for r in rows] == ["A公寓", "B公寓"]
+    assert rows[0]["price"] == "3200" and rows[0]["href"] == "/a"
+    self_rows = extract_rows("<ul><li class='tag'>alpha</li><li class='tag'>beta</li></ul>",
+                             [{"name": "label", "self": True}], item_selector="li.tag")
+    assert self_rows == [{"label": "alpha"}, {"label": "beta"}]
+
+
+def test_extract_rows_respects_max_rows_and_drops_empty():
+    from fd_open_data_mcp.user_target import extract_rows
+
+    rows = extract_rows(TABLE_HTML, [{"name": "品种", "col": 0}],
+                        item_selector="table.quotes tr", max_rows=1)
+    assert rows == [{"品种": "玫瑰"}]
+    empty = extract_rows("<div class='card'></div><div class='card'></div>",
+                         [{"name": "x", "selector": "span"}], item_selector="div.card")
+    assert empty == []
+
+
+def test_validate_extraction_spec_accepts_col_self_and_rejects_bad():
+    validate_extraction_spec([{"name": "品种", "col": 0}])
+    validate_extraction_spec([{"name": "label", "self": True}])
+    with pytest.raises(ValueError):
+        validate_extraction_spec([{"name": "x", "col": -1}])
+    from fd_open_data_mcp.user_target import validate_item_selector
+    validate_item_selector("table.quotes tr")
+    with pytest.raises(ValueError):
+        validate_item_selector("   ")
+
+
+def test_fetch_and_extract_list_rows_ok():
+    client = _client(lambda req: httpx.Response(200, text=CARD_HTML))
+    res = fetch_and_extract(
+        {"url_template": "http://8.8.8.8/list", "item_selector": "div.card", "max_rows": 1},
+        [{"name": "title", "selector": "h3.title"}], client=client)
+    assert res["ok"] and len(res["rows"]) == 1
+    assert res["rows"][0]["title"] == "A公寓"
+    assert res["rows"][0]["_url"] == "http://8.8.8.8/list"
+
+
+def test_fetch_and_extract_http_error_fails():
+    client = _client(lambda req: httpx.Response(404, text="not found"))
+    res = fetch_and_extract({"url_template": "http://8.8.8.8/missing"}, SPEC, client=client)
+    assert not res["ok"] and res["reason"] == "http_404"

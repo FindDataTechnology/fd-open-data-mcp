@@ -97,19 +97,25 @@ def register_crawl_intake_tools(mcp: FastMCP) -> None:
         label: str | None = None,
         respect_robots: bool = True,
         dry_run: bool = False,
+        item_selector: str | None = None,
+        max_rows: int = 200,
     ) -> dict:
         """申请云平台部署数据抓取（内置用户能力，不需要用户自己写爬虫）。
 
         典型只用两步：
         1) ``crawl_request(target_url="https://example.com/list", cadence="daily")``
-           —— 平台自动 probe 页面、推断抽取字段并创建申请；如果页面没有可识别
-           结构，返回 status='needs_fields' 并给出 probe 证据；
+           —— 平台自动 probe 页面、识别表格/重复卡片列表并推断抽取字段，创建
+           申请；页面没有可识别结构时返回 status='needs_fields' 并给出 probe 证据；
         2) ``crawl_request_status(task_id=...)`` 查看进度与交付结果。
 
-        也可用 ``source`` 选择目录里已有源，或显式传 ``fields``（[{name, selector,
-        attr?}]）；``dry_run=True`` 只 probe 不建任务。登录用户（带 delegation
-        grant）自动以 grant.sub 作为 owner；未登录/共享 bearer 需显式传 owner
-        （并在部署允许集内）。被目标安全闸拒绝时 status='blocked' 且零请求。
+        列表/表格页面会自动按行抽取（多行结果）；也可显式传 ``item_selector``
+        （重复条目容器，如 ``div.card`` / ``table.quotes tr``）与 ``fields``
+        （[{name, selector, attr?}]；在容器内查找；表格列也可用 col，自身文本用
+        self）；``max_rows`` 控制最多返回多少行（默认 200，最大 1000）。
+        也可用 ``source`` 选择目录里已有源。``dry_run=True`` 只 probe 并返回
+        前 3 行 preview_rows，不建任务。登录用户（带 delegation grant）自动以
+        grant.sub 作为 owner；未登录/共享 bearer 需显式传 owner（并在部署允许集内）。
+        被目标安全闸拒绝时 status='blocked' 且零请求。
         """
         owner, denied = _caller_owner(owner_kind, owner_id)
         if denied:
@@ -121,7 +127,9 @@ def register_crawl_intake_tools(mcp: FastMCP) -> None:
             from fd_open_data_mcp.localnode.schedule import normalize_cadence, schedule_view
             from fd_open_data_mcp.source_probe import probe_source
             from fd_open_data_mcp.source_tools import _probe_summary
-            from fd_open_data_mcp.user_target import validate_extraction_spec
+            from fd_open_data_mcp.user_target import (
+                validate_extraction_spec, validate_item_selector,
+            )
         except Exception as exc:  # noqa: BLE001
             return {"error": "crawl_runtime_unavailable", "detail": str(exc)}
         normalized_cadence = None
@@ -130,9 +138,21 @@ def register_crawl_intake_tools(mcp: FastMCP) -> None:
                 normalized_cadence = normalize_cadence(cadence)
             except ValueError as exc:
                 return {"status": "rejected", "reason": f"invalid_cadence: {exc}"}
+        try:
+            eff_max_rows = max(1, min(int(max_rows), 1000))
+        except (TypeError, ValueError):
+            return {"status": "rejected", "reason": "max_rows must be an integer between 1 and 1000"}
+        if item_selector is not None:
+            item_selector = item_selector.strip() or None
+            if item_selector:
+                try:
+                    validate_item_selector(item_selector)
+                except ValueError as exc:
+                    return {"status": "rejected", "reason": f"item_selector: {exc}"}
         probe_summary = None
         spec = fields
         final_url = target_url
+        effective_item_selector = item_selector
         if target_url and (fields is None or dry_run):
             probe = probe_source(
                 target_url, respect_robots=respect_robots,
@@ -146,7 +166,15 @@ def register_crawl_intake_tools(mcp: FastMCP) -> None:
                 return {"status": "probe_failed", "reason": probe.get("reason"),
                         "stage": probe.get("stage"), "probe": probe_summary}
             final_url = probe.get("final_url") or target_url
-            spec = fields if fields is not None else probe.get("suggested_extraction_spec")
+            collection = probe.get("suggested_collection") or {}
+            if fields is not None:
+                spec = fields
+            elif collection:
+                spec = collection.get("fields")
+                if not effective_item_selector:
+                    effective_item_selector = collection.get("item_selector")
+            else:
+                spec = probe.get("suggested_extraction_spec")
             if not spec:
                 return {"status": "needs_fields",
                         "reason": "page has no distinguishable field structure; pass fields explicitly",
@@ -156,12 +184,22 @@ def register_crawl_intake_tools(mcp: FastMCP) -> None:
                 validate_extraction_spec(spec)
             except ValueError as exc:
                 return {"status": "rejected", "reason": f"extraction: {exc}", "probe": probe_summary}
+        if effective_item_selector:
+            try:
+                validate_item_selector(effective_item_selector)
+            except ValueError as exc:
+                return {"status": "rejected", "reason": f"item_selector: {exc}", "probe": probe_summary}
+        target_spec = {"url_template": final_url} if final_url else {}
+        if effective_item_selector:
+            target_spec["item_selector"] = effective_item_selector
+        if eff_max_rows != 200:
+            target_spec["max_rows"] = eff_max_rows
         s = _session()
         try:
             try:
                 snap = submit_crawl_task(
                     s, owner_kind=owner[0], owner_id=owner[1],
-                    target_spec={"url_template": final_url} if final_url else {},
+                    target_spec=target_spec,
                     extraction_spec=spec, cadence=normalized_cadence, source=source,
                     label=label or (probe_summary or {}).get("title"))
             except PermissionError as exc:
@@ -171,6 +209,7 @@ def register_crawl_intake_tools(mcp: FastMCP) -> None:
             s.close()
         out: dict = {
             "status": snap.get("status"),
+            "mode": "list" if effective_item_selector else "single",
             "task": snap,
             "schedule": schedule_view(normalized_cadence) if normalized_cadence else None,
         }

@@ -37,12 +37,12 @@
     {
       "name": "crawl_request",
       "group": "crawl_intake",
-      "why": "内置云采集申请能力（数据 MCP 消费者面）：crawl_request 提交云平台爬虫/抓取申请（URL 自动 probe 生成字段建议，无需用户写爬虫；登录身份由 delegation grant.sub 绑定），crawl_request_status 查看进度与结果。只落 owner 作用域的 CrawlTask，目标过安全闸，被拒零请求；执行由平台运行面完成。"
+      "why": "内置云采集申请能力（数据 MCP 消费者面）：crawl_request 提交云平台爬虫/抓取申请（URL 自动 probe，识别表格/重复卡片多行列表并生成字段建议与 preview_rows，无需用户写爬虫；登录身份由 delegation grant.sub 绑定），crawl_request_status 查看进度与结果。只落 owner 作用域的 CrawlTask，目标过安全闸，被拒零请求；执行由平台运行面完成。"
     },
     {
       "name": "crawl_request_status",
       "group": "crawl_intake",
-      "why": "内置云采集申请能力（数据 MCP 消费者面）：crawl_request 提交云平台爬虫/抓取申请（URL 自动 probe 生成字段建议，无需用户写爬虫；登录身份由 delegation grant.sub 绑定），crawl_request_status 查看进度与结果。只落 owner 作用域的 CrawlTask，目标过安全闸，被拒零请求；执行由平台运行面完成。"
+      "why": "内置云采集申请能力（数据 MCP 消费者面）：crawl_request 提交云平台爬虫/抓取申请（URL 自动 probe，识别表格/重复卡片多行列表并生成字段建议与 preview_rows，无需用户写爬虫；登录身份由 delegation grant.sub 绑定），crawl_request_status 查看进度与结果。只落 owner 作用域的 CrawlTask，目标过安全闸，被拒零请求；执行由平台运行面完成。"
     }
   ]
 }

@@ -219,3 +219,149 @@ def test_b_tier_disabled_returns_structured_error(session, grant, monkeypatch):
         "crawl_request", {"target_url": "https://example.com/list"}))
     assert out["error"] == "crawl_request_rejected"
     assert "b-tier:disabled" in out["detail"]
+
+# ── 多行列表/表格云采集 + 失败终态 ──────────────────────────────────────────
+TABLE_HTML = """<html><head><title>斗南花市日报</title></head><body>
+<table class="quotes">
+  <tr><th>品种</th><th>均价</th></tr>
+  <tr><td>玫瑰</td><td>12.5</td></tr>
+  <tr><td>百合</td><td>18.0</td></tr>
+</table></body></html>"""
+
+LIST_PROBE = _fake_probe(
+    final_url="http://8.8.8.8/list",
+    spec=[{"name": "title", "selector": "title"}],
+    suggested_collection={
+        "mode": "table",
+        "item_selector": "table.quotes tr",
+        "fields": [{"name": "品种", "col": 0}, {"name": "均价", "col": 1}],
+        "preview_rows": [{"品种": "玫瑰", "均价": "12.5"},
+                         {"品种": "百合", "均价": "18.0"}],
+        "row_count": 2,
+    },
+    suggested_item_selector="table.quotes tr",
+    suggested_fields=[{"name": "品种", "col": 0}, {"name": "均价", "col": 1}],
+    preview_rows=[{"品种": "玫瑰", "均价": "12.5"},
+                  {"品种": "百合", "均价": "18.0"}],
+    needs_fields=False,
+)
+
+
+def test_crawl_request_auto_list_table_then_runner_returns_rows(
+        session, grant, monkeypatch, tmp_path):
+    import httpx
+
+    from fd_open_data_mcp.localnode import runner as R
+
+    monkeypatch.setenv("FD_CELL_DATA_ROOT", str(tmp_path))
+    monkeypatch.setattr("fd_open_data_mcp.source_probe.probe_source",
+                        lambda *a, **k: dict(LIST_PROBE))
+    out = _payload(_call_tool("crawl_request", {"target_url": "http://8.8.8.8/list"}))
+    assert out.get("error") is None, out
+    assert out["mode"] == "list"
+    task = out["task"]
+    assert task["target_spec"] == {"url_template": "http://8.8.8.8/list",
+                                   "item_selector": "table.quotes tr"}
+    assert task["extraction_spec"] == [{"name": "品种", "col": 0},
+                                       {"name": "均价", "col": 1}]
+    assert out["probe"]["preview_rows"][0]["品种"] == "玫瑰"
+
+    client = httpx.Client(
+        transport=httpx.MockTransport(lambda req: httpx.Response(200, text=TABLE_HTML)),
+        follow_redirects=False)
+    run = R.run_due(session, root=tmp_path / "node", client=client)
+    assert run["executed"][0]["status"] == "delivered"
+
+    detail = _payload(_call_tool(
+        "crawl_request_status", {"task_id": task["id"], "include_result": True}))
+    assert detail["task"]["status"] == "delivered"
+    assert detail["result"]["total"] == 2
+    assert [r["品种"] for r in detail["result"]["rows"]] == ["玫瑰", "百合"]
+
+
+def test_crawl_request_dry_run_returns_list_preview(session, grant, monkeypatch):
+    monkeypatch.setattr("fd_open_data_mcp.source_probe.probe_source",
+                        lambda *a, **k: dict(LIST_PROBE))
+    out = _payload(_call_tool(
+        "crawl_request", {"target_url": "http://8.8.8.8/list", "dry_run": True}))
+    assert out["status"] == "probe_only"
+    assert out["probe"]["suggested_collection"]["mode"] == "table"
+    assert out["probe"]["preview_rows"][1]["品种"] == "百合"
+
+
+def test_crawl_request_explicit_item_selector_and_max_rows(
+        session, grant, monkeypatch, tmp_path):
+    monkeypatch.setenv("FD_CELL_DATA_ROOT", str(tmp_path))
+    monkeypatch.setattr(
+        "fd_open_data_mcp.source_probe.probe_source",
+        lambda *a, **k: _fake_probe(spec=[{"name": "title", "selector": "title"}]),
+    )
+    out = _payload(_call_tool("crawl_request", {
+        "target_url": "http://8.8.8.8/list",
+        "item_selector": "table.quotes tr",
+        "fields": [{"name": "品种", "col": 0}, {"name": "均价", "col": 1}],
+        "max_rows": 500,
+    }))
+    assert out.get("error") is None, out
+    assert out["mode"] == "list"
+    assert out["task"]["target_spec"]["item_selector"] == "table.quotes tr"
+    assert out["task"]["target_spec"]["max_rows"] == 500
+
+
+def test_runner_marks_failed_on_fetch_exception(session, grant, monkeypatch, tmp_path):
+    import httpx
+
+    from fd_open_data_mcp.localnode import runner as R
+
+    monkeypatch.setenv("FD_CELL_DATA_ROOT", str(tmp_path))
+    monkeypatch.setattr(
+        "fd_open_data_mcp.source_probe.probe_source",
+        lambda *a, **k: _fake_probe(final_url="http://8.8.8.8/list",
+                                    spec=[{"name": "title", "selector": "title"}]),
+    )
+    out = _payload(_call_tool("crawl_request", {"target_url": "http://8.8.8.8/list"}))
+    task = out["task"]
+
+    def handler(req):
+        raise httpx.ConnectError("boom", request=req)
+
+    client = httpx.Client(transport=httpx.MockTransport(handler),
+                          follow_redirects=False)
+    run = R.run_due(session, root=tmp_path / "node", client=client)
+    assert run["executed"][0]["status"] == "failed"
+    assert "boom" in run["executed"][0]["reason"]
+
+    detail = _payload(_call_tool(
+        "crawl_request_status", {"task_id": task["id"], "include_result": False}))
+    assert detail["task"]["status"] == "failed"
+    assert detail["task"]["outcome"] == "fetch_failed"
+    assert "boom" in detail["task"]["reason"]
+    # 一次性任务失败后不再到期，不会每个周期无限重试
+    assert R.run_due(session, root=tmp_path / "node", client=client)["due_count"] == 0
+
+
+def test_run_task_local_marks_failed_when_executor_raises(
+        session, grant, monkeypatch, tmp_path):
+    from fd_open_data_mcp.localnode import runner as R
+    from fd_open_data_mcp.models import CrawlTask
+
+    monkeypatch.setenv("FD_CELL_DATA_ROOT", str(tmp_path))
+    monkeypatch.setattr(
+        "fd_open_data_mcp.source_probe.probe_source",
+        lambda *a, **k: _fake_probe(final_url="http://8.8.8.8/list",
+                                    spec=[{"name": "title", "selector": "title"}]),
+    )
+    out = _payload(_call_tool("crawl_request", {"target_url": "http://8.8.8.8/list"}))
+    tid = out["task"]["id"]
+    row = session.get(CrawlTask, tid)
+
+    def boom(*a, **k):
+        raise RuntimeError("executor exploded")
+
+    rec = R.run_task_local(session, row, root=tmp_path / "node", run_crawl=boom)
+    assert rec["status"] == "failed"
+    session.expire_all()
+    row = session.get(CrawlTask, tid)
+    assert row.status == "failed"
+    assert row.outcome == "runner_error"
+    assert "executor exploded" in row.reason

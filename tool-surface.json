@@ -30,7 +30,7 @@
     {
       "group": "crawl_intake",
       "level": "commercial",
-      "notes": "内置云采集申请能力（数据 MCP 消费者面）：crawl_request 提交云平台爬虫/抓取申请（URL 自动 probe 生成字段建议，无需用户写爬虫；登录身份由 delegation grant.sub 绑定），crawl_request_status 查看进度与结果。只落 owner 作用域的 CrawlTask，目标过安全闸，被拒零请求；执行由平台运行面完成。",
+      "notes": "内置云采集申请能力（数据 MCP 消费者面）：crawl_request 提交云平台爬虫/抓取申请（URL 自动 probe，识别表格/重复卡片多行列表并生成字段建议与 preview_rows，无需用户写爬虫；登录身份由 delegation grant.sub 绑定），crawl_request_status 查看进度与结果。只落 owner 作用域的 CrawlTask，目标过安全闸，被拒零请求；执行由平台运行面完成。",
       "tools": [
         "crawl_request",
         "crawl_request_status"
@@ -287,7 +287,7 @@
     "commercial_exemptions": [
       {
         "tool": "crawl_request",
-        "reason": "内置云采集申请：写入调用者自己的 crawl_tasks（owner 作用域，过目标安全闸，被拒零请求）；给 URL 时会 probe 一页并记录 probe 台账，返回抽取字段建议后创建申请；不写 canonical、不触发执行。"
+        "reason": "内置云采集申请：写入调用者自己的 crawl_tasks（owner 作用域，过目标安全闸，被拒零请求）；给 URL 时会 probe 一页并记录 probe 台账，识别表格/重复卡片多行列表，返回 preview_rows 与抽取规格后创建申请；不写 canonical、不触发执行。"
       },
       {
         "tool": "read",

@@ -237,3 +237,43 @@ def test_source_request_forbids_unknown_owner(session, tmp_path, monkeypatch):
     out2 = _call("source_probe", {"url": "http://8.8.8.8/list",
                                   "owner_kind": "wire", "owner_id": "someone"})
     assert out2["error"] == "forbidden"
+
+# ── 多行列表识别：数据表 / 重复卡片 ──────────────────────────────────────────
+def test_analyze_html_detects_table_collection_with_preview():
+    out = analyze_html(PAGE)
+    col = out["suggested_collection"]
+    assert col and col["mode"] == "table"
+    assert col["item_selector"] == "table.quotes tr"
+    assert col["fields"] == [{"name": "品种", "col": 0},
+                             {"name": "均价", "col": 1},
+                             {"name": "涨跌", "col": 2}]
+    assert col["preview_rows"] == [
+        {"品种": "玫瑰", "均价": "12.5", "涨跌": "+0.4"},
+        {"品种": "百合", "均价": "18.0", "涨跌": "-0.2"},
+    ]
+    assert out["suggested_item_selector"] == "table.quotes tr"
+    assert out["preview_rows"] == col["preview_rows"]
+
+
+def test_analyze_html_detects_card_collection_and_skips_nav():
+    html = """<html><head><title>房源</title></head><body>
+    <nav><ul><li><a>首页</a></li><li><a>关于</a></li></ul></nav>
+    <div class="cards">
+      <div class="card"><h3 class="title">A公寓</h3><span class="price">3200</span></div>
+      <div class="card"><h3 class="title">B公寓</h3><span class="price">4500</span></div>
+      <div class="card"><h3 class="title">C公寓</h3><span class="price">5100</span></div>
+    </div></body></html>"""
+    out = analyze_html(html)
+    col = out["suggested_collection"]
+    assert col and col["mode"] == "cards"
+    assert col["item_selector"] == "div.card"
+    assert {"name": "title", "selector": "h3.title"} in col["fields"]
+    assert {"name": "price", "selector": "span.price"} in col["fields"]
+    assert [r["title"] for r in col["preview_rows"]] == ["A公寓", "B公寓", "C公寓"]
+    assert out["suggested_item_selector"] == "div.card"
+
+
+def test_analyze_html_bare_page_has_no_collection():
+    out = analyze_html("<html><body><p>hello</p></body></html>")
+    assert out["suggested_collection"] is None
+    assert out["preview_rows"] == []
