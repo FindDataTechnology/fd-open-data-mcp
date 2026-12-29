@@ -54,7 +54,10 @@ def _groups(session: Session) -> tuple[dict[str, list[int]], set[int]]:
         if "#" in str(code):
             alias_ids.add(eid)
         by_base.setdefault(base_code(code), []).append(eid)
-    return {b: ids for b, ids in by_base.items() if b}, alias_ids
+    # Only base codes with more than one entity are twin groups; singletons have
+    # no resolver union to digest, and including them makes the daily probe scan
+    # every stock observation (OOM after the 2026-12-29 centralized backfill).
+    return {b: ids for b, ids in by_base.items() if b and len(ids) > 1}, alias_ids
 
 
 def _naive_dt(value) -> datetime | None:
