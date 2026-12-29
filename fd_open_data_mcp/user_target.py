@@ -42,6 +42,7 @@ _VOID_TAGS = frozenset({
     "meta", "param", "source", "track", "wbr",
 })
 _NTH_RE = re.compile(r":(nth-of-type|nth-child)\((\d+)\)\s*$")
+_URL_ATTRS = frozenset({"href", "src", "action", "poster", "data-src"})
 
 
 # ── extraction spec 结构校验（复用「先证可用」纪律的结构面）───────────────────
@@ -276,8 +277,22 @@ def _cell_elements(row: _Element) -> list[_Element]:
     return [c for c in row.children if c.tag in ("td", "th")]
 
 
+def _maybe_resolve_url(value, attr, base_url: Optional[str]):
+    """把 href/src 等 URL 属性里的相对地址按当前页 URL 绝对化。"""
+    if not isinstance(value, str) or not base_url:
+        return value
+    if (attr or "").lower() not in _URL_ATTRS:
+        return value
+    raw = value.strip()
+    if not raw or raw.startswith(("#",)) or raw.lower().startswith(
+            ("javascript:", "mailto:", "tel:", "data:")):
+        return value
+    return urllib.parse.urljoin(base_url, raw)
+
+
 def _field_value(item: Optional[_Element], f: dict,
-                 col_elements: list[_Element]) -> object:
+                 col_elements: list[_Element],
+                 base_url: Optional[str] = None) -> object:
     if "const" in f:
         return f.get("const")
     if f.get("self"):
@@ -285,7 +300,7 @@ def _field_value(item: Optional[_Element], f: dict,
         if el is None:
             return None
         if f.get("attr"):
-            return el.attrs.get(f["attr"])
+            return _maybe_resolve_url(el.attrs.get(f["attr"]), f.get("attr"), base_url)
         return _all_text(el)
     if f.get("col") is not None:
         if item is None:
@@ -300,7 +315,7 @@ def _field_value(item: Optional[_Element], f: dict,
             return None
         cell = cells[idx]
         if f.get("attr"):
-            return cell.attrs.get(f["attr"])
+            return _maybe_resolve_url(cell.attrs.get(f["attr"]), f.get("attr"), base_url)
         return _all_text(cell)
     chain = _parse_selector_chain(f["selector"])
     hits = (_select_document(col_elements, chain) if item is None
@@ -309,23 +324,23 @@ def _field_value(item: Optional[_Element], f: dict,
         return None
     hit = hits[0]
     if f.get("attr"):
-        return hit.attrs.get(f["attr"])
+        return _maybe_resolve_url(hit.attrs.get(f["attr"]), f.get("attr"), base_url)
     return _all_text(hit)
 
 
-def extract_fields(html: str, spec) -> dict:
+def extract_fields(html: str, spec, *, base_url: Optional[str] = None) -> dict:
     """按 extraction_spec 抽字段，返回 {name: value}（整页单行，兼容旧契约）。"""
     validate_extraction_spec(spec)
     col = _Collector()
     col.feed(html or "")
     out = {}
     for f in spec:
-        out[f["name"]] = _field_value(None, f, col.elements)
+        out[f["name"]] = _field_value(None, f, col.elements, base_url=base_url)
     return out
 
 
 def extract_rows(html: str, spec, *, item_selector: str | None = None,
-                 max_rows: int = 200) -> list[dict]:
+                 max_rows: int = 200, base_url: Optional[str] = None) -> list[dict]:
     """按 extraction_spec 抽取行：多行列表（item_selector）或整页单行。
 
     多行模式会跳过表头行（整行都是 ``<th>`` 的 ``tr``）与所有字段都为空的
@@ -341,8 +356,10 @@ def extract_rows(html: str, spec, *, item_selector: str | None = None,
             row = next((el for el in col.elements
                         if el.tag == "tr" and any(c.tag == "td" for c in _cell_elements(el))),
                        None)
-            return [{f["name"]: _field_value(row, f, col.elements) for f in spec}]
-        return [{f["name"]: _field_value(None, f, col.elements) for f in spec}]
+            return [{f["name"]: _field_value(row, f, col.elements, base_url=base_url)
+                     for f in spec}]
+        return [{f["name"]: _field_value(None, f, col.elements, base_url=base_url)
+                 for f in spec}]
 
     validate_item_selector(item_selector)
     chain = _parse_selector_chain(item_selector)
@@ -353,7 +370,8 @@ def extract_rows(html: str, spec, *, item_selector: str | None = None,
             cells = _cell_elements(item)
             if cells and all(c.tag == "th" for c in cells):
                 continue  # 表头行不作为数据
-        row = {f["name"]: _field_value(item, f, col.elements) for f in spec}
+        row = {f["name"]: _field_value(item, f, col.elements, base_url=base_url)
+               for f in spec}
         if not any(v not in (None, "") for v in row.values()):
             continue
         rows.append(row)
@@ -562,7 +580,7 @@ def fetch_and_extract(target_spec: dict, extraction_spec,
             remaining = limit - len(rows)
             page_rows = extract_rows(page_html, extraction_spec,
                                      item_selector=item_selector,
-                                     max_rows=remaining)
+                                     max_rows=remaining, base_url=page_url)
             if next_selector:
                 for row in page_rows:
                     row["_page"] = pages_fetched + 1

@@ -341,3 +341,36 @@ def test_analyze_html_detects_next_link_candidates():
 
     disabled = """<html><body><a class="next disabled" href="#" aria-disabled="true">下一页</a></body></html>"""
     assert analyze_html(disabled)["suggested_pagination"] is None
+
+
+def test_analyze_html_card_fills_unclassed_fields_dedupes_wrapper_and_abs_urls():
+    html = """<html><head><title>书店</title></head><body>
+    <div class="catalog">
+      <div class="card">
+        <a href="/books/a"><img src="../img/a.jpg" alt="A"></a>
+        <h3><a href="/books/a" title="A Light in the Attic">A Light in the ...</a></h3>
+        <div class="product_price"><span class="price_color">£51.77</span><button>Add to basket</button></div>
+      </div>
+      <div class="card">
+        <a href="/books/b"><img src="../img/b.jpg" alt="B"></a>
+        <h3><a href="/books/b" title="Tipping the Velvet">Tipping the Velvet</a></h3>
+        <div class="product_price"><span class="price_color">£53.74</span><button>Add to basket</button></div>
+      </div>
+      <div class="card">
+        <a href="/books/c"><img src="../img/c.jpg" alt="C"></a>
+        <h3><a href="/books/c" title="Soumission">Soumission</a></h3>
+        <div class="product_price"><span class="price_color">£50.10</span><button>Add to basket</button></div>
+      </div>
+    </div></body></html>"""
+    out = analyze_html(html, base_url="https://example.com/catalog/page-1.html")
+    col = out["suggested_collection"]
+    assert col and col["mode"] == "cards"
+    names = [f["name"] for f in col["fields"]]
+    assert "title" in names and "link" in names and "image" in names
+    assert "price_color" in names
+    assert "product_price" not in names  # 父容器含价格子字段，不重复抽整块文案
+    row = col["preview_rows"][0]
+    assert row["title"] == "A Light in the Attic"  # 从 title 属性取到未截断标题
+    assert row["link"] == "https://example.com/books/a"
+    assert row["image"] == "https://example.com/img/a.jpg"
+    assert row["price_color"] == "£51.77"

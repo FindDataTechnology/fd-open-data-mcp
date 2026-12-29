@@ -412,3 +412,54 @@ def test_fetch_and_extract_later_page_blocked_returns_partial():
     assert res["ok"] and res["pages"] == 1
     assert [r["品种"] for r in res["rows"]] == ["A"]
     assert res["partial_reason"].startswith("ssrf")
+
+
+def test_extract_rows_resolves_relative_urls_against_page_url():
+    from fd_open_data_mcp.user_target import extract_rows
+
+    html = """<div class="card">
+      <a class="link" href="/p/1">详情</a>
+      <img class="thumb" src="../img/1.jpg">
+      <a class="abs" href="https://cdn.example.com/x">外部</a>
+      <a class="js" href="javascript:void(0)">无</a>
+      <span class="price">10</span>
+    </div>"""
+    spec = [
+        {"name": "link", "selector": "a.link", "attr": "href"},
+        {"name": "img", "selector": "img.thumb", "attr": "src"},
+        {"name": "abs", "selector": "a.abs", "attr": "href"},
+        {"name": "js", "selector": "a.js", "attr": "href"},
+        {"name": "price", "selector": "span.price"},
+    ]
+    rows = extract_rows(html, spec, item_selector="div.card",
+                        base_url="https://example.com/list/page-1.html")
+    assert rows[0]["link"] == "https://example.com/p/1"
+    assert rows[0]["img"] == "https://example.com/img/1.jpg"
+    assert rows[0]["abs"] == "https://cdn.example.com/x"
+    assert rows[0]["js"] == "javascript:void(0)"
+    assert rows[0]["price"] == "10"
+
+
+def test_fetch_and_extract_resolves_urls_per_page():
+    def router(req):
+        u = str(req.url)
+        if u.endswith("/list"):
+            return httpx.Response(200, text="""<div class="card">
+              <h3 class="title">A</h3><a class="link" href="/p/a">详情</a>
+              </div><a rel="next" href="/list?page=2">下一页</a>""")
+        if u.endswith("page=2"):
+            return httpx.Response(200, text="""<div class="card">
+              <h3 class="title">B</h3><a class="link" href="../p/b">详情</a>
+              </div>""")
+        return httpx.Response(404)
+
+    res = fetch_and_extract(
+        {"url_template": "http://8.8.8.8/list", "item_selector": "div.card",
+         "next_selector": "a[rel=next]"},
+        [{"name": "title", "selector": "h3.title"},
+         {"name": "link", "selector": "a.link", "attr": "href"}],
+        client=_client(router), respect_robots=False)
+    assert res["ok"] and res["pages"] == 2
+    assert [r["title"] for r in res["rows"]] == ["A", "B"]
+    assert res["rows"][0]["link"] == "http://8.8.8.8/p/a"
+    assert res["rows"][1]["link"] == "http://8.8.8.8/p/b"

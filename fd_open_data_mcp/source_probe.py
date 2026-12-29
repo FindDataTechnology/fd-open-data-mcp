@@ -50,6 +50,10 @@ _GENERIC_CLASSES = frozenset({
 _CONTAINER_TAGS = frozenset({"div", "li", "article", "section", "figure"})
 _FIELD_TAGS = ("h1", "h2", "h3", "h4", "h5", "h6", "a", "span", "p", "strong",
                "em", "time", "small", "code", "img")
+_CARD_FIELD_TAGS = frozenset(_FIELD_TAGS) | frozenset({
+    "b", "i", "label", "dt", "dd", "li", "figcaption", "blockquote",
+})
+_HEADING_TAGS = frozenset({"h1", "h2", "h3", "h4", "h5", "h6"})
 _EXCLUDE_ANCESTOR_TAGS = frozenset({"nav", "header", "footer", "aside", "script",
                                     "style", "select", "svg", "noscript"})
 _LINK_TEXTS = frozenset({"详情", "更多", "查看", "了解详情", "详情 >", "more", "detail", "read more"})
@@ -206,7 +210,8 @@ def _unique_name(base: str, used: set[str]) -> str:
     return name
 
 
-def _table_collection(table: dict, html: str) -> dict | None:
+def _table_collection(table: dict, html: str,
+                     base_url: str | None = None) -> dict | None:
     from fd_open_data_mcp.user_target import extract_rows
 
     rows = table["rows"]
@@ -233,7 +238,8 @@ def _table_collection(table: dict, html: str) -> dict | None:
     fields = [{"name": name, "col": i} for i, name in enumerate(names)]
     item_selector = f"{_table_selector(table)} tr"
     try:
-        all_rows = extract_rows(html, fields, item_selector=item_selector, max_rows=1000)
+        all_rows = extract_rows(html, fields, item_selector=item_selector,
+                                max_rows=1000, base_url=base_url)
     except Exception:  # noqa: BLE001 — 探测阶段不因单个表结构异常中断
         return None
     if not all_rows:
@@ -288,7 +294,108 @@ def _field_name_for(el: dict, used: set[str]) -> str:
     return _unique_name(base, used)
 
 
-def _card_collection(group: list[dict], selector: str, html: str) -> dict | None:
+def _card_selector_for(el: dict, root: dict) -> str | None:
+    """卡内字段选择器：有 id/class 用原写法；无 class/id 用 tag/路径补全。
+
+    例如 ``<h3><a href=...>书名</a></h3>`` 这类没有 class/id 的常见结构，
+    生成 ``article.product_pod h3 a`` 这样的后代路径，而不是直接丢弃。
+    """
+    direct = _selector_for(el)
+    if direct:
+        return direct
+    parts: list[str] = []
+    cur = el
+    while cur is not None and cur is not root:
+        parent = cur.get("parent")
+        if parent is None:
+            break
+        classes = [c for c in (cur.get("classes") or ())
+                   if c.lower() not in _GENERIC_CLASSES]
+        if cur.get("id"):
+            parts.append(f"{cur['tag']}#{cur['id']}")
+            break
+        if classes:
+            parts.append(_selector_for(cur) or cur["tag"])
+            break
+        siblings = [c for c in (parent.get("children") or [])
+                    if c.get("tag") == cur.get("tag")]
+        idx = next((i for i, c in enumerate(siblings, 1) if c is cur), 1)
+        seg = cur["tag"]
+        if len(siblings) > 1:
+            seg += f":nth-of-type({idx})"
+        parts.append(seg)
+        cur = parent
+    if not parts:
+        return None
+    return " ".join(reversed(parts))
+
+
+def _node_is_ancestor(anc: dict, node: dict) -> bool:
+    p = node.get("parent")
+    while p is not None:
+        if p is anc:
+            return True
+        p = p.get("parent")
+    return False
+
+
+def _candidate_tokens(cand: dict) -> set[str]:
+    raw = [c for c in (cand.get("classes") or ())]
+    raw.append(cand.get("attr") or "")
+    raw.append(cand.get("selector") or "")
+    raw.append(cand.get("tag") or "")
+    return {t for t in re.split(r"[^a-z0-9]+", " ".join(raw).lower()) if t}
+
+
+def _card_field_priority(cand: dict) -> int:
+    tokens = _candidate_tokens(cand)
+    if cand.get("tag") in _HEADING_TAGS or "title" in tokens or tokens & _HEADING_TAGS:
+        return 100
+    if cand.get("attr") == "href" or tokens & {"link", "href", "url"}:
+        return 90
+    if cand.get("attr") == "src" or cand.get("tag") == "img" or tokens & {
+            "image", "img", "thumbnail", "thumb", "photo", "cover", "avatar"}:
+        return 80
+    if tokens & {"price", "amount", "cost", "fee", "money"}:
+        return 75
+    if tokens & {"time", "date", "datetime", "published", "updated"}:
+        return 65
+    if tokens & {"stock", "availability", "status"}:
+        return 55
+    if tokens & {"rating", "star", "stars", "score"}:
+        return 45
+    return 10
+
+
+def _card_field_name(cand: dict, used: set[str]) -> str:
+    classes = [c for c in (cand.get("classes") or ())
+               if c.lower() not in _GENERIC_CLASSES]
+    if classes:
+        base = _slug(sorted(classes)[0], "field")
+    else:
+        tag = cand.get("tag")
+        attr = cand.get("attr")
+        if attr == "href":
+            base = "link"
+        elif attr == "src" or tag == "img":
+            base = "image"
+        elif attr == "title" or tag in _HEADING_TAGS:
+            base = "title"
+        elif tag == "a" and _candidate_tokens(cand) & _HEADING_TAGS:
+            base = "title"
+        elif tag == "a":
+            base = "link_text"
+        elif tag == "time":
+            base = "time"
+        elif tag in ("p", "span"):
+            base = "text"
+        else:
+            base = _slug(tag or "field", "field")
+    return _unique_name(base, used)
+
+
+def _card_collection(group: list[dict], selector: str, html: str,
+                     base_url: str | None = None) -> dict | None:
     from fd_open_data_mcp.user_target import extract_rows
 
     items = group[:5]  # 用前 5 条抽样推断字段，真实行数由 extract_rows 决定
@@ -296,67 +403,153 @@ def _card_collection(group: list[dict], selector: str, html: str) -> dict | None
     for item in items:
         item_text = _clean(" ".join(item["text"]))
         seen: dict[str, dict] = {}
+
+        def add_candidate(el, sel, *, value, attr=None, tag=None):
+            val = (value or "").strip() if attr in ("href", "src") else _clean(value or "")
+            if not val:
+                return
+            key = sel + (f"@{attr}" if attr else "")
+            if key in seen:
+                return
+            classes = [c for c in (el.get("classes") or ())
+                       if c.lower() not in _GENERIC_CLASSES]
+            seen[key] = {
+                "key": key, "selector": sel, "attr": attr,
+                "tag": tag or el.get("tag") or "",
+                "classes": tuple(classes), "value": val,
+                "node": el, "has_class": bool(el.get("id") or classes),
+            }
+
         for el in _walk_descendants(item):
             if _in_excluded_ancestor(el):
                 continue
-            sel = _selector_for(el)
+            tag = el.get("tag") or ""
+            attrs = el.get("attrs") or {}
+            classes = [c for c in (el.get("classes") or ())
+                       if c.lower() not in _GENERIC_CLASSES]
+            has_attr_selector = bool(el.get("id") or classes)
+            sel = _card_selector_for(el, item)
             if not sel:
                 continue
             text = _clean(" ".join(el["text"]))
-            attrs = el.get("attrs") or {}
-            is_img = el["tag"] == "img" and bool(attrs.get("src"))
-            if not text and not is_img:
-                continue
-            # 抽到整张卡片文本的容器是包装层，不是字段
             if text and text == item_text:
-                continue
+                continue  # 抽到整张卡片文本的包装层
             if len(text) > 240:
                 continue
-            seen.setdefault(sel, {"selector": sel, "tag": el["tag"],
-                                  "text": text, "attrs": attrs})
+            if tag not in ("img",) and not has_attr_selector and tag not in _CARD_FIELD_TAGS:
+                continue
+
+            if tag == "img":
+                src = (attrs.get("src") or "").strip()
+                if src:
+                    add_candidate(el, sel, value=src, attr="src")
+                continue
+
+            if tag == "a":
+                href = (attrs.get("href") or "").strip()
+                if href and not href.lower().startswith(
+                        ("#", "javascript:", "mailto:", "tel:")):
+                    add_candidate(el, sel, value=href, attr="href")
+                title_attr = (attrs.get("title") or "").strip()
+                if text and text.lower() in _LINK_TEXTS:
+                    continue  # 「详情/更多」这类泛按钮文案
+                # title 属性通常承载链接完整标题（列表卡片常把可见文案截断成
+                # 「A Light in the ...」）；有 title 就统一抽它，避免同卡片不同
+                # 条目出现「有的抽文本、有的抽属性」导致字段不一致。
+                if title_attr:
+                    add_candidate(el, sel, value=title_attr, attr="title")
+                elif text:
+                    add_candidate(el, sel, value=text)
+                continue
+
+            if text:
+                add_candidate(el, sel, value=text)
         per_item.append(seen)
     if not per_item:
         return None
-    selectors: dict[str, int] = {}
+
+    key_counts: dict[str, int] = {}
     for seen in per_item:
-        for sel in seen:
-            selectors[sel] = selectors.get(sel, 0) + 1
-    candidates = []
-    seen_values: set[tuple] = set()
-    for sel, count in selectors.items():
+        for key in seen:
+            key_counts[key] = key_counts.get(key, 0) + 1
+
+    candidates: list[dict] = []
+    for key, count in key_counts.items():
         if count < 2 or count < len(items) - 1:
             continue
-        sample_els = [seen[sel] for seen in per_item if sel in seen]
-        if sample_els[0]["tag"] == "img":
-            vals = [str((e["attrs"].get("src") or "").strip()) for e in sample_els]
-            vals = [v for v in vals if v]
-            spec_extra = {"attr": "src"}
-        else:
-            vals = [e["text"] for e in sample_els if e["text"]]
-            spec_extra = {}
-            if all(v.lower() in _LINK_TEXTS for v in vals if v):
-                continue  # 全是「详情/更多」这类按钮文案，没有区分度
+        samples = [seen[key] for seen in per_item if key in seen]
+        vals = [s["value"] for s in samples if s["value"]]
         if not vals or len(set(vals)) <= 1:
             continue
-        if tuple(vals) in seen_values:
-            continue  # 父容器与子元素抽到完全相同的值，只留一个字段
-        seen_values.add(tuple(vals))
-        candidates.append({"selector": sel, "tag": sample_els[0]["tag"],
-                           "count": count, "has_class": "." in sel,
-                           "extra": spec_extra})
+        if samples[0]["tag"] == "a" and samples[0]["attr"] is None and all(
+                v.lower() in _LINK_TEXTS for v in vals):
+            continue
+        first = samples[0]
+        nodes_by_item = {i: seen[key]["node"] for i, seen in enumerate(per_item)
+                         if key in seen}
+        candidates.append({
+            "key": key, "selector": first["selector"], "attr": first["attr"],
+            "tag": first["tag"], "classes": first["classes"],
+            "count": count, "has_class": first["has_class"],
+            "samples": samples, "vals": vals, "nodes_by_item": nodes_by_item,
+            "wrapper": False,
+        })
     if not candidates:
         return None
-    candidates.sort(key=lambda c: (-c["count"], not c["has_class"], c["selector"]))
+
+    # 父容器降权：包含 ≥2 个可抽子字段、或与子字段语义重叠（如
+    # div.product_price 内含 p.price_color）、或标题容器内含 <a> 字段。
+    for cand in candidates:
+        descendants: list[dict] = []
+        for other in candidates:
+            if other is cand:
+                continue
+            common = set(cand["nodes_by_item"]) & set(other["nodes_by_item"])
+            if any(_node_is_ancestor(cand["nodes_by_item"][i],
+                                     other["nodes_by_item"][i]) for i in common):
+                descendants.append(other)
+        if not descendants:
+            continue
+        if cand["tag"] in _HEADING_TAGS:
+            cand["wrapper"] = True
+        elif len(descendants) >= 2:
+            cand["wrapper"] = True
+        else:
+            tokens_a = _candidate_tokens(cand)
+            tokens_b = _candidate_tokens(descendants[0])
+            if tokens_a & tokens_b:
+                cand["wrapper"] = True
+
+    candidates = [c for c in candidates if not c["wrapper"]]
+    candidates.sort(key=lambda c: (
+        -c["count"], -_card_field_priority(c), not c["has_class"],
+        len(c["selector"]), c["selector"], c["attr"] or "",
+    ))
+
+    # 完全相同的值元组只留语义优先级最高/最靠前的一个字段
+    seen_values: set[tuple] = set()
+    deduped: list[dict] = []
+    for cand in candidates:
+        val_tuple = tuple(cand["vals"])
+        if val_tuple in seen_values:
+            continue
+        seen_values.add(val_tuple)
+        deduped.append(cand)
+    candidates = deduped
+    if not candidates:
+        return None
+
     used: set[str] = set()
     fields = []
-    for cand in candidates[:6]:
-        name = _field_name_for({"tag": cand["tag"],
-                                "classes": tuple(cand["selector"].split(".", 1)[1].split(".")
-                                                 if "." in cand["selector"] else ())},
-                               used)
-        fields.append({"name": name, "selector": cand["selector"], **cand["extra"]})
+    for cand in candidates[:8]:
+        name = _card_field_name(cand, used)
+        field = {"name": name, "selector": cand["selector"]}
+        if cand["attr"]:
+            field["attr"] = cand["attr"]
+        fields.append(field)
     try:
-        all_rows = extract_rows(html, fields, item_selector=selector, max_rows=1000)
+        all_rows = extract_rows(html, fields, item_selector=selector,
+                                max_rows=1000, base_url=base_url)
     except Exception:  # noqa: BLE001
         return None
     if not all_rows:
@@ -369,7 +562,6 @@ def _card_collection(group: list[dict], selector: str, html: str) -> dict | None
         "row_count": len(all_rows),
         "sample_size": len(group),
     }
-
 
 def _collect_repeat_groups(parser: _StructureParser) -> list[tuple[str, list[dict]]]:
     groups: list[tuple[str, list[dict]]] = []
@@ -396,7 +588,8 @@ def _collect_repeat_groups(parser: _StructureParser) -> list[tuple[str, list[dic
     return groups
 
 
-def analyze_html(html: str, *, max_tables: int = 5, max_candidates: int = 12) -> dict:
+def analyze_html(html: str, *, max_tables: int = 5, max_candidates: int = 12,
+                 base_url: str | None = None) -> dict:
     """从 HTML 里抽结构证据 + 初始字段建议（纯函数，不联网）。
 
     除了兼容旧契约的 ``suggested_extraction_spec``，还识别两类多行列表：
@@ -466,14 +659,14 @@ def analyze_html(html: str, *, max_tables: int = 5, max_candidates: int = 12) ->
                         key=lambda t: (len(t["rows"]),
                                        max((len(r) for r in t["rows"]), default=0)),
                         reverse=True):
-        collection = _table_collection(table, html)
+        collection = _table_collection(table, html, base_url=base_url)
         if collection:
             break
     if collection is None:
         best = None
         best_score = 0
         for selector, items in _collect_repeat_groups(parser):
-            col = _card_collection(items, selector, html)
+            col = _card_collection(items, selector, html, base_url=base_url)
             if not col:
                 continue
             score = len(items) * len(col["fields"])
@@ -666,7 +859,7 @@ def probe_source(url: str, *, client=None, respect_robots: bool = True,
                 "requests_sent": fetched.get("requests_sent", 0),
             }
         else:
-            analysis = analyze_html(fetched["text"])
+            analysis = analyze_html(fetched["text"], base_url=fetched["final_url"])
             result = {
                 "schema": PROBE_SCHEMA, "ok": True, "stage": "ok",
                 "url": url, "final_url": fetched["final_url"],
