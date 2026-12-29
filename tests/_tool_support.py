@@ -2,13 +2,14 @@
 
 Two needs:
 
-* Ops-only test modules run their assertions against the live ops face (65
-  registered tools) instead of the default consumer face (8).
+* Control-plane / management handlers (policy, platform, source discovery,
+  auth, layers, …) are no longer registered on any MCP face. Their Python
+  implementations still live inside the legacy ``register_*_tools`` functions
+  until the control-service extraction finishes, so tests exercise them directly
+  through a capture sink.
 * Retired compatibility tools (``data_stats``, ``crawl_status``,
-  ``crawl_tasks``, ``source_probe``, ``source_request``) are no longer
-  registered on any MCP face. Their implementation functions still live inside
-  the ``register_*_tools`` functions (used internally by unified readers), so
-  tests exercise those Python functions directly through a capture sink.
+  ``crawl_tasks``, ``source_probe``, ``source_request``) are likewise never
+  registered on any MCP face and are exercised through the same capture sink.
 """
 from __future__ import annotations
 

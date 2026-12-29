@@ -54,9 +54,29 @@ def test_registration_is_face_scoped_at_decoration_time(mcp):
     names = registered_tool_names(mcp)
     assert len(names) == 8
     assert len(mcp.skipped_tool_names) > 0
-    assert "import_catalog" in mcp.skipped_tool_names
-    assert "update_concept" in mcp.skipped_tool_names
+    assert "crawl_tasks" in mcp.skipped_tool_names
+    assert "crawl_run_task" in mcp.skipped_tool_names
     assert not (set(mcp.skipped_tool_names) & set(names))
+
+
+def test_server_module_decorates_only_live_consumer_tools():
+    """server.py 里只允许六个 live 读工具保留 @mcp.tool 装饰器。
+
+    管理/控制面函数留在模块里也只是普通 Python 函数；不再以 MCP 工具形态声明，
+    也不参与 FaceScopedFastMCP 的启动注册。
+    """
+    import ast
+    from pathlib import Path
+
+    src = (Path(__file__).resolve().parents[1]
+           / "fd_open_data_mcp" / "server.py").read_text(encoding="utf-8")
+    tree = ast.parse(src)
+    decorated = {
+        node.name
+        for node in tree.body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.decorator_list
+    }
+    assert decorated == {"read", "capabilities", "discover", "unified_list", "get", "coverage"}
 
 
 def test_default_consumer_face_registers_eight_tools(mcp):

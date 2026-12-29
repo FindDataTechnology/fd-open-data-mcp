@@ -62,7 +62,7 @@ DEFAULT_DECLARATION = Path(__file__).resolve().parent / "tool-surface.public.jso
 #: The consumer face: the manifest's commercial set, shipped as an explicit
 #: declaration (same shape as the public one) so a reviewer can diff it. It is
 #: wider than `public` (adds the two cloud-crawl request tools) and disjoint
-#: from `ops` (no management, crawl-control, auth or scope tools).
+#: from `local` (no management, crawl-control, auth or scope tools).
 DEFAULT_CONSUMER_DECLARATION = Path(__file__).resolve().parent / "tool-surface.consumer.json"
 
 #: The local face: only the local-node execution hook `crawl_run_task`,
