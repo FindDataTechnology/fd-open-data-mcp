@@ -5,7 +5,7 @@
 1. 生成器与产物同步：`scripts/gen_tool_scopes.py --check` 必须绿（手改 manifest
    不同步工具表 = 运行时拿到旧 scope）。
 2. 每个 manifest 工具恰好一个已知 scope；词表外/漏配即红。
-3. 面与 scope 互相对齐：consumer 面不含 `data:admin`；ops 面 == internal 组（控制面 + 本地执行）；legacy 组只留兼容 scope、不进任何面。
+3. 面与 scope 互相对齐：consumer 面不含 `data:admin`；ops 面 == internal 组（控制面 + 本地执行）；历史兼容组已从 manifest 删除，不注册任何面。
 4. 随包 `tool-scopes.json` 与仓根 manifest 一致（wheel 里读它做 authz，不能漂）。
 """
 
@@ -20,7 +20,6 @@ from fd_open_data_mcp import public_face
 from fd_open_data_mcp.public_face import (
     DEFAULT_CONSUMER_DECLARATION,
     DEFAULT_OPS_DECLARATION,
-    apply_face,
     declared_tool_names,
     load_public_declaration,
     registered_tool_names,
@@ -33,26 +32,25 @@ PKG_SCOPES = json.loads(
 )
 
 ADMIN = "data:admin"
-AGENT_SCOPES = {"data:read", "data:crawl:request", "data:flow:write"}
+AGENT_SCOPES = {"data:read", "data:crawl:request"}
 
 
 def _manifest_tools() -> dict[str, str]:
-    """Effective level: compatibility groups behave as the legacy tier.
-
-    The shared surface contract only permits commercial/internal levels, so
-    legacy compatibility groups are declared as internal + compatibility=true
-    and mapped back to "legacy" for face/scope assertions.
-    """
+    """Tool -> declared level (commercial/internal) for the 73 live tools."""
     out: dict[str, str] = {}
     for g in MANIFEST["tool_groups"]:
-        level = (
-            "legacy"
-            if g.get("compatibility") or str(g.get("group", "")).startswith("legacy_")
-            else g["level"]
-        )
         for t in g["tools"]:
-            out[t] = level
+            out[t] = g["level"]
     return out
+
+
+def test_manifest_has_no_retired_compatibility_groups():
+    banned = [
+        g["group"] for g in MANIFEST["tool_groups"]
+        if g.get("compatibility") or str(g.get("group", "")).startswith("legacy_")
+    ]
+    assert not banned, f"历史兼容组应已删除：{banned}"
+    assert len(_manifest_tools()) == 73
 
 
 def test_generated_files_are_in_sync():
@@ -76,7 +74,7 @@ def test_every_tool_has_exactly_one_known_scope():
     unknown = {t: s for t, s in scopes.items() if s not in vocab}
     assert not unknown, f"scope 不在词表里：{unknown}"
     # 级别 ↔ scope 的一致性：internal 必须 admin（本地执行例外见单独断言）；
-    # commercial 只能拿 agent scope；legacy 保留历史 scope 但不进任何 face 声明。
+    # commercial 只能拿 agent scope。
     for t, level in tools.items():
         if level == "internal":
             if t == "crawl_run_task":
@@ -86,7 +84,7 @@ def test_every_tool_has_exactly_one_known_scope():
         elif level == "commercial":
             assert scopes[t] in AGENT_SCOPES, f"{t} 是 commercial 组却拿到 {scopes[t]}"
         else:
-            assert level == "legacy" and scopes[t] in vocab, f"{t} 未知级别 {level}"
+            raise AssertionError(f"{t} 未知级别 {level}")
 
 
 def test_package_scope_table_matches_manifest():
@@ -113,34 +111,64 @@ def test_ops_face_is_exactly_the_internal_set():
     assert "crawl_run_task" in ops
 
 
-def test_faces_apply_to_the_runtime(tmp_path):
+def test_faces_register_only_their_declared_tools():
+    """Reload the server under each face and verify the live provider set.
+
+    The proxy registers tools at decoration time, so consumer=8, public=6,
+    ops=65. There is no post-registration trimming and no hidden legacy tier.
+    """
     import importlib
+    import os
 
     from fd_open_data_mcp import server as server_module
 
-    consumer_doc = load_public_declaration(DEFAULT_CONSUMER_DECLARATION)
-    ops_doc = load_public_declaration(DEFAULT_OPS_DECLARATION)
+    docs = {
+        "consumer": set(declared_tool_names(load_public_declaration(DEFAULT_CONSUMER_DECLARATION))),
+        "public": set(declared_tool_names(load_public_declaration())),
+        "ops": set(declared_tool_names(load_public_declaration(DEFAULT_OPS_DECLARATION))),
+    }
+    assert len(docs["consumer"]) == 8
+    assert len(docs["public"]) == 6
+    assert len(docs["ops"]) == 65
+    assert docs["public"] <= docs["consumer"]
+    assert not (docs["consumer"] & docs["ops"])
+    assert docs["consumer"] | docs["ops"] == set(_manifest_tools())
 
-    importlib.reload(server_module)
-    full = set(registered_tool_names(server_module.mcp))
-    kept_consumer = set(apply_face(server_module.mcp, "consumer"))
-    assert kept_consumer == set(declared_tool_names(consumer_doc))
-    assert len(kept_consumer) == 8
-    assert not (kept_consumer & set(declared_tool_names(ops_doc)))
-
-    importlib.reload(server_module)
-    kept_ops = set(apply_face(server_module.mcp, "ops"))
-    assert kept_ops == set(declared_tool_names(ops_doc))
-    legacy = {t for t, level in _manifest_tools().items() if level == "legacy"}
-    assert kept_consumer | kept_ops | legacy == full, "consumer + ops + legacy 兼容名必须正好是完整注册集"
-    assert not (legacy & (kept_consumer | kept_ops))
-
-    importlib.reload(server_module)
+    original = os.environ.get(public_face.FACE_ENV)
     try:
-        apply_face(server_module.mcp, "full")
-    except public_face.FaceConfigError:
-        pass
-    else:
-        raise AssertionError("full face must be rejected")
+        for face in ("consumer", "public", "ops"):
+            os.environ[public_face.FACE_ENV] = face
+            m = importlib.reload(server_module).mcp
+            live = set(registered_tool_names(m))
+            assert live == docs[face], (
+                f"{face} face registered {len(live)} tools, "
+                f"extra={sorted(live - docs[face])[:5]}, missing={sorted(docs[face] - live)[:5]}"
+            )
+            assert m.face == face
+
+        os.environ.pop(public_face.FACE_ENV, None)
+        default_mcp = importlib.reload(server_module).mcp
+        assert default_mcp.face == "consumer"
+        assert set(registered_tool_names(default_mcp)) == docs["consumer"]
+
+        retired = {"crawl_tasks", "crawl_task", "source_probe", "source_request",
+                   "data_flow_create", "data_flow_get", "data_stats", "hotel_kpi"}
+        assert not (retired & set(_manifest_tools()))
+        for face_decl in docs.values():
+            assert not (retired & face_decl)
+
+        os.environ[public_face.FACE_ENV] = "full"
+        try:
+            importlib.reload(server_module)
+        except public_face.FaceConfigError:
+            pass
+        else:
+            raise AssertionError("full face must be rejected at import")
+    finally:
+        if original is None:
+            os.environ.pop(public_face.FACE_ENV, None)
+        else:
+            os.environ[public_face.FACE_ENV] = original
+        importlib.reload(server_module)
 
     assert public_face.resolve_face("ops") == "ops"

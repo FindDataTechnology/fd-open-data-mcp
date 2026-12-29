@@ -38,11 +38,10 @@ CONSUMER_DECLARATION = PKG / "tool-surface.consumer.json"
 
 SCHEMA_SCOPES = "mcp-tool-scopes/v1"
 
-#: The finite scope vocabulary. 四个词，够用就不扩张——每多一个都要有人裁决它意味着什么。
+#: The finite scope vocabulary. 三个词，够用就不扩张——每多一个都要有人裁决它意味着什么。
 SCOPES: dict[str, str] = {
-    "data:read": "检索与取数：概念/实体/关系/语义/图谱/垂类读数、覆盖与数据统计、数据流读取。",
+    "data:read": "检索与取数：概念/实体/关系/语义/图谱/垂类读数、覆盖与数据统计。",
     "data:crawl:request": "提交并查看自己名下的抓取任务（crawl_intake，owner 作用域，只落库不抓取）。",
-    "data:flow:write": "创建/更新自己名下的数据流与通知出口（owner 作用域，不触发执行）。",
     "data:admin": "控制面（ops face）：目录导入、绑定审核、策略/平台/scope/auth、刷新与排程（仅 operator / 服务主体）。",
 }
 
@@ -53,29 +52,18 @@ OPS_DECLARATION_DESCRIPTION = (
 
 CONSUMER_DECLARATION_DESCRIPTION = (
     "consumer face: the built-in user surface — six unified read tools plus the cloud "
-    "crawl-request capability (crawl_request / crawl_request_status). Control-plane, "
-    "data-flow and legacy compatibility tools are not exposed."
+    "crawl-request capability (crawl_request / crawl_request_status). Control-plane "
+    "tools are not exposed."
 )
 
 
-def scope_for(level: str, group: str, tool: str, *, compatibility: bool = False) -> str:
+def scope_for(level: str, group: str, tool: str) -> str:
     """One rule table, no per-tool exceptions.
 
-    Shared surface contract only allows commercial/internal levels; legacy
-    compatibility groups therefore carry ``level=internal`` plus
-    ``compatibility=true`` and stay out of the ops face.
+    The manifest only lists tools that belong to a live face. Retired
+    compatibility groups were removed from ``tool_groups`` and are not
+    registered at all.
     """
-    if compatibility:
-        if level != "internal":
-            raise SystemExit(
-                f"compatibility group {group!r} must use level=internal, got {level!r}")
-        if group == "legacy_read":
-            return "data:read"
-        if group == "legacy_crawl":
-            return "data:crawl:request"
-        if group == "legacy_data_flow":
-            return "data:flow:write"
-        raise SystemExit(f"no scope rule for legacy group {group!r}")
     if group == "local_execution":
         return "data:crawl:request"
     if level == "internal":
@@ -99,15 +87,17 @@ def derive(manifest: dict) -> dict:
     for g in manifest.get("tool_groups", []) or []:
         level = g.get("level")
         group = g.get("group")
-        compatibility = bool(g.get("compatibility")) or group.startswith("legacy_")
+        if g.get("compatibility") or group.startswith("legacy_"):
+            raise SystemExit(
+                f"group {group!r} is marked legacy/compatibility; retired tool names "
+                "must not remain in tool_groups"
+            )
         notes = (g.get("notes") or "").strip() or f"{group} 组（{level}）"
         for t in g.get("tools", []) or []:
             if t in tool_scopes:
                 raise SystemExit(f"tool {t!r} is listed twice in tool_groups")
-            tool_scopes[t] = scope_for(level, group, t, compatibility=compatibility)
-            if compatibility:
-                pass  # compatibility-only: scoped but never listed on a face
-            elif level == "internal":
+            tool_scopes[t] = scope_for(level, group, t)
+            if level == "internal":
                 ops_tools.append({"name": t, "group": group, "why": notes})
                 internal_names.append(t)
             else:

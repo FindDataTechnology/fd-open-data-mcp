@@ -217,20 +217,22 @@ def test_convention_record_tool_roundtrip(tmp_path, monkeypatch):
     monkeypatch.setenv("FD_CONVENTIONS_LEDGER", str(tmp_path / "conventions.jsonl"))
     monkeypatch.delenv("FD_MEMORY_URL", raising=False)
     monkeypatch.delenv("FD_MEMORY_TOKEN", raising=False)
-    from fd_open_data_mcp.server import mcp
+    from _tool_support import server_face
 
-    res = asyncio.run(mcp.call_tool("convention_record", {
-        "concept": "price.avg", "note": "均价取均价列", "source_ref": "doc:1"}))
-    sc = getattr(res, "structured_content", None)
-    out = sc.get("result", sc) if sc is not None else getattr(res, "data", res)
-    assert out["record"]["kind"] == "note" and out["record"]["memory"]["ok"] is False
-    assert out["conventions"][0]["concept"] == "price.avg"
-    # 重放幂等
-    res2 = asyncio.run(mcp.call_tool("convention_record", {
-        "concept": "price.avg", "note": "均价取均价列", "source_ref": "doc:1"}))
-    sc2 = getattr(res2, "structured_content", None)
-    out2 = sc2.get("result", sc2) if sc2 is not None else getattr(res2, "data", res2)
-    assert out2["record"].get("unchanged") is True
+    with server_face("ops") as srv:
+        mcp = srv.mcp
+        res = asyncio.run(mcp.call_tool("convention_record", {
+            "concept": "price.avg", "note": "均价取均价列", "source_ref": "doc:1"}))
+        sc = getattr(res, "structured_content", None)
+        out = sc.get("result", sc) if sc is not None else getattr(res, "data", res)
+        assert out["record"]["kind"] == "note" and out["record"]["memory"]["ok"] is False
+        assert out["conventions"][0]["concept"] == "price.avg"
+        # 重放幂等
+        res2 = asyncio.run(mcp.call_tool("convention_record", {
+            "concept": "price.avg", "note": "均价取均价列", "source_ref": "doc:1"}))
+        sc2 = getattr(res2, "structured_content", None)
+        out2 = sc2.get("result", sc2) if sc2 is not None else getattr(res2, "data", res2)
+        assert out2["record"].get("unchanged") is True
 
 
 # ── metrics / events ────────────────────────────────────────────────────────

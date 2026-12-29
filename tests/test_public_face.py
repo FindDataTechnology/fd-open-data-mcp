@@ -7,8 +7,9 @@ Four honesty rules, each with the failure it prevents:
    tell why).
 2. An empty declaration means zero tools, never "no filtering = everything".
 3. An unset face defaults to `consumer` (8 tools), never the full registry.
-4. The surface is read from the live provider, not a hand-maintained list — the
-   static `@mcp.tool` grep in server.py finds 50 while the registration holds 120.
+4. Tools outside the active face are skipped at registration time — a consumer
+   process never builds the ops/legacy tools, and the live provider only holds
+   the declared face.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ import pytest
 from fd_open_data_mcp import public_face
 from fd_open_data_mcp.public_face import (
     FaceConfigError,
+    FaceScopedFastMCP,
     apply_face,
     declared_tool_names,
     load_public_declaration,
@@ -45,29 +47,46 @@ def mcp():
     importlib.reload(server_module)
 
 
-def test_registration_is_larger_than_the_decorator_scan():
-    """Guards the reason the inventory is read from the provider, not grepped."""
-    import importlib
+def test_registration_is_face_scoped_at_decoration_time(mcp):
+    """The consumer process registers only its 8 tools; skipped names never enter FastMCP."""
+    assert isinstance(mcp, FaceScopedFastMCP)
+    assert mcp.face == "consumer"
+    names = registered_tool_names(mcp)
+    assert len(names) == 8
+    assert len(mcp.skipped_tool_names) > 0
+    assert "policy_create" in mcp.skipped_tool_names
+    assert "data_flow_create" in mcp.skipped_tool_names
+    assert not (set(mcp.skipped_tool_names) & set(names))
 
-    from fd_open_data_mcp import server as server_module
 
-    importlib.reload(server_module)
-    names = registered_tool_names(server_module.mcp)
-    # The decorator families in server.py alone are ~50; the provider holds the
-    # module-registered families too (policy_*, platform_*, restaurant_*, ...).
-    assert len(names) > 60, f"provider reported only {len(names)} tools — inventory source is wrong"
-
-
-def test_default_consumer_face_leaves_eight_tools(mcp):
-    before = registered_tool_names(mcp)
-    assert len(before) > 100  # full internal registry is still what gets decorated
-    kept = apply_face(mcp, "consumer")
+def test_default_consumer_face_registers_eight_tools(mcp):
+    kept = registered_tool_names(mcp)
     assert len(kept) == 8
     assert set(kept) == {
         "capabilities", "discover", "list", "get", "read", "coverage",
         "crawl_request", "crawl_request_status",
     }
+    # Startup verification still passes against the live provider.
+    assert set(apply_face(mcp, "consumer")) == set(kept)
     assert registered_tool_names(mcp) == sorted(kept)
+
+
+@pytest.fixture()
+def load_face(monkeypatch):
+    """Reload the server under a face and restore the default on teardown."""
+    import importlib
+    import os
+
+    from fd_open_data_mcp import server as server_module
+
+    def _load(face: str):
+        monkeypatch.setenv(public_face.FACE_ENV, face)
+        return importlib.reload(server_module).mcp
+
+    yield _load
+    monkeypatch.delenv(public_face.FACE_ENV, raising=False)
+    os.environ.pop(public_face.FACE_ENV, None)
+    importlib.reload(server_module)
 
 
 def test_face_config_rejects_full(mcp):
@@ -75,16 +94,17 @@ def test_face_config_rejects_full(mcp):
         apply_face(mcp, "full")
 
 
-def test_public_face_registers_exactly_the_declaration(mcp):
+def test_public_face_registers_exactly_the_declaration(load_face):
     declared = declared_tool_names(load_public_declaration())
-    kept = apply_face(mcp, "public")
-    assert kept == sorted(declared)
-    assert registered_tool_names(mcp) == sorted(declared)
+    public_mcp = load_face("public")
+    assert registered_tool_names(public_mcp) == sorted(declared)
+    assert len(declared) == 6
 
 
-def test_public_face_keeps_no_write_or_ops_tools(mcp):
+def test_public_face_keeps_no_write_or_ops_tools(load_face):
     """The curation rule itself: nothing that writes, crawls, or reads ops."""
-    kept = set(apply_face(mcp, "public"))
+    kept = set(registered_tool_names(load_face("public")))
+    assert "crawl_request" not in kept
     forbidden_prefixes = (
         "policy_", "platform_", "scope_", "auth_",
         "add_", "update_", "register_", "import_", "record_", "seed_",
@@ -96,20 +116,36 @@ def test_public_face_keeps_no_write_or_ops_tools(mcp):
         assert exact not in kept, f"{exact} must never reach visitors"
 
 
-def test_empty_declaration_means_zero_tools(mcp):
+def test_empty_declaration_means_zero_tools():
+    from fastmcp import FastMCP
+
+    raw = FastMCP(name="empty-face-test")
+
+    @raw.tool
+    def list() -> dict:
+        return {}
+
     empty = {"schema": "mcp-tool-surface/v1", "tools": []}
-    kept = apply_face(mcp, "public", declaration=empty)
+    kept = apply_face(raw, "public", declaration=empty)
     assert kept == []
-    assert registered_tool_names(mcp) == [], "an empty declaration must not fall back to 'everything'"
+    assert registered_tool_names(raw) == [], "an empty declaration must not fall back to 'everything'"
 
 
-def test_ghost_declaration_fails_loudly(mcp):
+def test_ghost_declaration_fails_loudly():
+    from fastmcp import FastMCP
+
+    raw = FastMCP(name="ghost-face-test")
+
+    @raw.tool
+    def list() -> dict:
+        return {}
+
     ghost = {
         "schema": "mcp-tool-surface/v1",
         "tools": [{"name": "list", "why": "real"}, {"name": "no_such_tool", "why": "ghost"}],
     }
     with pytest.raises(FaceConfigError) as exc:
-        apply_face(mcp, "public", declaration=ghost)
+        apply_face(raw, "public", declaration=ghost)
     assert "no_such_tool" in str(exc.value)
 
 
@@ -140,7 +176,7 @@ def test_declaration_rejects_duplicates(tmp_path):
 
 
 def test_consumer_face_registers_exactly_the_commercial_set(mcp):
-    kept = set(apply_face(mcp, "consumer"))
+    kept = set(registered_tool_names(mcp))
     doc = load_public_declaration(public_face.DEFAULT_CONSUMER_DECLARATION)
     assert kept == set(declared_tool_names(doc))
     # Six unified reads + built-in cloud crawl request survive; everything else does not.
@@ -178,7 +214,7 @@ def test_consumer_surface_equals_the_manifest_commercial_set(mcp):
     # tool without a visible budget bump fails here.
     assert len(declared) == manifest["max_consumer_tools"] == 8
     assert "coverage" in declared and "crawl_request_status" in declared
-    kept = set(apply_face(mcp, "consumer"))
+    kept = set(registered_tool_names(mcp))
     assert kept == commercial
     assert {
         "capabilities", "discover", "list", "get", "read", "coverage",

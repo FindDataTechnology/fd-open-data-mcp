@@ -135,9 +135,11 @@ fd-open-data-mcp read --concept-id 234 --entity-type stock --entity-id 1 --date 
 fd-open-data-mcp serve          # FastMCP, stdio transport
 ```
 
-**Consumer `tools/list` = 8 tools (default face)**. The full internal registry
-(120 handlers) is still registered in code, but the process trims it to the
-configured face at startup; unset `FD_OPEN_DATA_FACE` means `consumer`.
+**Consumer `tools/list` = 8 tools (default face)**. Registration is face-scoped:
+`FaceScopedFastMCP` forwards only the active face's declared tools to FastMCP at
+decoration time — consumer registers 8, public 6, ops 65 (union 73 = live
+manifest). The 47 retired compatibility handlers are never registered as MCP
+tools; unset `FD_OPEN_DATA_FACE` means `consumer`.
 
 | Tool | Scope | What it does |
 |------|-------|--------------|
@@ -161,10 +163,12 @@ Faces (`FD_OPEN_DATA_FACE`):
 
 Legacy names (`ai_search`, `semantic_search*`, `list_concepts`, `read_series`,
 `hotel_*`, `restaurant_*`, `flower_*`, `source_probe`, `source_request`,
-`crawl_tasks`, `data_flow_*`, …) no longer appear in `tools/list`. They remain
-as dispatcher aliases (in `tool_migrations.py` / legacy scope entries) for
-compatibility, and `crawl_run_task` lives only on the `ops` face for the local
-node runner.
+`crawl_tasks`, `data_flow_*`, …) are retired from every MCP face: they were
+removed from `tool-surface.json` / `tool-scopes.json` (the `data:flow:write`
+scope is gone too) and are never registered at startup. Their Python readers
+remain internal helpers where unified surfaces reuse them, and
+`tool_migrations.py` keeps the old→unified name map for documentation. The
+`crawl_run_task` local-execution tool lives only on the `ops` face.
 
 ## Catalog expansion and the read boundary
 

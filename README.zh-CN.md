@@ -112,9 +112,10 @@ fd-open-data-mcp read --concept-id 234 --entity-type stock --entity-id 1 --date 
 fd-open-data-mcp serve          # FastMCP，stdio 传输
 ```
 
-**默认 consumer 面 `tools/list` = 8 个工具**。完整内部注册表（120 个处理函数）
-仍保留在代码里，但进程启动时会按配置的 face 裁剪；未设置 `FD_OPEN_DATA_FACE`
-时默认就是 `consumer`。
+**默认 consumer 面 `tools/list` = 8 个工具**。注册按 face 隔离：`FaceScopedFastMCP`
+在装饰阶段只把当前 face 声明的工具交给 FastMCP——consumer 8、public 6、ops 65
+（并集 73 = live manifest）；47 个历史兼容处理函数不会注册成 MCP 工具。
+未设置 `FD_OPEN_DATA_FACE` 时默认就是 `consumer`。
 
 | 工具 | scope | 作用 |
 |------|-------|------|
@@ -135,8 +136,10 @@ face（`FD_OPEN_DATA_FACE`）：
 
 旧工具名（`ai_search`、`semantic_search*`、`list_concepts`、`read_series`、`hotel_*`、
 `restaurant_*`、`flower_*`、`source_probe`、`source_request`、`crawl_tasks`、
-`data_flow_*` 等）不再出现在 `tools/list`，只保留兼容派发映射与 scope 条目；
-`crawl_run_task` 只在 `ops` 面供本地节点执行器使用。
+`data_flow_*` 等）已从所有 MCP face 退役：已从 `tool-surface.json` / `tool-scopes.json`
+移除（`data:flow:write` scope 一并退役），启动时不再注册。底层 Python 读取函数在统一
+面复用处保留为内部 helper，`tool_migrations.py` 保留旧名→新名迁移说明；`crawl_run_task`
+只在 `ops` 面供本地节点执行器使用。
 
 ## 指标目录扩容与读取边界
 

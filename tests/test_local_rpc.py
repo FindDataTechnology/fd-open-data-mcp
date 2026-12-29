@@ -14,9 +14,16 @@ import json
 
 import pytest
 
+from _tool_support import server_face
 from fd_open_data_mcp.db import get_database
 from fd_open_data_mcp.intake import submit_crawl_task
 from fd_open_data_mcp.models import CrawlTask
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _ops_face_module():
+    with server_face("ops"):
+        yield
 
 
 def _allow_owner(monkeypatch, tmp_path):

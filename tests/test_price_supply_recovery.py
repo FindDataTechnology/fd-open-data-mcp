@@ -317,19 +317,22 @@ def _unwrap(result):
 
 
 def test_tool_is_registered_and_annotated_read_only():
-    from fd_open_data_mcp.server import mcp
+    from _tool_support import server_face
 
-    names = {t.name for t in asyncio.run(mcp.list_tools())}
+    with server_face("ops") as srv:
+        names = {t.name for t in asyncio.run(srv.mcp.list_tools())}
     assert "price_supply_matrix" in names
     hints = TOOL_ANNOTATIONS["price_supply_matrix"]
     assert hints["readOnlyHint"] is True and hints["destructiveHint"] is False
 
 
 def test_tool_returns_the_matrix_from_the_live_session(session):
-    from fd_open_data_mcp.server import mcp
+    from _tool_support import server_face
 
     _seed_index_close(session, "000300", dt.date.today().isoformat(), "3902.8", DEFAULT_SOURCE_ID)
-    payload = _unwrap(asyncio.run(mcp.call_tool("price_supply_matrix", {"stale_after_trading_days": 2})))
+    with server_face("ops") as srv:
+        payload = _unwrap(asyncio.run(srv.mcp.call_tool(
+            "price_supply_matrix", {"stale_after_trading_days": 2})))
     assert payload["schema"] == SCHEMA
     by_id = {r["source_id"]: r for r in payload["sources"]}
     assert by_id["index_sina_daily"]["watermark"]["status"] == "ok"

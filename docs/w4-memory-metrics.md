@@ -73,11 +73,11 @@ fd_open_data_mcp_tool_duration_seconds_count{tool="dataset_query"} 3
 
 ## 4. 网关面 + pack skill（W4 的其他系统面）
 
-单一真源 `fd_open_data_mcp/tool-surface.consumer.json`（consumer 面 **50** 个工具，含
-`crawl_run_task`）；`scripts/gen_gateway_face.py` 从它生成：
+单一真源 `fd_open_data_mcp/tool-surface.consumer.json`（consumer 面 **8** 个工具：统一六读 +
+`crawl_request` / `crawl_request_status`；`crawl_run_task` 只在 ops 面）；`scripts/gen_gateway_face.py` 从它生成：
 
 - `faces/open-data.yaml` —— 旧 `fd-mcp-registry` 词表的 face 清单草稿（`face: open-data`、
-  `audience: line-customer`、`exposure: internal`、`required_scopes: [mcp-open-data-execute]`、50 条
+  `audience: line-customer`、`exposure: internal`、`required_scopes: [mcp-open-data-execute]`、8 条
   `{backend: /fd-open-data-mcp, tool_name, alias}`），`tests/test_gateway_face.py` 用它守「consumer 面 ↔
   face 清单」不漂移。**`fd-mcp-registry` 已被 `fd-mcp-gateway` 取代：生产启用走 fd-mcp-gateway，不再靠
   这个文件**（`is_enabled: false` 的历史字段不再有意义）。
@@ -88,7 +88,7 @@ fd_open_data_mcp_tool_duration_seconds_count{tool="dataset_query"} 3
 
 - **网关**：`fd-mcp-gateway`（Node + PG，`svc/fd-mcp-gateway:7391`，NodePort 31930）里：server
   `fd-open-data-mcp`（`http://<fd-open-data-mcp-nodeport>/mcp`，`headers.Authorization = Bearer <MCP_BEARER_TOKEN>`，
-  token 在 k8s Secret `fd-prod/fd-mcp-env`）；**bundle `open-data`**（工具白名单 = consumer 面 50 个）；
+  token 在 k8s Secret `fd-prod/fd-mcp-env`）；**bundle `open-data`**（工具白名单 = consumer 面 8 个工具）；
   skill `fd-open-data`（`POST /api/skills` 入库）。调用路径 `/mcp/bundle/open-data`（Logto M2M token，
   scope 含 `gateway:call`）。2026-12-26 源发现收敛后又注册 **bundle `source-discovery`**（8 个
   `source_*` ops 工具白名单）与 **skill `fd-source-discovery`**，调用路径
@@ -110,6 +110,9 @@ fd_open_data_mcp_tool_duration_seconds_count{tool="dataset_query"} 3
   fd-open-data-mcp__data_stats` 返回真实数据（`total_concepts=31, total_stored_rows=68795`）；
   `/mcp/bundle/source-discovery`：`tools/list` = **8**（`source_discovery_list` /
   `source_manifest_decide` 等，M2M 实测返回真实数据）。
+  > 历史记录：以上 114/50 是 2026-12-26 全量注册再裁剪架构下的数字。2026-12-29 起改为
+  > face-scoped 注册（consumer 8 / public 6 / ops 65，manifest 73，无隐藏 legacy 层），
+  > 直连 pod 默认 `tools/list` 已收敛为 **8**，网关 open-data bundle 也为 **8**。
 - 两层 scope 分工不变：网关看网关侧 token/权限；服务内 `GrantAuthMiddleware` + `AuthzMiddleware`
   对每次调用按 `tool-scopes.json` 判 `data:read` / `data:crawl:request` 并记账。
 

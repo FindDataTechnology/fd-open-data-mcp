@@ -720,17 +720,20 @@ def test_declared_federated_trigger_via_mcp_tool(session):
     _seed_source("disabled-crawl", enabled=False)
 
     import asyncio
-    from fd_open_data_mcp.server import mcp
+    from _tool_support import server_face
 
-    def _call(name, args):
-        r = asyncio.run(mcp.call_tool(name, args))
-        sc = getattr(r, "structured_content", None)
-        return sc.get("result", sc) if sc is not None else r
+    with server_face("ops") as srv:
+        mcp = srv.mcp
 
-    out = _call("platform_trigger", {"source": "gov-rules-crawl"})
-    assert out["status"] == "triggered" and out["site"] == SITE
-    out = _call("platform_trigger", {"source": "disabled-crawl"})
-    assert out["status"] == "refused" and "disabled" in out["reason"]
+        def _call(name, args):
+            r = asyncio.run(mcp.call_tool(name, args))
+            sc = getattr(r, "structured_content", None)
+            return sc.get("result", sc) if sc is not None else r
+
+        out = _call("platform_trigger", {"source": "gov-rules-crawl"})
+        assert out["status"] == "triggered" and out["site"] == SITE
+        out = _call("platform_trigger", {"source": "disabled-crawl"})
+        assert out["status"] == "refused" and "disabled" in out["reason"]
     s = get_database().get_session()
     try:
         assert s.query(PendingRun).filter_by(source="gov-rules-crawl").count() == 1

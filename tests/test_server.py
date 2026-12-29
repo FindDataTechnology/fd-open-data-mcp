@@ -11,12 +11,13 @@ def test_tools_registered():
     tools = asyncio.run(mcp.list_tools())
     names = {t.name for t in tools}
     expected = {
-        "import_catalog", "read", "register_datasource", "enumerate_wbgapi_indicators",
-        "list_concepts", "list_concept_families", "consume_concepts", "propose_bindings",
-        "rank_sources", "list_cnreport_rules", "register_discovered",
-        "record_concept_mapping", "list_concept_mappings", "import_crosswalks",
+        "capabilities", "discover", "list", "get", "read", "coverage",
+        "crawl_request", "crawl_request_status",
     }
-    assert expected <= names
+    assert names == expected
+    # Retired compatibility tools are no longer registered on any face.
+    for gone in ("import_catalog", "list_concepts", "data_stats", "crawl_tasks", "data_flow_create"):
+        assert gone not in names
 
 
 def test_list_concepts_tool(session):

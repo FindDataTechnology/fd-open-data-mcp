@@ -236,8 +236,18 @@ def _registered_tool_names() -> set[str]:
     return {t.name for t in asyncio.run(mcp.list_tools())}
 
 
-def test_tool_is_registered():
-    assert "list_registry_entries" in _registered_tool_names()
+def test_legacy_tool_is_not_registered_on_any_face():
+    """``list_registry_entries`` retired with the legacy_read compatibility tier.
+
+    The implementation stays importable for internal/unified readers, but no
+    MCP face advertises the legacy tool name anymore.
+    """
+    from _tool_support import server_face
+
+    for face in ("consumer", "ops"):
+        with server_face(face) as srv:
+            names = {t.name for t in asyncio.run(srv.mcp.list_tools())}
+        assert "list_registry_entries" not in names
 
 
 def test_tool_rejects_invalid_status_with_explicit_payload(registry):

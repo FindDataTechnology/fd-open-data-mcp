@@ -30,8 +30,8 @@ def _unwrap(result):
 
 
 def _call(name, args):
-    from fd_open_data_mcp.server import mcp
-    return _unwrap(asyncio.run(mcp.call_tool(name, args)))
+    from _tool_support import call_internal
+    return _unwrap(call_internal(name, args))
 
 
 def _routable_concept(session, code, entity_type, source_name="akshare"):

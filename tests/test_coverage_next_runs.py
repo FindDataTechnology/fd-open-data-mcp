@@ -172,23 +172,24 @@ def _unwrap(result):
     return getattr(result, "data", result)
 
 
-def test_data_stats_tool_registered_and_matches_coverage(session):
+def test_data_stats_internal_impl_matches_coverage(session):
+    """data_stats is retired from MCP faces; its implementation still backs
+    unified readers and is asserted directly."""
     _seed_concepts_and_observations(session)
-    import asyncio
-    from fd_open_data_mcp.server import mcp
-    assert "data_stats" in _list_tool_names()
+    assert "data_stats" not in _list_tool_names()
+
+    from _tool_support import call_internal
 
     # Default is the aggregate summary (mcp-read-surface-gaps): no per-concept
     # array sized by the catalog; the listing moved behind the filters.
-    payload = _unwrap(asyncio.run(mcp.call_tool("data_stats", {})))
+    payload = _unwrap(call_internal("data_stats", {}))
     assert "concepts" not in payload
     assert payload["total_concepts"] == session.query(Concept).count()
     assert payload["total_stored_rows"] == session.query(SemanticObservation).count()
     # stores section present (read-only: no census rows -> empty list)
     assert payload["stores"] == []
 
-    fpayload = _unwrap(asyncio.run(mcp.call_tool(
-        "data_stats", {"entity_type": "country"})))
+    fpayload = _unwrap(call_internal("data_stats", {"entity_type": "country"}))
     direct = coverage_by_concept(session, entity_type="country")
     assert [r["rows"] for r in fpayload["concepts"]] == [r["rows"] for r in direct]
     assert len(fpayload["concepts"]) == 1
@@ -196,16 +197,19 @@ def test_data_stats_tool_registered_and_matches_coverage(session):
     assert fpayload["concepts"][0]["latest_date"] == "2026-06-30"
 
 
-def test_crawl_status_tool_includes_next_runs(session, monkeypatch):
+def test_crawl_status_internal_impl_includes_next_runs(session, monkeypatch):
+    """crawl_status is retired from MCP faces; its implementation is asserted
+    directly and must not re-enter the live surface."""
     monkeypatch.setattr(snapshot, "_probe_cluster", lambda c: True)
     monkeypatch.setattr(snapshot, "today_scheduled", lambda s, tz=None: [])
     session.add(_policy("p", tz="Asia/Shanghai",
                         created_at=dt.datetime(2026, 8, 1)))
     session.commit()
 
-    import asyncio
-    from fd_open_data_mcp.server import mcp
-    payload = _unwrap(asyncio.run(mcp.call_tool("crawl_status", {})))
+    assert "crawl_status" not in _list_tool_names()
+    from _tool_support import call_internal
+
+    payload = _unwrap(call_internal("crawl_status", {}))
     assert "next_runs" in payload
     entry = payload["next_runs"][0]
     assert entry["policy"] == "p" and entry["timezone"] == "Asia/Shanghai"

@@ -2,7 +2,7 @@
   "schema": "mcp-tool-surface/v1",
   "server": "open-data-consumer",
   "entry_path": "/fd-open-data-mcp",
-  "description": "consumer face: the built-in user surface — six unified read tools plus the cloud crawl-request capability (crawl_request / crawl_request_status). Control-plane, data-flow and legacy compatibility tools are not exposed.",
+  "description": "consumer face: the built-in user surface — six unified read tools plus the cloud crawl-request capability (crawl_request / crawl_request_status). Control-plane tools are not exposed.",
   "tools": [
     {
       "name": "capabilities",

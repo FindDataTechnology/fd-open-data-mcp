@@ -12,11 +12,20 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 
+import pytest
+
+from _tool_support import server_face
 from fd_open_data_mcp.db import get_database
 from fd_open_data_mcp.models import CrawlIdentity, CrawlIdentityEvent
 
 NOW = dt.datetime.utcnow()
 BASE = NOW - dt.timedelta(days=7)
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _ops_face_module():
+    with server_face("ops"):
+        yield
 
 
 def _unwrap(result):

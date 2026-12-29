@@ -19,25 +19,32 @@ from fastmcp import FastMCP
 from fd_open_data_mcp import engines, wellknown
 from fd_open_data_mcp.annotations import annotations_for
 from fd_open_data_mcp.db import get_database
+from fd_open_data_mcp.public_face import FaceScopedFastMCP, resolve_face
 from fd_open_data_mcp.search_cache import cached_search
 
-mcp = FastMCP(
-    name="fd-open-data-mcp",
-    instructions=(
-        "Financial & economic data server. Call the FEWEST tools that answer the question; "
-        "do not fan out search tools in parallel (they overlap and return duplicate data).\n"
-        "• Known entity code (ticker AAPL, country code CN) -> "
-        "get(kind=\"entity\", identity={\"entity_type\": ..., \"code\": ...}). "
-        "Do not use search tools when the code is already known.\n"
-        "• Call capabilities() first to see kinds, filters and identity keys.\n"
-        "• Fuzzy / natural-language discovery ('concepts about X', 'Asian inflation') -> "
-        "discover(query=...). Call it ONCE; do not fan out legacy search tools.\n"
-        "• Browse/list entities, concepts or vertical records -> list(kind=..., filters={...}).\n"
-        "• Fetch one known item -> get(kind=..., identity={...}).\n"
-        "• Read values/series -> read(kind=..., identity={...}, filters={...}).\n"
-        "• Coverage/gaps -> coverage(kind=..., identity=..., filters=...).\n"
-        "• Need cloud-platform crawling/deployment? -> crawl_request(...), then crawl_request_status(...)."
+# Resolve the active face BEFORE the first @mcp.tool decorator executes. The
+# proxy forwards only declared tools to FastMCP, so a consumer process never
+# builds the other 112 tools at all (public: 6, ops: 65, consumer: 8).
+mcp = FaceScopedFastMCP(
+    FastMCP(
+        name="fd-open-data-mcp",
+        instructions=(
+            "Financial & economic data server. Call the FEWEST tools that answer the question; "
+            "do not fan out search tools in parallel (they overlap and return duplicate data).\n"
+            "• Known entity code (ticker AAPL, country code CN) -> "
+            "get(kind=\"entity\", identity={\"entity_type\": ..., \"code\": ...}). "
+            "Do not use search tools when the code is already known.\n"
+            "• Call capabilities() first to see kinds, filters and identity keys.\n"
+            "• Fuzzy / natural-language discovery ('concepts about X', 'Asian inflation') -> "
+            "discover(query=...). Call it ONCE; do not fan out legacy search tools.\n"
+            "• Browse/list entities, concepts or vertical records -> list(kind=..., filters={...}).\n"
+            "• Fetch one known item -> get(kind=..., identity={...}).\n"
+            "• Read values/series -> read(kind=..., identity={...}, filters={...}).\n"
+            "• Coverage/gaps -> coverage(kind=..., identity=..., filters=...).\n"
+            "• Need cloud-platform crawling/deployment? -> crawl_request(...), then crawl_request_status(...)."
+        ),
     ),
+    resolve_face(),
 )
 
 # ai-native-substrate W1: every tool call and tool listing goes through one
@@ -2623,16 +2630,13 @@ def crossborder_merchant_status(platform: str = "tiktok_shop") -> dict:
 
 
 def _apply_configured_face() -> str:
-    """Trim the registered surface to the configured face (openspec: public-read-surface).
+    """Verify the registered surface matches the configured face at startup.
 
-    Runs once at startup, BEFORE any transport opens. Selection happens at the
-    registration layer on purpose: a call-time check would list a tool and then
-    refuse every call, which misleads the visitor and leaks the tool name first.
-
-    Absent/blank ``FD_OPEN_DATA_FACE`` means the small ``consumer`` face:
-    unified six read tools plus the built-in cloud crawl request tools. The
-    119-tool registry is never the default; ops control-plane tools require
-    an explicit ``FD_OPEN_DATA_FACE=ops`` deployment.
+    Tool registration is already face-scoped by ``FaceScopedFastMCP``: absent or
+    blank ``FD_OPEN_DATA_FACE`` registers only the 8 ``consumer`` tools;
+    ``public`` registers 6 and ``ops`` registers 65. This startup pass is an
+    integrity check (declared tool missing / stray tool would fail fast before
+    any transport opens), not a 120-tool trimming step.
     """
     from fd_open_data_mcp.public_face import apply_face, resolve_face
 

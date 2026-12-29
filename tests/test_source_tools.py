@@ -162,9 +162,9 @@ def _unwrap(result):
 
 
 def _call(name, args):
-    from fd_open_data_mcp.server import mcp
+    from _tool_support import call_internal
 
-    return _unwrap(asyncio.run(mcp.call_tool(name, args)))
+    return _unwrap(call_internal(name, args))
 
 
 GOOD_PROBE = {

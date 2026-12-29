@@ -2,12 +2,14 @@
 
 Three things must hold, or a client's auto-approval policy is built on sand:
 
-1. **Completeness** — every tool in the RUNTIME registry carries all four
-   hints. The registry is enumerated by building the server and listing its
-   tools, never by counting decorators: what the server serves is the truth.
-2. **Set equality** — the runtime names and ``TOOL_ANNOTATIONS`` are the same
-   set. This is what catches a newly added tool that forgot its declaration
-   (it would otherwise pass (1) via a silent default).
+1. **Completeness** — every tool registered on the active face carries all four
+   hints. The runtime registry is read from the live provider (consumer face by
+   default = 8 tools), never by counting decorators.
+2. **Coverage of every declared face tool** — all 73 tools in the
+   consumer/public/ops declarations have entries in ``TOOL_ANNOTATIONS``, and
+   the runtime surface is a subset of the table. Retired compatibility names
+   remain in the table only because their Python functions are still used as
+   internal readers; they are never registered on any face.
 3. **Agreement with the implementation** — no tool that writes persistent
    state may be marked read-only. The expected-write set below is written by
    hand from reading the implementations, so changing a tool's side effects
@@ -113,12 +115,24 @@ def test_every_registered_tool_declares_all_four_hints(runtime):
             assert a[k] is not None, f"{name}.{k} is not declared"
 
 
-def test_registry_and_annotation_table_are_the_same_set(runtime):
-    assert set(runtime) == set(TOOL_ANNOTATIONS), (
-        "runtime registry and annotations.TOOL_ANNOTATIONS disagree — "
-        f"runtime-only: {sorted(set(runtime) - set(TOOL_ANNOTATIONS))}; "
-        f"table-only: {sorted(set(TOOL_ANNOTATIONS) - set(runtime))}"
-    )
+def test_runtime_registry_is_covered_by_annotation_table(runtime):
+    missing = set(runtime) - set(TOOL_ANNOTATIONS)
+    assert not missing, f"runtime tools missing from TOOL_ANNOTATIONS: {sorted(missing)}"
+
+
+def test_every_declared_face_tool_has_annotations():
+    from fd_open_data_mcp import public_face
+
+    declared: set[str] = set()
+    for path in (
+        public_face.DEFAULT_CONSUMER_DECLARATION,
+        public_face.DEFAULT_DECLARATION,
+        public_face.DEFAULT_OPS_DECLARATION,
+    ):
+        declared |= set(public_face.declared_tool_names(public_face.load_public_declaration(path)))
+    missing = declared - set(TOOL_ANNOTATIONS)
+    assert not missing, f"declared face tools missing annotations: {sorted(missing)}"
+    assert len(declared) == 73
 
 
 def test_unknown_tool_raises_instead_of_defaulting():
@@ -126,50 +140,50 @@ def test_unknown_tool_raises_instead_of_defaulting():
         annotations_for("no_such_tool")
 
 
-def test_writing_tools_are_not_marked_read_only(runtime):
+def test_writing_tools_are_not_marked_read_only():
     for name in WRITES_STATE:
-        assert name in runtime, f"{name} is in the expected-write set but not registered"
-        assert runtime[name]["readOnlyHint"] is False, (
+        assert name in TOOL_ANNOTATIONS, f"{name} is in the expected-write set but has no annotation"
+        assert TOOL_ANNOTATIONS[name]["readOnlyHint"] is False, (
             f"{name} writes persistent state but is marked read-only — "
             "a client would auto-approve it"
         )
 
 
-def test_readers_are_read_only_and_idempotent(runtime):
-    readers = set(runtime) - WRITES_STATE
+def test_readers_are_read_only_and_idempotent():
+    readers = set(TOOL_ANNOTATIONS) - WRITES_STATE
     assert readers, "the read-only family is empty — WRITES_STATE overreaches"
     for name in readers:
-        assert runtime[name]["readOnlyHint"] is True, f"{name} reads but is not marked read-only"
-        assert runtime[name]["idempotentHint"] is True, f"{name} reads but is not marked idempotent"
+        assert TOOL_ANNOTATIONS[name]["readOnlyHint"] is True, f"{name} reads but is not marked read-only"
+        assert TOOL_ANNOTATIONS[name]["idempotentHint"] is True, f"{name} reads but is not marked idempotent"
 
 
-def test_destructive_matches_the_delete_tools(runtime):
-    marked = {n for n, a in runtime.items() if a["destructiveHint"]}
+def test_destructive_matches_the_delete_tools():
+    marked = {n for n, a in TOOL_ANNOTATIONS.items() if a["destructiveHint"]}
     assert marked == DESTRUCTIVE, (
         "destructiveHint must mark exactly the delete tools — "
         f"marked: {sorted(marked)}, expected: {sorted(DESTRUCTIVE)}"
     )
 
 
-def test_open_world_matches_live_external_content(runtime):
-    marked = {n for n, a in runtime.items() if a["openWorldHint"]}
+def test_open_world_matches_live_external_content():
+    marked = {n for n, a in TOOL_ANNOTATIONS.items() if a["openWorldHint"]}
     assert marked == OPEN_WORLD, (
         "openWorldHint must mark exactly the tools serving live external "
         f"content — marked: {sorted(marked)}, expected: {sorted(OPEN_WORLD)}"
     )
 
 
-def test_non_idempotent_matches_the_append_and_reject_tools(runtime):
-    marked = {n for n, a in runtime.items() if not a["idempotentHint"]}
+def test_non_idempotent_matches_the_append_and_reject_tools():
+    marked = {n for n, a in TOOL_ANNOTATIONS.items() if not a["idempotentHint"]}
     assert marked == NOT_IDEMPOTENT, (
         "non-idempotent tools must be exactly the append/reject family — "
         f"marked: {sorted(marked)}, expected: {sorted(NOT_IDEMPOTENT)}"
     )
 
 
-def test_no_writing_tool_is_both_read_only_and_destructive(runtime):
+def test_no_writing_tool_is_both_read_only_and_destructive():
     """The two flags contradict each other; the table must never say both."""
-    for name, a in runtime.items():
+    for name, a in TOOL_ANNOTATIONS.items():
         assert not (a["readOnlyHint"] and a["destructiveHint"]), name
 
 

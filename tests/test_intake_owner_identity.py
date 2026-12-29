@@ -81,12 +81,14 @@ def test_crawl_tasks_limit_is_capped(session):
 
 
 def _call_tool(name: str, arguments: dict):
-    from fd_open_data_mcp.server import mcp
+    from _tool_support import call_internal
 
-    return asyncio.run(mcp.call_tool(name, arguments))
+    return call_internal(name, arguments)
 
 
 def _payload(result):
+    if isinstance(result, (dict, list)):
+        return result
     if result.structured_content is not None:
         data = result.structured_content
         if isinstance(data, dict) and set(data) == {"result"}:

@@ -21,11 +21,20 @@ import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
+import pytest
+
+from _tool_support import server_face
 import fd_open_data_mcp.panel.app as appmod
 from fd_open_data_mcp import station_ops
 from fd_open_data_mcp.db import get_database
 from fd_open_data_mcp.models import CrawlIdentity, CrawlLoginStation
 from fd_open_data_mcp.panel.app import app
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _ops_face_module():
+    with server_face("ops"):
+        yield
 from test_station_ops import (  # shared doubles + seed helpers (same dir)
     NOW, FakeStationClient, _ident, _proxy, _source, _station,
 )

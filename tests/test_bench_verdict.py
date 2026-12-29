@@ -354,7 +354,7 @@ def test_dataset_health_tool_exposes_verdict(tmp_path, monkeypatch):
         concept="price.avg", dataset_id=DATASET_ID, column="price_avg", reviewed=True))
     monkeypatch.setenv("FD_LAYERS_ROOT", str(root))
 
-    from fd_open_data_mcp.server import mcp
+    from _tool_support import server_face
 
     def _unwrap(result):
         sc = getattr(result, "structured_content", None)
@@ -362,21 +362,23 @@ def test_dataset_health_tool_exposes_verdict(tmp_path, monkeypatch):
             return sc.get("result", sc)
         return getattr(result, "data", result)
 
-    health0 = _unwrap(asyncio.run(mcp.call_tool("dataset_health", {"dataset_id": DATASET_ID})))
-    assert health0["datasets"][0]["verdict"] is None  # 未判定
+    with server_face("ops") as srv:
+        mcp = srv.mcp
+        health0 = _unwrap(asyncio.run(mcp.call_tool("dataset_health", {"dataset_id": DATASET_ID})))
+        assert health0["datasets"][0]["verdict"] is None  # 未判定
 
-    res = V.emit_dataset_verdicts(root=root, report=False)
-    assert res["emitted"][0]["outcome"] == "pass"
-    assert res["ledger_path"] == str(root / "verdicts.jsonl")
+        res = V.emit_dataset_verdicts(root=root, report=False)
+        assert res["emitted"][0]["outcome"] == "pass"
+        assert res["ledger_path"] == str(root / "verdicts.jsonl")
 
-    health1 = _unwrap(asyncio.run(mcp.call_tool("dataset_health", {"dataset_id": DATASET_ID})))
-    v = health1["datasets"][0]["verdict"]
-    assert v["outcome"] == "pass" and v["matches_current_version"] is True
-    assert v["ruler_key"] == "dataset.default"
-    assert v["criteria"]["total"] >= 5
+        health1 = _unwrap(asyncio.run(mcp.call_tool("dataset_health", {"dataset_id": DATASET_ID})))
+        v = health1["datasets"][0]["verdict"]
+        assert v["outcome"] == "pass" and v["matches_current_version"] is True
+        assert v["ruler_key"] == "dataset.default"
+        assert v["criteria"]["total"] >= 5
 
-    env = _unwrap(asyncio.run(mcp.call_tool("dataset_query", {"concept": "price.avg"})))
-    assert env["trust"]["verdict"] == "pass"
+        env = _unwrap(asyncio.run(mcp.call_tool("dataset_query", {"concept": "price.avg"})))
+        assert env["trust"]["verdict"] == "pass"
 
 
 # ── bench machine 面客户端 ──────────────────────────────────────────────────

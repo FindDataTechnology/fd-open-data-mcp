@@ -405,29 +405,31 @@ def test_layer_tools_registered_query_and_health(tmp_path, monkeypatch):
         concept="price.avg", dataset_id=DATASET_ID, column="price_avg", reviewed=True))
     monkeypatch.setenv("FD_LAYERS_ROOT", str(root))
 
+    from _tool_support import server_face
     from fd_open_data_mcp.annotations import TOOL_ANNOTATIONS
-    from fd_open_data_mcp.server import mcp
 
-    names = {t.name for t in asyncio.run(mcp.list_tools())}
-    assert {"dataset_query", "dataset_health"} <= names
-    for t in ("dataset_query", "dataset_health"):
-        hints = TOOL_ANNOTATIONS[t]
-        assert hints["readOnlyHint"] is True and hints["destructiveHint"] is False
+    with server_face("ops") as srv:
+        mcp = srv.mcp
+        names = {t.name for t in asyncio.run(mcp.list_tools())}
+        assert {"dataset_query", "dataset_health"} <= names
+        for t in ("dataset_query", "dataset_health"):
+            hints = TOOL_ANNOTATIONS[t]
+            assert hints["readOnlyHint"] is True and hints["destructiveHint"] is False
 
-    env = _unwrap(asyncio.run(mcp.call_tool("dataset_query", {"concept": "price.avg"})))
-    assert env["concept"] == "price.avg" and env["dataset_version"] == ver.version
-    assert env["watermark"] == "2026-12-24" and env["as_of"] == cap.fetched_at
-    assert env["freshness"]["slack_days"] == 4 and len(env["rows"]) == 3
+        env = _unwrap(asyncio.run(mcp.call_tool("dataset_query", {"concept": "price.avg"})))
+        assert env["concept"] == "price.avg" and env["dataset_version"] == ver.version
+        assert env["watermark"] == "2026-12-24" and env["as_of"] == cap.fetched_at
+        assert env["freshness"]["slack_days"] == 4 and len(env["rows"]) == 3
 
-    health = _unwrap(asyncio.run(mcp.call_tool("dataset_health", {})))
-    assert health["schema"] == "data-layers-health/v0"
-    by = {d["dataset_id"]: d for d in health["datasets"]}
-    assert by[DATASET_ID]["state"] == "ok" and by[DATASET_ID]["version"] == ver.version
-    assert by[DATASET_ID]["quality"] == {"ok": True, "failed": []}
-    assert by[DATASET_ID]["rows_count"] == 3 and by[DATASET_ID]["lineage_captures"] == 1
+        health = _unwrap(asyncio.run(mcp.call_tool("dataset_health", {})))
+        assert health["schema"] == "data-layers-health/v0"
+        by = {d["dataset_id"]: d for d in health["datasets"]}
+        assert by[DATASET_ID]["state"] == "ok" and by[DATASET_ID]["version"] == ver.version
+        assert by[DATASET_ID]["quality"] == {"ok": True, "failed": []}
+        assert by[DATASET_ID]["rows_count"] == 3 and by[DATASET_ID]["lineage_captures"] == 1
 
-    one = _unwrap(asyncio.run(mcp.call_tool("dataset_health", {"dataset_id": DATASET_ID})))
-    assert [d["dataset_id"] for d in one["datasets"]] == [DATASET_ID]
+        one = _unwrap(asyncio.run(mcp.call_tool("dataset_health", {"dataset_id": DATASET_ID})))
+        assert [d["dataset_id"] for d in one["datasets"]] == [DATASET_ID]
 
     # 未绑定 concept / 不存在 dataset：显式报错，不返回空序列
     with pytest.raises(Exception):
