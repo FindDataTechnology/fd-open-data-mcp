@@ -41,6 +41,10 @@ dependencies = [
     "psycopg2-binary>=2.9",
     # BYOK provider keys are AES-256-GCM envelopes (provider-credential-binding).
     "cryptography>=42.0",
+    # 内置云采集申请（crawl_request / source_probe / user_target）在基础镜像里直接
+    # import httpx。此前只在 dev extra 声明 → 生产镜像缺 httpx，登录用户调用
+    # crawl_request 报 "No module named 'httpx'"（2026-12-29 生产实证）。
+    "httpx>=0.27",
 ]
 
 [tool.uv.sources]
@@ -71,7 +75,7 @@ browser = [
     "scrapling>=0.4.7",
     "playwright>=1.40",
 ]
-dev = ["pytest>=8.0", "httpx>=0.27"]  # httpx: fastapi TestClient / test_user_target 在收集期就要
+dev = ["pytest>=8.0"]  # httpx 已在基础 dependencies（crawl_request 运行时需要）
 # Semantic search (ai_search / semantic_search). fastembed runs the same
 # MiniLM weights on onnxruntime (~15MB) where torch needed ~195MB; vectors
 # stay compatible (same model, same dims — see openspec image-slimming).
