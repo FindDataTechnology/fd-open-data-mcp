@@ -6,9 +6,9 @@ Four honesty rules, each with the failure it prevents:
    is the `-32004 cold start` shape: the copilot answers nothing and no one can
    tell why).
 2. An empty declaration means zero tools, never "no filtering = everything".
-3. The `full` face removes nothing (unconfigured deployments unchanged).
+3. An unset face defaults to `consumer` (8 tools), never the full registry.
 4. The surface is read from the live provider, not a hand-maintained list — the
-   static `@mcp.tool` grep in server.py finds 50 while the registration holds 87.
+   static `@mcp.tool` grep in server.py finds 50 while the registration holds 120.
 """
 
 from __future__ import annotations
@@ -31,13 +31,18 @@ from fd_open_data_mcp.public_face import (
 
 @pytest.fixture()
 def mcp():
-    """A fresh server instance, unmodified by any other test's face work."""
+    """A fresh server instance, unmodified by any other test's face work.
+
+    Reloads on teardown too, so later test modules importing ``server.mcp`` do
+    not inherit a face-trimmed registry.
+    """
     import importlib
 
     from fd_open_data_mcp import server as server_module
 
     importlib.reload(server_module)
-    return server_module.mcp
+    yield server_module.mcp
+    importlib.reload(server_module)
 
 
 def test_registration_is_larger_than_the_decorator_scan():
@@ -53,11 +58,21 @@ def test_registration_is_larger_than_the_decorator_scan():
     assert len(names) > 60, f"provider reported only {len(names)} tools — inventory source is wrong"
 
 
-def test_full_face_removes_nothing(mcp):
+def test_default_consumer_face_leaves_eight_tools(mcp):
     before = registered_tool_names(mcp)
-    kept = apply_face(mcp, "full")
-    assert kept == before
-    assert registered_tool_names(mcp) == before
+    assert len(before) > 100  # full internal registry is still what gets decorated
+    kept = apply_face(mcp, "consumer")
+    assert len(kept) == 8
+    assert set(kept) == {
+        "capabilities", "discover", "list", "get", "read", "coverage",
+        "crawl_request", "crawl_request_status",
+    }
+    assert registered_tool_names(mcp) == sorted(kept)
+
+
+def test_face_config_rejects_full(mcp):
+    with pytest.raises(FaceConfigError):
+        apply_face(mcp, "full")
 
 
 def test_public_face_registers_exactly_the_declaration(mcp):
@@ -77,7 +92,7 @@ def test_public_face_keeps_no_write_or_ops_tools(mcp):
     )
     leaked = sorted(n for n in kept if n.startswith(forbidden_prefixes))
     assert not leaked, f"write/ops tools leaked into the public face: {leaked}"
-    for exact in ("fetch", "rank_sources", "crawl_status", "coverage_report", "ai_search"):
+    for exact in ("fetch", "rank_sources", "crawl_status", "coverage_report", "ai_search", "crawl_request"):
         assert exact not in kept, f"{exact} must never reach visitors"
 
 
@@ -91,7 +106,7 @@ def test_empty_declaration_means_zero_tools(mcp):
 def test_ghost_declaration_fails_loudly(mcp):
     ghost = {
         "schema": "mcp-tool-surface/v1",
-        "tools": [{"name": "list_concepts", "why": "real"}, {"name": "no_such_tool", "why": "ghost"}],
+        "tools": [{"name": "list", "why": "real"}, {"name": "no_such_tool", "why": "ghost"}],
     }
     with pytest.raises(FaceConfigError) as exc:
         apply_face(mcp, "public", declaration=ghost)
@@ -128,9 +143,14 @@ def test_consumer_face_registers_exactly_the_commercial_set(mcp):
     kept = set(apply_face(mcp, "consumer"))
     doc = load_public_declaration(public_face.DEFAULT_CONSUMER_DECLARATION)
     assert kept == set(declared_tool_names(doc))
-    # Read surface survives; management / crawl-control / auth / scope do not.
-    assert {"read", "read_series", "list_concepts", "data_stats"} <= kept
-    for gone in ("import_catalog", "plan_crawl", "auth_status", "scope_create", "policy_create"):
+    # Six unified reads + built-in cloud crawl request survive; everything else does not.
+    assert {"capabilities", "discover", "list", "get", "read", "coverage"} <= kept
+    assert {"crawl_request", "crawl_request_status"} <= kept
+    for gone in (
+        "read_series", "list_concepts", "data_stats", "hotel_kpi",
+        "import_catalog", "plan_crawl", "auth_status", "scope_create", "policy_create",
+        "data_flow_create", "crawl_tasks", "source_request", "crawl_run_task",
+    ):
         assert gone not in kept
 
 
@@ -156,18 +176,14 @@ def test_consumer_surface_equals_the_manifest_commercial_set(mcp):
     assert declared <= set(TOOL_ANNOTATIONS)
     # The commercial count must equal the declared budget: adding a commercial
     # tool without a visible budget bump fails here.
-    assert len(declared) == manifest["max_consumer_tools"] == 55
-    assert "coverage_providers" in declared
-    # The data-flow steward pack needs these to survive the face.
+    assert len(declared) == manifest["max_consumer_tools"] == 8
+    assert "coverage" in declared and "crawl_request_status" in declared
     kept = set(apply_face(mcp, "consumer"))
     assert kept == commercial
     assert {
-        "data_flow_create", "data_flow_update", "data_flow_list", "data_flow_get",
-        "data_flow_deliveries", "notify",
-        "crawl_request", "crawl_tasks", "crawl_task", "crawl_result",
-        "source_probe", "source_request", "crawl_run_task",
-        "read_series",
-    } <= kept
+        "capabilities", "discover", "list", "get", "read", "coverage",
+        "crawl_request", "crawl_request_status",
+    } == kept
 
 
 def test_consumer_face_does_not_narrow_data():
@@ -176,21 +192,21 @@ def test_consumer_face_does_not_narrow_data():
     try:
         public_face.assert_concept_visible(session=None, concept_id=1)
     finally:
-        public_face.set_active_face("full")
+        public_face.set_active_face("consumer")
 
 
 def test_unknown_face_refuses_startup():
     with pytest.raises(FaceConfigError) as exc:
         resolve_face("bogus")
     msg = str(exc.value)
-    assert "bogus" in msg and "full" in msg and "public" in msg
+    assert "bogus" in msg and "consumer" in msg and "public" in msg and "ops" in msg
 
 
-def test_unset_face_is_full(monkeypatch):
+def test_unset_face_is_consumer(monkeypatch):
     monkeypatch.delenv(public_face.FACE_ENV, raising=False)
-    assert resolve_face() == "full"
+    assert resolve_face() == "consumer"
     monkeypatch.setenv(public_face.FACE_ENV, "  ")
-    assert resolve_face() == "full"
+    assert resolve_face() == "consumer"
 
 
 # ── Data-range narrowing (spec: 只读不等于可公开) ────────────────────────────
@@ -221,7 +237,7 @@ def test_public_face_refuses_unverified_concept():
             pf.assert_concept_visible(session, 1)
         assert "verified" in str(exc.value)
     finally:
-        pf.set_active_face("full")
+        pf.set_active_face("consumer")
 
 
 def test_public_face_refuses_deprecated_concept():
@@ -233,7 +249,7 @@ def test_public_face_refuses_deprecated_concept():
         with pytest.raises(PermissionError):
             pf.assert_concept_visible(session, 2)
     finally:
-        pf.set_active_face("full")
+        pf.set_active_face("consumer")
 
 
 def test_public_face_refuses_unknown_id():
@@ -245,7 +261,7 @@ def test_public_face_refuses_unknown_id():
             pf.assert_concept_visible(_Session({}), 999)
         assert "unknown id" in str(exc.value)
     finally:
-        pf.set_active_face("full")
+        pf.set_active_face("consumer")
 
 
 def test_public_face_admits_verified_concept():
@@ -255,14 +271,14 @@ def test_public_face_admits_verified_concept():
     try:
         pf.assert_concept_visible(_Session({3: _Row(verified=True, deprecated=False)}), 3)
     finally:
-        pf.set_active_face("full")
+        pf.set_active_face("consumer")
 
 
-def test_full_face_does_not_narrow_data():
+def test_consumer_face_does_not_narrow_verified_flag():
     """The guard is inert off the public face — existing behavior byte-for-byte."""
     from fd_open_data_mcp import public_face as pf
 
-    pf.set_active_face("full")
+    pf.set_active_face("consumer")
     session = _Session({1: _Row(verified=False, deprecated=True)})
     pf.assert_concept_visible(session, 1)  # must not raise
     pf.assert_concept_visible(_Session({}), 999)  # unknown id also fine
@@ -276,7 +292,7 @@ def test_registry_only_indicator_by_code_is_admitted():
     try:
         pf.assert_concept_visible(_Session({}), "SPY_ma5")  # non-numeric → admitted
     finally:
-        pf.set_active_face("full")
+        pf.set_active_face("consumer")
 
 
 def test_declaration_ships_inside_the_package():

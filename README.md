@@ -63,7 +63,8 @@ Consumed (read-only)                 Added by fd-open-data-mcp
             seed_entity_identifiers, generate_refresh_schedules
         │
    Runtime: read() -> cache hit? : dispatch (ranked + failover) -> cache -> log
-   Search : semantic_search (concepts) + graph_search (entity graph) + ai_search
+   Consumer MCP: unified six read tools (capabilities/discover/list/get/read/coverage)
+                 + built-in cloud crawl request (crawl_request/crawl_request_status)
 ```
 
 Eight capabilities (see `openspec/changes/add-fd-open-data-mcp/specs/`):
@@ -134,22 +135,36 @@ fd-open-data-mcp read --concept-id 234 --entity-type stock --entity-id 1 --date 
 fd-open-data-mcp serve          # FastMCP, stdio transport
 ```
 
-**71 tools**, registered across six files (49 `@mcp.tool` in `server.py` + 22 from the five `register_*` modules; count verified 2026-10-06 against the live instance's `tools/list` = 71):
+**Consumer `tools/list` = 8 tools (default face)**. The full internal registry
+(120 handlers) is still registered in code, but the process trims it to the
+configured face at startup; unset `FD_OPEN_DATA_FACE` means `consumer`.
 
-| Group | Tools |
-|-------|-------|
-| Catalog/bindings (`server.py`) | `import_catalog`, `register_datasource`, `update_entity`, `update_concept`, `update_binding`, `consume_concepts`, `propose_bindings`, `list_concepts`, `list_concept_families`, `list_registry_entries`, `record_concept_mapping`, `list_concept_mappings`, `import_crosswalks`, `list_bindings`, `review_bindings`, `confirm_binding` |
-| Entity identity (`server.py`) | `seed_entity_identifiers`, `resolve_entity`, `add_entity_identifier`, `list_entities`, `get_entity`, `add_entity` |
-| Entity graph (`server.py`) | `list_relationships`, `add_relationship`, `graph_search` |
-| Vector/semantic search (`server.py`) | `semantic_search`, `semantic_search_entities`, `semantic_search_unified`, `re_embed_concept`, `ai_search` |
-| Ranking/read (`server.py`) | `rank_sources`, `read`, `read_series`, `fetch` |
-| Search scopes (`server.py`) | `scope_create`, `scope_list`, `scope_update`, `scope_delete`, `scope_bind_caller`, `scope_unbind_caller`, `scope_list_bindings`, `scope_stats` |
-| Refresh schedules/indexes (`server.py`) | `plan_crawl`, `generate_refresh_schedules`, `list_schedules`, `run_schedule`, `list_cnreport_rules`, `enumerate_wbgapi_indicators`, `register_discovered` |
-| Crawl policy control plane (`policy_tools.py`) | `policy_create`, `policy_list`, `policy_get`, `policy_update`, `policy_enable`, `policy_disable`, `policy_delete`, `policy_trigger_now`, `policy_runs`, `policy_estimate`, `data_stats` |
-| Crawl platform control (`platform_tools.py`) | `platform_sources`, `platform_runs`, `platform_trigger`, `platform_cancel_run`, `platform_cancel_pending` |
-| Crawl visibility (`visibility_tools.py`) | `crawl_status` |
-| Coverage gaps (`coverage_tools.py`) | `coverage_report` |
-| Authenticated-crawling identity pool (`auth_tools.py`) | `auth_status`, `auth_events`, `auth_request_login`, `auth_launch_login` |
+| Tool | Scope | What it does |
+|------|-------|--------------|
+| `capabilities` | `data:read` | Supported kinds, filters, identity keys, tool list (call first) |
+| `discover` | `data:read` | Fuzzy natural-language search over concepts / entities (call once) |
+| `list` | `data:read` | Browse concepts, entities, vertical records (hotel/restaurant/flower) and control-plane read models |
+| `get` | `data:read` | Fetch one item by identity (concept id/code, entity type+code, …) |
+| `read` | `data:read` | Read observation series and vertical KPI/time-series via `kind` |
+| `coverage` | `data:read` | Coverage and gaps for any kind/identity/filter |
+| `crawl_request` | `data:crawl:request` | Built-in cloud crawl request: give `target_url` (or `source` + fields), optional `cadence`; probes and creates the request for the signed-in caller; `dry_run=True` only probes |
+| `crawl_request_status` | `data:crawl:request` | List the caller's requests or inspect one (`task_id`) and fetch delivered rows (`include_result`) |
+
+Faces (`FD_OPEN_DATA_FACE`):
+
+- `consumer` (default) — the 8 tools above; login grants make `grant.sub` the
+  request owner automatically.
+- `public` — only the six read tools, with the data-range guard (verified,
+  non-deprecated concepts only). No crawl request, no ops tools.
+- `ops` — internal control-plane + local-execution handlers (65 tools) for
+  operators; not exposed through the consumer MCP.
+
+Legacy names (`ai_search`, `semantic_search*`, `list_concepts`, `read_series`,
+`hotel_*`, `restaurant_*`, `flower_*`, `source_probe`, `source_request`,
+`crawl_tasks`, `data_flow_*`, …) no longer appear in `tools/list`. They remain
+as dispatcher aliases (in `tool_migrations.py` / legacy scope entries) for
+compatibility, and `crawl_run_task` lives only on the `ops` face for the local
+node runner.
 
 ## Catalog expansion and the read boundary
 

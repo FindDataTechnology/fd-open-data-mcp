@@ -31,12 +31,12 @@
   ],
   "billing": {
     "plane": "ciyuan",
-    "note": "本仓零计费代码（grep `sub2api` 无命中）：按调用扣费发生在网关/registry 的词元平面，不在本线代码里。本线 82 工具中 46 个非只读（含抓取控制面与本体写入），计量口径由 registry 按调用记。"
+    "note": "本仓零计费代码（grep `sub2api` 无命中）：按调用扣费发生在网关/registry 的词元平面，不在本线代码里。本线完整注册表 120 个处理函数（默认 consumer 面 8 工具；control-plane 在 ops 面），计量口径由 registry 按调用记。"
   },
   "surfaces": {
     "mcp": true,
     "account": false,
     "admin": false
   },
-  "note": "82 工具：本体概念/实体/观测读写 + 抓取控制面 + 餐饮/花卉垂域只读入口。hosting=shared-instance，公网入口只有注册处 discoverability 条目 `/fd-open-data-mcp`；`surfaces.account=false`——panel 是运维观察面（panel/auth.py 走外部 Basic/Bearer 登录），不是客户本人读用量/账单的面。"
+  "note": "默认 consumer 面 8 工具：统一六读（capabilities/discover/list/get/read/coverage）+ 内置云采集申请（crawl_request/crawl_request_status）；120 个完整处理函数里控制面只在 ops 面。hosting=shared-instance，公网入口只有注册处 discoverability 条目 `/fd-open-data-mcp`；`surfaces.account=false`——panel 是运维观察面（panel/auth.py 走外部 Basic/Bearer 登录），不是客户本人读用量/账单的面。"
 }

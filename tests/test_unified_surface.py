@@ -28,11 +28,15 @@ def _seed(session):
     return c, other, e
 
 
-def test_capabilities_lists_six_tools_and_kinds():
+def test_capabilities_lists_eight_tools_and_kinds():
     out = capabilities()
-    assert out["tools"] == ["capabilities", "discover", "list", "get", "read", "coverage"]
+    assert out["surface"] == "unified-data-mcp/v2"
+    assert out["read_tools"] == ["capabilities", "discover", "list", "get", "read", "coverage"]
+    assert out["cloud_crawl_tools"] == ["crawl_request", "crawl_request_status"]
+    assert out["tools"] == out["read_tools"] + out["cloud_crawl_tools"]
     names = {k["kind"] for k in out["kinds"]}
-    assert {"concept", "entity", "observation", "registry_entry", "relationship"} <= names
+    assert {"concept", "entity", "observation", "registry_entry", "relationship",
+            "hotel", "hotel_kpi", "restaurant", "flower"} <= names
 
 
 def test_list_and_get_concept_entity(session):

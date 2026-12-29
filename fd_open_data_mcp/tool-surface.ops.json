@@ -2,7 +2,7 @@
   "schema": "mcp-tool-surface/v1",
   "server": "open-data-ops",
   "entry_path": "/fd-open-data-mcp",
-  "description": "ops face: internal control-plane tools only. 运维/控制面（operator + 服务主体）；agent 面（consumer）不可达。配对 `tool_scopes` 里的 data:admin。",
+  "description": "ops face: internal control-plane and local-execution tools only. 运维/控制面与本地节点执行（operator / 服务主体）；agent 面（consumer）不可达。",
   "tools": [
     {
       "name": "add_entity",
@@ -323,6 +323,11 @@
       "name": "source_coverage_check",
       "group": "source_discovery",
       "why": "源发现管线（原 fd-scraw-harness 领域能力并入）：discoveries/candidates/analyses/manifests 落 central fd_open_data 表，DatasourceManifest 协议校验、登记覆盖判定与 draft 审批；只做确定性状态，LLM 搜索/页面分析/起草归 Facet work 的 agent。"
+    },
+    {
+      "name": "crawl_run_task",
+      "group": "local_execution",
+      "why": "本地节点执行闸（POST /local/rpc 与 localnode 使用）：crawl_run_task 只执行 owner 作用域内的 CrawlTask；不进入消费者 tools/list。"
     }
   ]
 }

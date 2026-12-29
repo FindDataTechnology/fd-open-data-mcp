@@ -200,7 +200,8 @@ TOOL_ANNOTATIONS: dict[str, dict[str, Any]] = {
     "platform_cancel_pending": dict(WRITE_NOT_IDEMPOTENT),
     # self-serve crawl-intake: submit inserts one task row per call (not replay-safe);
     # list/get are read-only owner-scoped reads.
-    "crawl_request": dict(WRITE_NOT_IDEMPOTENT),
+    "crawl_request": dict(WRITE_OPEN_WORLD_NOT_IDEMPOTENT),  # probes live URL + inserts task/probe rows
+    "crawl_request_status": dict(READ_ONLY),  # owner-scoped read of task + delivered result
     "crawl_tasks": dict(READ_ONLY),
     "crawl_task": dict(READ_ONLY),
     "crawl_result": dict(READ_ONLY),

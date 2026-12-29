@@ -37,15 +37,17 @@ import os
 from pathlib import Path
 from typing import Iterable
 
-#: Environment variable that selects the face. Absent = the historical behavior
-#: (every tool registered), byte-for-byte.
+#: Environment variable that selects the face. Absent = the small consumer
+#: surface (six read tools + cloud crawl request), never the full registry.
 FACE_ENV = "FD_OPEN_DATA_FACE"
 
-#: Faces this server knows how to run. `full` is the implicit default.
-#: `ops` (ai-native-substrate W0) is the control-plane face: the internal
-#: group only, so an operator/server deployment never carries the agent-facing
-#: commercial tools, and an agent deployment never carries the 55 admin tools.
-FACES = ("full", "public", "consumer", "ops")
+#: Faces this server knows how to run.
+#: - `consumer` (default): unified six read tools + built-in cloud crawl request;
+#: - `public`: the same six read tools only, narrowed to public data;
+#: - `ops`: internal control-plane deployment only (never the agent surface).
+#: There is deliberately no implicit "full" face: 119 tools must not be exposed
+#: just because an env var was forgotten.
+FACES = ("consumer", "public", "ops")
 
 #: The declaration file, shipped INSIDE the package so a source checkout and an
 #: installed wheel resolve the same path. It must be declared in
@@ -69,10 +71,10 @@ class FaceConfigError(RuntimeError):
     """A misconfigured face. Raised at startup so the process refuses to serve."""
 
 
-#: The face this process is actually serving. `full` until `apply_face` says
-#: otherwise; read tools consult it to narrow the DATA range, not just the tool
-#: list (spec: "只读不等于可公开").
-_ACTIVE_FACE = "full"
+#: The face this process is actually serving. Defaults to `consumer`; read
+#: tools consult it to narrow the DATA range on the public face, not just the
+#: tool list (spec: "只读不等于可公开").
+_ACTIVE_FACE = "consumer"
 
 
 def active_face() -> str:
@@ -88,10 +90,10 @@ def set_active_face(face: str) -> None:
 
 
 def resolve_face(raw: str | None = None) -> str:
-    """The configured face. Absent/blank = `full` (the pre-change behavior)."""
+    """The configured face. Absent/blank = `consumer` (small default surface)."""
     value = (raw if raw is not None else os.environ.get(FACE_ENV, "")).strip().lower()
     if not value:
-        return "full"
+        return "consumer"
     if value not in FACES:
         raise FaceConfigError(
             f"{FACE_ENV}={value!r} is not a known face; valid values: {', '.join(FACES)}"
@@ -195,10 +197,11 @@ def registered_tool_names(mcp) -> list[str]:
 
 def apply_face(mcp, face: str, declaration: dict | None = None) -> list[str]:
     """Drop every registered tool the face may not expose; return what survived."""
+    if face not in FACES:
+        raise FaceConfigError(
+            f"unsupported face {face!r}; valid values: {', '.join(FACES)}"
+        )
     current = registered_tool_names(mcp)
-    if face == "full":
-        set_active_face("full")
-        return current
 
     if declaration is not None:
         doc = declaration

@@ -26,14 +26,17 @@ mcp = FastMCP(
     instructions=(
         "Financial & economic data server. Call the FEWEST tools that answer the question; "
         "do not fan out search tools in parallel (they overlap and return duplicate data).\n"
-        "• Known entity code (ticker AAPL, country code CN) -> get_entity(type, code). "
+        "• Known entity code (ticker AAPL, country code CN) -> "
+        "get(kind=\"entity\", identity={\"entity_type\": ..., \"code\": ...}). "
         "Do not use search tools when the code is already known.\n"
+        "• Call capabilities() first to see kinds, filters and identity keys.\n"
         "• Fuzzy / natural-language discovery ('concepts about X', 'Asian inflation') -> "
-        "ai_search. It is the superset of semantic_search / semantic_search_entities / "
-        "semantic_search_unified (concepts + entities + cached values). Call it ONCE; do not "
-        "also call the other three in parallel.\n"
-        "• Read a concrete value for entity+date -> read(concept_id, entity_type, entity_id, dates).\n"
-        "• Rank / inspect candidate sources for a concept -> rank_sources."
+        "discover(query=...). Call it ONCE; do not fan out legacy search tools.\n"
+        "• Browse/list entities, concepts or vertical records -> list(kind=..., filters={...}).\n"
+        "• Fetch one known item -> get(kind=..., identity={...}).\n"
+        "• Read values/series -> read(kind=..., identity={...}, filters={...}).\n"
+        "• Coverage/gaps -> coverage(kind=..., identity=..., filters=...).\n"
+        "• Need cloud-platform crawling/deployment? -> crawl_request(...), then crawl_request_status(...)."
     ),
 )
 
@@ -2626,14 +2629,14 @@ def _apply_configured_face() -> str:
     registration layer on purpose: a call-time check would list a tool and then
     refuse every call, which misleads the visitor and leaks the tool name first.
 
-    Absent/blank ``FD_OPEN_DATA_FACE`` means the historical behavior — every
-    tool registered, nothing removed (byte-for-byte).
+    Absent/blank ``FD_OPEN_DATA_FACE`` means the small ``consumer`` face:
+    unified six read tools plus the built-in cloud crawl request tools. The
+    119-tool registry is never the default; ops control-plane tools require
+    an explicit ``FD_OPEN_DATA_FACE=ops`` deployment.
     """
     from fd_open_data_mcp.public_face import apply_face, resolve_face
 
     face = resolve_face()
-    if face == "full":
-        return face
     kept = apply_face(mcp, face)
     logging.getLogger(__name__).info(
         "open-data face %r active: %d tools registered", face, len(kept)

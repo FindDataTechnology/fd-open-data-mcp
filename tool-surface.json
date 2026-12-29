@@ -17,78 +17,24 @@
     {
       "group": "read",
       "level": "commercial",
+      "notes": "统一六读工具面：capabilities / discover / list / get / read / coverage；顺带读数和垂类资源（hotel/restaurant/flower 等）以 kind 呈现，不再各占一个工具。",
       "tools": [
-        "ai_search",
         "capabilities",
-        "coverage",
-        "coverage_providers",
-        "coverage_report",
-        "crossborder_merchant_status",
-        "data_stats",
         "discover",
-        "flower_company_financials",
-        "flower_planted_area",
-        "flower_price_series",
-        "flower_trade",
-        "flower_universe",
-        "get",
-        "get_entity",
-        "graph_search",
-        "hotel_company_events",
-        "hotel_kpi",
-        "hotel_series",
-        "hotel_universe",
         "list",
-        "list_bindings",
-        "list_cnreport_rules",
-        "list_concept_families",
-        "list_concept_mappings",
-        "list_concepts",
-        "list_entities",
-        "list_registry_entries",
-        "list_relationships",
-        "list_schedules",
-        "price_series",
+        "get",
         "read",
-        "read_series",
-        "resolve_entity",
-        "restaurant_company_events",
-        "restaurant_company_financials",
-        "restaurant_sampling_notices",
-        "restaurant_series",
-        "restaurant_universe",
-        "semantic_search",
-        "semantic_search_entities",
-        "semantic_search_unified"
-      ],
-      "notes": "检索与取数：list_*/semantic_*/graph_search/read/read_series/resolve_entity/四垂类读数/coverage 等；含统一六工具面 capabilities/discover/list/get/read/coverage。"
+        "coverage"
+      ]
     },
     {
       "group": "crawl_intake",
       "level": "commercial",
+      "notes": "内置云采集申请能力（数据 MCP 消费者面）：crawl_request 提交云平台爬虫/抓取申请（URL 自动 probe 生成字段建议，无需用户写爬虫；登录身份由 delegation grant.sub 绑定），crawl_request_status 查看进度与结果。只落 owner 作用域的 CrawlTask，目标过安全闸，被拒零请求；执行由平台运行面完成。",
       "tools": [
         "crawl_request",
-        "crawl_task",
-        "crawl_tasks",
-        "crawl_result",
-        "source_probe",
-        "source_request",
-        "crawl_run_task"
-      ],
-      "notes": "self-serve-crawl-intake：owner 作用域提交/查看自己的抓取任务；写只落调用者自己的 custody，目标过安全闸，被拒零请求，不写 canonical。执行在 internal 运行面。（W3 起含 source_probe / source_request：对单页的侦查与建任务，安全闸+robots 同 crawl_request；周期执行在本地节点 run-due / facet work tool executor。W3.5 起含 crawl_run_task：本地节点立即执行一条自己的任务——facet work tool executor 经 POST /local/rpc 的 JSON-RPC tools/call 调它；成功后 status=delivered，写 runs.jsonl 账本并发 crawl.run 事件。）"
-    },
-    {
-      "group": "data_flow",
-      "level": "commercial",
-      "tools": [
-        "data_flow_create",
-        "data_flow_update",
-        "data_flow_list",
-        "data_flow_get",
-        "data_flow_deliveries",
-        "notify"
-      ],
-      "notes": "data-flow-steward-pack：用户长期维护的数据流（owner 作用域建/改/查）+ commercial 通知出口（IM/webhook/邮件，逐条结局）。执行由平台定时器（internal）跑。"
+        "crawl_request_status"
+      ]
     },
     {
       "group": "control",
@@ -181,65 +127,94 @@
         "source_coverage_check"
       ],
       "notes": "源发现管线（原 fd-scraw-harness 领域能力并入）：discoveries/candidates/analyses/manifests 落 central fd_open_data 表，DatasourceManifest 协议校验、登记覆盖判定与 draft 审批；只做确定性状态，LLM 搜索/页面分析/起草归 Facet work 的 agent。"
+    },
+    {
+      "group": "local_execution",
+      "level": "internal",
+      "notes": "本地节点执行闸（POST /local/rpc 与 localnode 使用）：crawl_run_task 只执行 owner 作用域内的 CrawlTask；不进入消费者 tools/list。",
+      "tools": [
+        "crawl_run_task"
+      ]
+    },
+    {
+      "group": "legacy_read",
+      "level": "legacy",
+      "notes": "兼容旧名（不出现在任何 tools/list）：统一六工具已承接，保留函数与 scope 供兼容窗口内的 dispatcher 映射/内部调用；迁移真源见 tool_migrations.py。",
+      "tools": [
+        "ai_search",
+        "coverage_providers",
+        "coverage_report",
+        "crossborder_merchant_status",
+        "data_stats",
+        "flower_company_financials",
+        "flower_planted_area",
+        "flower_price_series",
+        "flower_trade",
+        "flower_universe",
+        "get_entity",
+        "graph_search",
+        "hotel_company_events",
+        "hotel_kpi",
+        "hotel_series",
+        "hotel_universe",
+        "list_bindings",
+        "list_cnreport_rules",
+        "list_concept_families",
+        "list_concept_mappings",
+        "list_concepts",
+        "list_entities",
+        "list_registry_entries",
+        "list_relationships",
+        "list_schedules",
+        "price_series",
+        "read_series",
+        "resolve_entity",
+        "restaurant_company_events",
+        "restaurant_company_financials",
+        "restaurant_sampling_notices",
+        "restaurant_series",
+        "restaurant_universe",
+        "semantic_search",
+        "semantic_search_entities",
+        "semantic_search_unified"
+      ]
+    },
+    {
+      "group": "legacy_crawl",
+      "level": "legacy",
+      "notes": "兼容旧名（不出现在任何 tools/list）：crawl_tasks/crawl_task/crawl_result/source_probe/source_request 已由 crawl_request + crawl_request_status 承接。",
+      "tools": [
+        "crawl_result",
+        "crawl_task",
+        "crawl_tasks",
+        "source_probe",
+        "source_request"
+      ]
+    },
+    {
+      "group": "legacy_data_flow",
+      "level": "legacy",
+      "notes": "兼容旧名（不出现在任何 tools/list）：长期数据流/通知已退出数据 MCP 消费者面，保留控制面/CLI 实现。",
+      "tools": [
+        "data_flow_create",
+        "data_flow_deliveries",
+        "data_flow_get",
+        "data_flow_list",
+        "data_flow_update",
+        "notify"
+      ]
     }
   ],
   "rules": {
     "commercial_tools": [
-      "ai_search",
       "capabilities",
       "coverage",
-      "coverage_providers",
-      "coverage_report",
       "crawl_request",
-      "crawl_result",
-      "crawl_run_task",
-      "crawl_task",
-      "crawl_tasks",
-      "crossborder_merchant_status",
-      "data_flow_create",
-      "data_flow_deliveries",
-      "data_flow_get",
-      "data_flow_list",
-      "data_flow_update",
-      "data_stats",
+      "crawl_request_status",
       "discover",
-      "flower_company_financials",
-      "flower_planted_area",
-      "flower_price_series",
-      "flower_trade",
-      "flower_universe",
       "get",
-      "get_entity",
-      "graph_search",
-      "hotel_company_events",
-      "hotel_kpi",
-      "hotel_series",
-      "hotel_universe",
       "list",
-      "list_bindings",
-      "list_cnreport_rules",
-      "list_concept_families",
-      "list_concept_mappings",
-      "list_concepts",
-      "list_entities",
-      "list_registry_entries",
-      "list_relationships",
-      "list_schedules",
-      "notify",
-      "price_series",
-      "read",
-      "read_series",
-      "resolve_entity",
-      "restaurant_company_events",
-      "restaurant_company_financials",
-      "restaurant_sampling_notices",
-      "restaurant_series",
-      "restaurant_universe",
-      "semantic_search",
-      "semantic_search_entities",
-      "semantic_search_unified",
-      "source_probe",
-      "source_request"
+      "read"
     ],
     "internal_tools": [
       "add_entity",
@@ -251,7 +226,11 @@
       "auth_status",
       "confirm_binding",
       "consume_concepts",
+      "convention_record",
+      "crawl_run_task",
       "crawl_status",
+      "dataset_health",
+      "dataset_query",
       "enumerate_wbgapi_indicators",
       "fetch",
       "generate_refresh_schedules",
@@ -274,6 +253,7 @@
       "policy_runs",
       "policy_trigger_now",
       "policy_update",
+      "price_supply_matrix",
       "propose_bindings",
       "rank_sources",
       "re_embed_concept",
@@ -291,77 +271,31 @@
       "scope_unbind_caller",
       "scope_update",
       "seed_entity_identifiers",
+      "source_analysis_save",
+      "source_coverage_check",
+      "source_discovery_list",
+      "source_discovery_record",
+      "source_manifest_decide",
+      "source_manifest_save",
+      "source_manifest_validate",
+      "source_manifests",
       "update_binding",
       "update_concept",
-      "update_entity",
-      "dataset_query",
-      "dataset_health"
+      "update_entity"
     ],
     "note": "判据=是否只读。只读检索/取数进 commercial；任何改注册表或触发抓取的进 internal。公开只读切面见 tool-surface.public.json。",
     "commercial_exemptions": [
       {
         "tool": "crawl_request",
-        "reason": "self-serve-crawl-intake：只写一条归属调用者自己的 crawl_tasks 行，落点由 CustodyProfile 决定（结构性不写 canonical/他人），目标过安全闸、被拒零请求；真正执行在 internal 运行面，此面不抓取。"
-      },
-      {
-        "tool": "data_flow_create",
-        "reason": "data-flow-steward-pack：只写一条归属调用者自己的 data_flows 行（owner 作用域），不触发执行；执行由平台定时器。"
-      },
-      {
-        "tool": "data_flow_update",
-        "reason": "data-flow-steward-pack：只改归属调用者自己的 data_flows 行，不触发执行。"
-      },
-      {
-        "tool": "notify",
-        "reason": "data-flow-steward-pack：向调用者自己声明并归属的通道（租户 IM binding/webhook/邮件）投递消息；逐条记结局、不冒充已发、单条失败不阻塞。"
+        "reason": "内置云采集申请：写入调用者自己的 crawl_tasks（owner 作用域，过目标安全闸，被拒零请求）；给 URL 时会 probe 一页并记录 probe 台账，返回抽取字段建议后创建申请；不写 canonical、不触发执行。"
       },
       {
         "tool": "read",
-        "reason": "写透明记忆化缓存与 (scope, day) 命中计数，不改变面向用户的数据"
-      },
-      {
-        "tool": "read_series",
-        "reason": "写透明记忆化缓存与 (scope, day) 命中计数，不改变面向用户的数据"
-      },
-      {
-        "tool": "ai_search",
-        "reason": "写透明记忆化缓存与 (scope, day) 命中计数，不改变面向用户的数据"
-      },
-      {
-        "tool": "semantic_search",
-        "reason": "写透明记忆化缓存与 (scope, day) 命中计数，不改变面向用户的数据"
-      },
-      {
-        "tool": "semantic_search_entities",
-        "reason": "写透明记忆化缓存与 (scope, day) 命中计数，不改变面向用户的数据"
-      },
-      {
-        "tool": "semantic_search_unified",
-        "reason": "写透明记忆化缓存与 (scope, day) 命中计数，不改变面向用户的数据"
-      },
-      {
-        "tool": "list_registry_entries",
-        "reason": "分页浏览全量指标注册表；带 scope 时记一条 (scope, day) 命中计数，不改变面向用户的数据（同 read 系）"
-      },
-      {
-        "tool": "price_series",
-        "reason": "价格序列读取在上游缺失时回填自己的缓存（写本仓存储），对消费者是只读取数；缓存 upsert 幂等。"
-      },
-      {
-        "tool": "source_probe",
-        "reason": "self-serve-crawl-intake：source_probe 对一个 URL 做安全闸+robots+抓一页的结构侦查（title/表格/字段候选，写 probe 台账）；source_request 按侦查结果或显式字段落一条归属调用者自己的 crawl_tasks 行，排期 UTC cron；不写 canonical。"
-      },
-      {
-        "tool": "source_request",
-        "reason": "self-serve-crawl-intake：source_probe 对一个 URL 做安全闸+robots+抓一页的结构侦查（title/表格/字段候选，写 probe 台账）；source_request 按侦查结果或显式字段落一条归属调用者自己的 crawl_tasks 行，排期 UTC cron；不写 canonical。"
-      },
-      {
-        "tool": "crawl_run_task",
-        "reason": "self-serve-crawl-intake：在本节点立即执行一条自己名下的 CrawlTask（owner 作用域，目标过与 crawl_request 同一道安全闸），写 runs.jsonl 账本并发 crawl.run 事件；是 source_request/crawl_request 的自然下一步，商业面必须能触发自己任务的本地执行（facet work tool executor 的落点）。"
+        "reason": "写透明记忆化缓存与 (scope, day) 命中计数，不改变面向用户的数据。"
       },
       {
         "tool": "discover",
-        "reason": "委托 ai_search：写透明记忆化缓存与 (scope, day) 命中计数，不改变面向用户的数据"
+        "reason": "委托 ai_search：写透明记忆化缓存与 (scope, day) 命中计数，不改变面向用户的数据。"
       }
     ]
   },
@@ -370,7 +304,7 @@
       "readOnlyHint": false,
       "destructiveHint": false,
       "idempotentHint": false,
-      "openWorldHint": false
+      "openWorldHint": true
     },
     "crawl_task": {
       "readOnlyHint": true,
@@ -1079,9 +1013,15 @@
       "destructiveHint": false,
       "idempotentHint": true,
       "openWorldHint": false
+    },
+    "crawl_request_status": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
     }
   },
-  "max_consumer_tools": 55,
+  "max_consumer_tools": 8,
   "scopes": {
     "data:read": "检索与取数：概念/实体/关系/语义/图谱/垂类读数、覆盖与数据统计、数据流读取。",
     "data:crawl:request": "提交并查看自己名下的抓取任务（crawl_intake，owner 作用域，只落库不抓取）。",
@@ -1105,6 +1045,7 @@
     "coverage_providers": "data:read",
     "coverage_report": "data:read",
     "crawl_request": "data:crawl:request",
+    "crawl_request_status": "data:crawl:request",
     "crawl_result": "data:crawl:request",
     "crawl_run_task": "data:crawl:request",
     "crawl_status": "data:admin",
@@ -1112,9 +1053,9 @@
     "crawl_tasks": "data:crawl:request",
     "crossborder_merchant_status": "data:read",
     "data_flow_create": "data:flow:write",
-    "data_flow_deliveries": "data:read",
-    "data_flow_get": "data:read",
-    "data_flow_list": "data:read",
+    "data_flow_deliveries": "data:flow:write",
+    "data_flow_get": "data:flow:write",
+    "data_flow_list": "data:flow:write",
     "data_flow_update": "data:flow:write",
     "data_stats": "data:read",
     "dataset_health": "data:admin",

@@ -1,23 +1,25 @@
-"""Self-serve crawl-intake MCP tools (self-serve-crawl-intake, pack-facing).
+"""Built-in cloud crawl request tools (self-serve-crawl-intake, consumer-facing).
 
 用户面（commercial 工具，pack 的 allowTools 只能取 commercial 集）：
 
-- ``crawl_request``  — 提交一条 CrawlTask（owner 作用域 + 目标安全闸 + 落自己 custody）
-- ``crawl_tasks``    — 列出自己名下的任务
-- ``crawl_task``     — 查自己某条任务
+- ``crawl_request``        — 提交一条云平台采集/爬虫部署申请；给 URL 时自动
+  probe 并生成抽取字段建议，不需要用户自己写爬虫；也支持直接指定已有源。
+- ``crawl_request_status`` — 查看自己名下的申请/任务进度，读取交付结果。
 
-安全边界（为什么申请面可以 commercial）：这些工具只写一条归属该 owner 的
-``crawl_tasks`` 行，落点由 CustodyProfile 决定、结构性不可能写 canonical 或他人
-store；被安全闸拒绝的目标落 blocked、零请求。**执行**（真正发请求抓取）不在此面，
-由平台侧的 internal 运行面（dispatcher/runner）消费 crawl_tasks 完成——控制面不
-在执行关键路径。
+安全边界：这些工具只写一条归属该 owner 的 ``crawl_tasks`` 行，落点由
+CustodyProfile 决定、结构性不可能写 canonical 或他人 store；被安全闸拒绝的
+目标落 blocked、零请求。**执行**由平台侧运行面消费 crawl_tasks 完成。
 
-身份：owner 由部署配置（FD_INTAKE_OWNER_IDS 允许集 / 或单个 FD_INTAKE_OWNER_KIND+ID）
-决定；工具参数必须在允许集内，否则拒绝（共享 bearer 不承载客户身份，不能让调用方自报 owner）。
+身份：已登录调用带 delegation grant 时，``grant.sub`` 就是 owner（默认
+owner_kind=wire），不需要用户自报身份；兼容旧调用时仍接受显式
+owner_kind/owner_id 并校验部署允许集（FD_INTAKE_OWNER_IDS / 单 owner 配置）。
+其余旧工具（crawl_tasks / crawl_task / crawl_result / crawl_run_task）仍保留
+为内部兼容实现，但不再出现在默认消费者 tools/list。
 """
 from __future__ import annotations
 
 import logging
+import os
 
 from fastmcp import FastMCP
 
@@ -42,36 +44,178 @@ def register_crawl_intake_tools(mcp: FastMCP) -> None:
             return {"error": "forbidden", "detail": str(exc)}
         return None
 
+    def _caller_owner(owner_kind: str | None,
+                      owner_id: str | None) -> tuple[tuple[str, str] | None, dict | None]:
+        """Resolve the request owner: verified grant identity first, allow-list fallback."""
+        if bool(owner_kind) != bool(owner_id):
+            return None, {
+                "error": "forbidden",
+                "detail": "provide both owner_kind and owner_id, or omit both to use the authenticated identity",
+            }
+        from fd_open_data_mcp.authz import current_request_grant
+        grant = current_request_grant()
+        if grant is not None and grant.mode == "grant" and getattr(grant, "sub", None):
+            kind = os.environ.get("FD_INTAKE_GRANT_OWNER_KIND", "wire").strip() or "wire"
+            grant_owner = (kind, str(grant.sub))
+            # Login identity is authoritative: explicit owner params may only
+            # restate the grant identity, never pick someone else's custody.
+            # This path does not require a deployment allow-list — any signed-in
+            # user can apply for their own crawl.
+            if owner_kind or owner_id:
+                if (owner_kind, owner_id) != grant_owner:
+                    return None, {
+                        "error": "forbidden",
+                        "detail": "owner_kind/owner_id must match the authenticated delegation grant",
+                    }
+            return grant_owner, None
+        # Legacy shared-bearer path: deployment pins the allowed owners (fail-closed).
+        if owner_kind and owner_id:
+            denied = _forbidden(owner_kind, owner_id)
+            if denied:
+                return None, denied
+            return (owner_kind, owner_id), None
+        try:
+            from fd_open_data_mcp.intake import _configured_owners
+            allowed = _configured_owners()
+        except Exception as exc:  # noqa: BLE001
+            return None, {"error": "forbidden", "detail": str(exc)}
+        if len(allowed) == 1:
+            return next(iter(allowed)), None
+        return None, {
+            "error": "identity_required",
+            "detail": "call with a verified delegation grant (login), or pass owner_kind/owner_id from the deployment allow-list",
+        }
+
     @mcp.tool(annotations=annotations_for("crawl_request"))
     def crawl_request(
-        owner_kind: str,
-        owner_id: str,
+        owner_kind: str | None = None,
+        owner_id: str | None = None,
         target_url: str | None = None,
-        fields: list[dict] | None = None,
         source: str | None = None,
+        fields: list[dict] | None = None,
         cadence: str | None = None,
         label: str | None = None,
+        respect_robots: bool = True,
+        dry_run: bool = False,
     ) -> dict:
-        """提交一条自助抓取任务（CrawlTask）。
+        """申请云平台部署数据抓取（内置用户能力，不需要用户自己写爬虫）。
 
-        ``owner_kind`` ∈ wire / yizuo / internal；``owner_id`` 是该 owner 的身份
-        （wire=customer_ref、yizuo=用户 sub、internal=团队）。二选一：
-        - 抓一个陌生目标：给 ``target_url`` + ``fields``（[{name, selector, attr?}]）
-        - 用目录里已有源：给 ``source``（源名）
-        返回任务快照；被目标安全闸拒绝时 status='blocked' 并带 reason，不产生任何请求。
+        典型只用两步：
+        1) ``crawl_request(target_url="https://example.com/list", cadence="daily")``
+           —— 平台自动 probe 页面、推断抽取字段并创建申请；如果页面没有可识别
+           结构，返回 status='needs_fields' 并给出 probe 证据；
+        2) ``crawl_request_status(task_id=...)`` 查看进度与交付结果。
+
+        也可用 ``source`` 选择目录里已有源，或显式传 ``fields``（[{name, selector,
+        attr?}]）；``dry_run=True`` 只 probe 不建任务。登录用户（带 delegation
+        grant）自动以 grant.sub 作为 owner；未登录/共享 bearer 需显式传 owner
+        （并在部署允许集内）。被目标安全闸拒绝时 status='blocked' 且零请求。
         """
-        denied = _forbidden(owner_kind, owner_id)
+        owner, denied = _caller_owner(owner_kind, owner_id)
         if denied:
             return denied
+        if not target_url and not source:
+            return {"error": "target_required",
+                    "detail": "provide target_url (cloud crawl a new page) or source (existing catalog source)"}
+        try:
+            from fd_open_data_mcp.localnode.schedule import normalize_cadence, schedule_view
+            from fd_open_data_mcp.source_probe import probe_source
+            from fd_open_data_mcp.source_tools import _probe_summary
+            from fd_open_data_mcp.user_target import validate_extraction_spec
+        except Exception as exc:  # noqa: BLE001
+            return {"error": "crawl_runtime_unavailable", "detail": str(exc)}
+        normalized_cadence = None
+        if cadence:
+            try:
+                normalized_cadence = normalize_cadence(cadence)
+            except ValueError as exc:
+                return {"status": "rejected", "reason": f"invalid_cadence: {exc}"}
+        probe_summary = None
+        spec = fields
+        final_url = target_url
+        if target_url and (fields is None or dry_run):
+            probe = probe_source(
+                target_url, respect_robots=respect_robots,
+                owner={"owner_kind": owner[0], "owner_id": owner[1]},
+            )
+            probe_summary = _probe_summary(probe)
+            if dry_run:
+                return {"status": "probe_only", "probe": probe_summary,
+                        "schedule": schedule_view(normalized_cadence) if normalized_cadence else None}
+            if not probe.get("ok"):
+                return {"status": "probe_failed", "reason": probe.get("reason"),
+                        "stage": probe.get("stage"), "probe": probe_summary}
+            final_url = probe.get("final_url") or target_url
+            spec = fields if fields is not None else probe.get("suggested_extraction_spec")
+            if not spec:
+                return {"status": "needs_fields",
+                        "reason": "page has no distinguishable field structure; pass fields explicitly",
+                        "probe": probe_summary}
+        if spec:
+            try:
+                validate_extraction_spec(spec)
+            except ValueError as exc:
+                return {"status": "rejected", "reason": f"extraction: {exc}", "probe": probe_summary}
         s = _session()
         try:
             snap = submit_crawl_task(
-                s, owner_kind=owner_kind, owner_id=owner_id,
-                target_spec={"url_template": target_url} if target_url else {},
-                extraction_spec=fields, cadence=cadence, source=source,
-                label=label)
+                s, owner_kind=owner[0], owner_id=owner[1],
+                target_spec={"url_template": final_url} if final_url else {},
+                extraction_spec=spec, cadence=normalized_cadence, source=source,
+                label=label or (probe_summary or {}).get("title"))
             s.commit()
-            return snap
+        finally:
+            s.close()
+        out: dict = {
+            "status": snap.get("status"),
+            "task": snap,
+            "schedule": schedule_view(normalized_cadence) if normalized_cadence else None,
+        }
+        if probe_summary is not None:
+            out["probe"] = probe_summary
+        return out
+
+    @mcp.tool(annotations=annotations_for("crawl_request_status"))
+    def crawl_request_status(
+        owner_kind: str | None = None,
+        owner_id: str | None = None,
+        task_id: int | None = None,
+        limit: int = 50,
+        offset: int = 0,
+        include_result: bool = True,
+    ) -> dict:
+        """查看自己名下的云采集申请进度与结果（owner 作用域）。
+
+        - 不传 ``task_id``：按创建时间倒序列出自己的申请/任务；
+        - 传 ``task_id``：返回任务详情；默认同时附带已交付的数据结果（分页
+          ``limit``/``offset``），``include_result=False`` 只看状态。
+        只看得到当前登录身份（或部署允许的 owner）自己的任务；他人任务返回
+        ``status='not_found'``。
+        """
+        owner, denied = _caller_owner(owner_kind, owner_id)
+        if denied:
+            return denied
+        limit = max(1, min(int(limit), 1000))
+        offset = max(0, int(offset))
+        s = _session()
+        try:
+            if task_id is None:
+                rows = list_crawl_tasks(
+                    s, owner_kind=owner[0], owner_id=owner[1], limit=limit,
+                )
+                return {"count": len(rows), "tasks": rows}
+            task = get_crawl_task(
+                s, owner_kind=owner[0], owner_id=owner[1], task_id=int(task_id),
+            )
+            if task is None:
+                return {"status": "not_found", "task_id": task_id}
+            out: dict = {"task": task}
+            if include_result:
+                out["result"] = read_crawl_result(
+                    s, owner_kind=owner[0], owner_id=owner[1],
+                    task_id=int(task_id), limit=limit, offset=offset,
+                )
+            return out
         finally:
             s.close()
 

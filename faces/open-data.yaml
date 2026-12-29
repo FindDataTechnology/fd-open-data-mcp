@@ -13,7 +13,7 @@
 # (3) scripts/import_faces.py --apply is run by an operator.
 face: open-data
 server_name: Open Data
-description: "Open-data face: read/search/concept tools plus owner-scoped self-serve crawl intake (probe -> request -> local run-due)."
+description: "Open-data consumer face: unified six read tools (capabilities/discover/list/get/read/coverage) plus built-in cloud crawl request (crawl_request/crawl_request_status)."
 audience: line-customer
 exposure: internal
 brand_policy:
@@ -22,58 +22,11 @@ required_scopes:
   - mcp-open-data-execute
 is_enabled: false
 tools:
-  - {backend: /fd-open-data-mcp, tool_name: ai_search, alias: ai_search}
   - {backend: /fd-open-data-mcp, tool_name: capabilities, alias: capabilities}
-  - {backend: /fd-open-data-mcp, tool_name: coverage, alias: coverage}
-  - {backend: /fd-open-data-mcp, tool_name: coverage_providers, alias: coverage_providers}
-  - {backend: /fd-open-data-mcp, tool_name: coverage_report, alias: coverage_report}
-  - {backend: /fd-open-data-mcp, tool_name: crawl_request, alias: crawl_request}
-  - {backend: /fd-open-data-mcp, tool_name: crawl_result, alias: crawl_result}
-  - {backend: /fd-open-data-mcp, tool_name: crawl_run_task, alias: crawl_run_task}
-  - {backend: /fd-open-data-mcp, tool_name: crawl_task, alias: crawl_task}
-  - {backend: /fd-open-data-mcp, tool_name: crawl_tasks, alias: crawl_tasks}
-  - {backend: /fd-open-data-mcp, tool_name: crossborder_merchant_status, alias: crossborder_merchant_status}
-  - {backend: /fd-open-data-mcp, tool_name: data_flow_create, alias: data_flow_create}
-  - {backend: /fd-open-data-mcp, tool_name: data_flow_deliveries, alias: data_flow_deliveries}
-  - {backend: /fd-open-data-mcp, tool_name: data_flow_get, alias: data_flow_get}
-  - {backend: /fd-open-data-mcp, tool_name: data_flow_list, alias: data_flow_list}
-  - {backend: /fd-open-data-mcp, tool_name: data_flow_update, alias: data_flow_update}
-  - {backend: /fd-open-data-mcp, tool_name: data_stats, alias: data_stats}
   - {backend: /fd-open-data-mcp, tool_name: discover, alias: discover}
-  - {backend: /fd-open-data-mcp, tool_name: flower_company_financials, alias: flower_company_financials}
-  - {backend: /fd-open-data-mcp, tool_name: flower_planted_area, alias: flower_planted_area}
-  - {backend: /fd-open-data-mcp, tool_name: flower_price_series, alias: flower_price_series}
-  - {backend: /fd-open-data-mcp, tool_name: flower_trade, alias: flower_trade}
-  - {backend: /fd-open-data-mcp, tool_name: flower_universe, alias: flower_universe}
-  - {backend: /fd-open-data-mcp, tool_name: get, alias: get}
-  - {backend: /fd-open-data-mcp, tool_name: get_entity, alias: get_entity}
-  - {backend: /fd-open-data-mcp, tool_name: graph_search, alias: graph_search}
-  - {backend: /fd-open-data-mcp, tool_name: hotel_company_events, alias: hotel_company_events}
-  - {backend: /fd-open-data-mcp, tool_name: hotel_kpi, alias: hotel_kpi}
-  - {backend: /fd-open-data-mcp, tool_name: hotel_series, alias: hotel_series}
-  - {backend: /fd-open-data-mcp, tool_name: hotel_universe, alias: hotel_universe}
   - {backend: /fd-open-data-mcp, tool_name: list, alias: list}
-  - {backend: /fd-open-data-mcp, tool_name: list_bindings, alias: list_bindings}
-  - {backend: /fd-open-data-mcp, tool_name: list_cnreport_rules, alias: list_cnreport_rules}
-  - {backend: /fd-open-data-mcp, tool_name: list_concept_families, alias: list_concept_families}
-  - {backend: /fd-open-data-mcp, tool_name: list_concept_mappings, alias: list_concept_mappings}
-  - {backend: /fd-open-data-mcp, tool_name: list_concepts, alias: list_concepts}
-  - {backend: /fd-open-data-mcp, tool_name: list_entities, alias: list_entities}
-  - {backend: /fd-open-data-mcp, tool_name: list_registry_entries, alias: list_registry_entries}
-  - {backend: /fd-open-data-mcp, tool_name: list_relationships, alias: list_relationships}
-  - {backend: /fd-open-data-mcp, tool_name: list_schedules, alias: list_schedules}
-  - {backend: /fd-open-data-mcp, tool_name: notify, alias: notify}
-  - {backend: /fd-open-data-mcp, tool_name: price_series, alias: price_series}
+  - {backend: /fd-open-data-mcp, tool_name: get, alias: get}
   - {backend: /fd-open-data-mcp, tool_name: read, alias: read}
-  - {backend: /fd-open-data-mcp, tool_name: read_series, alias: read_series}
-  - {backend: /fd-open-data-mcp, tool_name: resolve_entity, alias: resolve_entity}
-  - {backend: /fd-open-data-mcp, tool_name: restaurant_company_events, alias: restaurant_company_events}
-  - {backend: /fd-open-data-mcp, tool_name: restaurant_company_financials, alias: restaurant_company_financials}
-  - {backend: /fd-open-data-mcp, tool_name: restaurant_sampling_notices, alias: restaurant_sampling_notices}
-  - {backend: /fd-open-data-mcp, tool_name: restaurant_series, alias: restaurant_series}
-  - {backend: /fd-open-data-mcp, tool_name: restaurant_universe, alias: restaurant_universe}
-  - {backend: /fd-open-data-mcp, tool_name: semantic_search, alias: semantic_search}
-  - {backend: /fd-open-data-mcp, tool_name: semantic_search_entities, alias: semantic_search_entities}
-  - {backend: /fd-open-data-mcp, tool_name: semantic_search_unified, alias: semantic_search_unified}
-  - {backend: /fd-open-data-mcp, tool_name: source_probe, alias: source_probe}
-  - {backend: /fd-open-data-mcp, tool_name: source_request, alias: source_request}
+  - {backend: /fd-open-data-mcp, tool_name: coverage, alias: coverage}
+  - {backend: /fd-open-data-mcp, tool_name: crawl_request, alias: crawl_request}
+  - {backend: /fd-open-data-mcp, tool_name: crawl_request_status, alias: crawl_request_status}

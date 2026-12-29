@@ -78,7 +78,7 @@ DESTRUCTIVE = {"scope_delete", "policy_delete"}
 OPEN_WORLD = {
     "read", "read_series", "fetch", "run_schedule", "enumerate_wbgapi_indicators",
     "price_series",
-    "source_probe", "source_request", "crawl_run_task",
+    "crawl_request", "source_probe", "source_request", "crawl_run_task",
 }
 
 #: Tools that append a new row per call (or reject the second call), so a

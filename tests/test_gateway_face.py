@@ -46,9 +46,9 @@ def test_gateway_face_and_skill_are_in_sync_with_consumer_declaration():
     skill_text = (REPO / "skills" / "fd-open-data" / "SKILL.md").read_text(encoding="utf-8")
     assert skill_text == gen.render_skill()
     assert f"{len(consumer['tools'])} 个工具" in skill_text
-    assert "source_probe" in skill_text and "convention_record" in skill_text
-    # 规则要点不能丢：UTC 人话排期 / 先 probe 再 request / 口径约定下次取数生效
-    assert "人话" in skill_text and "先 probe 再 request" in skill_text and "下次取数生效" in skill_text
+    assert "crawl_request" in skill_text and "capabilities" in skill_text and "dry_run" in skill_text
+    # 规则要点不能丢：UTC 人话排期 / 先 probe 再 request / 云采集是内置能力
+    assert "人话" in skill_text and "先 probe 再 request" in skill_text and "内置能力" in skill_text
 
 def test_gateway_face_manifest_passes_gateway_schema():
     """用 fd-mcp-registry 自己的 FaceManifest schema 校验（仓库不在本机时跳过）。"""

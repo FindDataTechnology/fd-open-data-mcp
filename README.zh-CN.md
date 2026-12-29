@@ -57,7 +57,8 @@ fd-open-data-mcp serve
           seed_entity_identifiers, generate_refresh_schedules
         │
    运行时：read() -> 缓存命中? : 分发（排序 + 故障转移）-> 缓存 -> 记日志
-   搜索 ：semantic_search（概念）+ graph_search（实体关系）+ ai_search
+   消费者 MCP：统一六读工具（capabilities/discover/list/get/read/coverage）
+               + 内置云采集申请（crawl_request/crawl_request_status）
 ```
 
 八大能力（见 `openspec/changes/add-fd-open-data-mcp/specs/`）：
@@ -111,34 +112,31 @@ fd-open-data-mcp read --concept-id 234 --entity-type stock --entity-id 1 --date 
 fd-open-data-mcp serve          # FastMCP，stdio 传输
 ```
 
-**71 个工具**，跨六个文件注册（`server.py` 49 个 `@mcp.tool` + 五个 `register_*` 模块 22 个；2026-10-06 与线上实例 `tools/list` = 71 复核一致）：
+**默认 consumer 面 `tools/list` = 8 个工具**。完整内部注册表（120 个处理函数）
+仍保留在代码里，但进程启动时会按配置的 face 裁剪；未设置 `FD_OPEN_DATA_FACE`
+时默认就是 `consumer`。
 
-| 分组 | 工具 |
-|------|------|
-| 目录/绑定（`server.py`） | `import_catalog`、`register_datasource`、`update_entity`、`update_concept`、
-`update_binding`、`consume_concepts`、`propose_bindings`、`list_concepts`、
-`list_concept_families`、`list_registry_entries`、`record_concept_mapping`、
-`list_concept_mappings`、`import_crosswalks`、`list_bindings`、`review_bindings`、
-`confirm_binding` |
-| 实体身份（`server.py`） | `seed_entity_identifiers`、`resolve_entity`、`add_entity_identifier`、
-`list_entities`、`get_entity`、`add_entity` |
-| 实体图（`server.py`） | `list_relationships`、`add_relationship`、`graph_search` |
-| 向量/语义搜索（`server.py`） | `semantic_search`、`semantic_search_entities`、
-`semantic_search_unified`、`re_embed_concept`、`ai_search` |
-| 排序/读取（`server.py`） | `rank_sources`、`read`、`read_series`、`fetch` |
-| 检索范围（`server.py`） | `scope_create`、`scope_list`、`scope_update`、`scope_delete`、
-`scope_bind_caller`、`scope_unbind_caller`、`scope_list_bindings`、`scope_stats` |
-| 刷新计划/索引（`server.py`） | `plan_crawl`、`generate_refresh_schedules`、`list_schedules`、
-`run_schedule`、`list_cnreport_rules`、`enumerate_wbgapi_indicators`、`register_discovered` |
-| 爬取策略控制面（`policy_tools.py`） | `policy_create`、`policy_list`、`policy_get`、
-`policy_update`、`policy_enable`、`policy_disable`、`policy_delete`、
-`policy_trigger_now`、`policy_runs`、`policy_estimate`、`data_stats` |
-| 爬取平台控制（`platform_tools.py`） | `platform_sources`、`platform_runs`、`platform_trigger`、
-`platform_cancel_run`、`platform_cancel_pending` |
-| 爬取可见性（`visibility_tools.py`） | `crawl_status` |
-| 覆盖缺口（`coverage_tools.py`） | `coverage_report` |
-| 认证爬取身份池（`auth_tools.py`） | `auth_status`、`auth_events`、`auth_request_login`、
-`auth_launch_login` |
+| 工具 | scope | 作用 |
+|------|-------|------|
+| `capabilities` | `data:read` | 支持哪些 kind、过滤字段、identity 键与工具清单（先调它） |
+| `discover` | `data:read` | 概念/实体模糊自然语言检索（只调一次） |
+| `list` | `data:read` | 浏览概念、实体、垂类记录（酒店/餐饮/花卉）及各读模型 |
+| `get` | `data:read` | 按 identity 取单条（概念 id/code、实体类型+代码等） |
+| `read` | `data:read` | 用 `kind` 读常规观测序列与垂类 KPI/时间序列 |
+| `coverage` | `data:read` | 任意 kind/identity/filter 的覆盖与缺口 |
+| `crawl_request` | `data:crawl:request` | 内置云采集申请：给 `target_url`（或 `source` + 字段）与可选 `cadence`，自动 probe 并创建申请，owner 默认取登录 grant；`dry_run=True` 只探不建 |
+| `crawl_request_status` | `data:crawl:request` | 看自己的申请列表，或传 `task_id` 看详情并取回已交付数据（`include_result`） |
+
+face（`FD_OPEN_DATA_FACE`）：
+
+- `consumer`（默认）——以上 8 个工具；登录委托 grant 会自动把 `grant.sub` 作为申请 owner。
+- `public`——只有六个读工具，并启用数据范围闸（仅 verified、非废弃概念）；云采集与运维工具不可见。
+- `ops`——内部运维/控制面 + 本地执行（65 个工具），不面向消费者 MCP。
+
+旧工具名（`ai_search`、`semantic_search*`、`list_concepts`、`read_series`、`hotel_*`、
+`restaurant_*`、`flower_*`、`source_probe`、`source_request`、`crawl_tasks`、
+`data_flow_*` 等）不再出现在 `tools/list`，只保留兼容派发映射与 scope 条目；
+`crawl_run_task` 只在 `ops` 面供本地节点执行器使用。
 
 ## 指标目录扩容与读取边界
 
