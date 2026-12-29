@@ -515,3 +515,91 @@ def test_analyze_html_card_generic_link_text_uses_title_attr():
     rows = col["preview_rows"]
     assert any(r.get("title") == "红楼梦" for r in rows)
     assert all("详情" not in str(v) for r in rows for v in r.values())
+
+
+def test_analyze_html_detail_page_enriches_single_row_fields():
+    html = """<html><head><title>商品详情 - 示例店</title></head><body>
+      <nav><a class="nav-link" href="/">首页</a></nav>
+      <article class="product-detail">
+        <h1 class="title">复古台灯</h1>
+        <span class="price">¥199.00</span>
+        <time class="updated">2026-12-28</time>
+        <p class="description">暖黄光可调，适合书房。</p>
+      </article>
+      <footer><span class="copyright">© 示例店</span></footer>
+    </body></html>"""
+    out = analyze_html(html)
+    assert out["suggested_collection"] is None
+    spec = out["suggested_extraction_spec"]
+    selectors = {f["selector"]: f["name"] for f in spec}
+    # 唯一语义字段进入单行建议；导航/页脚不进入
+    assert "h1.title" in selectors
+    assert "span.price" in selectors
+    assert "p.description" in selectors
+    assert "time.updated" in selectors
+    assert "a.nav-link" not in selectors
+    assert "span.copyright" not in selectors
+    assert not any(f["selector"] == "article.product-detail" for f in spec)
+    from fd_open_data_mcp.user_target import validate_extraction_spec, extract_fields
+    validate_extraction_spec(spec)
+    row = extract_fields(html, spec)
+    assert "复古台灯" in row[selectors["h1.title"]]
+    assert row[selectors["span.price"]] == "¥199.00"
+    assert "书房" in row[selectors["p.description"]]
+
+
+def test_analyze_html_detail_page_without_repeated_fields_no_longer_needs_fields():
+    html = """<html><body><h1 class="headline">单条详情</h1>
+      <p class="summary">只有一条记录，没有列表容器。</p></body></html>"""
+    out = analyze_html(html)
+    assert out["suggested_collection"] is None
+    assert out["suggested_extraction_spec"]
+    assert out["suggested_extraction_spec"][0] == {"name": "title", "selector": "h1.headline"} \
+        or any(f["selector"] == "h1.headline" for f in out["suggested_extraction_spec"])
+
+
+def test_analyze_html_detail_page_includes_semantic_image():
+    html = """<html><body><article class="detail">
+      <h1 class="name">商品 A</h1>
+      <img class="cover" src="../img/a.jpg" alt="A">
+      <span class="price">99</span>
+    </article></body></html>"""
+    out = analyze_html(html)
+    spec = out["suggested_extraction_spec"]
+    img_fields = [f for f in spec if f.get("selector") == "img.cover"]
+    assert img_fields and img_fields[0].get("attr") == "src"
+    from fd_open_data_mcp.user_target import extract_fields
+    row = extract_fields(html, spec, base_url="https://example.com/detail/page.html")
+    assert row[img_fields[0]["name"]] == "https://example.com/img/a.jpg"
+
+
+def test_analyze_html_table_thead_with_td_header():
+    html = """<html><body><table class="list">
+      <thead><tr><td>名称</td><td>价格</td></tr></thead>
+      <tbody>
+        <tr><td>苹果</td><td>3.5</td></tr>
+        <tr><td>香蕉</td><td>2.5</td></tr>
+      </tbody>
+    </table></body></html>"""
+    out = analyze_html(html)
+    col = out["suggested_collection"]
+    assert col and col["mode"] == "table"
+    assert col["fields"] == [{"name": "名称", "col": 0}, {"name": "价格", "col": 1}]
+    assert col["preview_rows"] == [{"名称": "苹果", "价格": "3.5"},
+                                   {"名称": "香蕉", "价格": "2.5"}]
+
+
+def test_probe_source_detail_page_does_not_ask_for_fields():
+    import httpx
+
+    html = """<html><head><title>详情</title></head><body>
+      <h1 class="name">商品 A</h1><span class="price">99</span>
+      <p class="summary">简介内容</p></body></html>"""
+    client = httpx.Client(
+        transport=httpx.MockTransport(lambda req: httpx.Response(200, text=html)),
+        follow_redirects=False)
+    out = probe_source("http://8.8.8.8/item/1", client=client,
+                       respect_robots=False, record=False)
+    assert out["ok"] and out["needs_fields"] is False
+    selectors = [f["selector"] for f in out["suggested_extraction_spec"]]
+    assert "h1.name" in selectors and "span.price" in selectors

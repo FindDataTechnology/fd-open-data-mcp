@@ -136,10 +136,17 @@ class _StructureParser(html.parser.HTMLParser):
         el = self._add_element(tag, attr, push=True)
         if tag == "table":
             self._table_stack.append({"rows": [], "row": None, "row_tags": [],
-                                      "cell": None, "cell_tag": None, "el": el})
+                                      "cell": None, "cell_tag": None, "el": el,
+                                      "thead_depth": 0, "row_in_thead": False,
+                                      "rows_in_thead": []})
+        elif tag == "thead" and self._table_stack:
+            self._table_stack[-1]["thead_depth"] = (
+                self._table_stack[-1].get("thead_depth", 0) + 1)
         elif tag == "tr" and self._table_stack:
             self._table_stack[-1]["row"] = []
             self._table_stack[-1]["row_tags"] = []
+            self._table_stack[-1]["row_in_thead"] = (
+                self._table_stack[-1].get("thead_depth", 0) > 0)
         elif tag in ("td", "th") and self._table_stack and self._table_stack[-1]["row"] is not None:
             self._table_stack[-1]["cell"] = []
             self._table_stack[-1]["cell_tag"] = tag
@@ -175,10 +182,16 @@ class _StructureParser(html.parser.HTMLParser):
             if table["row"] is not None:
                 if any(c for c in table["row"]):
                     table["rows"].append(table["row"])
-                    # row_tags 与 rows 对齐：只保留有内容的行
+                    # row_tags / rows_in_thead 与 rows 对齐：只保留有内容的行
                     table.setdefault("rows_tags", []).append(table.get("row_tags") or [])
+                    table.setdefault("rows_in_thead", []).append(
+                        bool(table.get("row_in_thead")))
                 table["row"] = None
                 table["row_tags"] = []
+                table["row_in_thead"] = False
+        elif tag == "thead" and self._table_stack:
+            table = self._table_stack[-1]
+            table["thead_depth"] = max(0, table.get("thead_depth", 0) - 1)
         elif tag == "table" and self._table_stack:
             self.tables.append(self._table_stack.pop())
         # 弹栈：从栈顶往下找最近的同名元素（容忍未闭合标签）
@@ -246,8 +259,10 @@ def _table_collection(table: dict, html: str,
     if cols < 2:
         return None
     tags_rows = table.get("rows_tags") or []
+    rows_in_thead = table.get("rows_in_thead") or []
     first_tags = tags_rows[0] if tags_rows else []
-    has_th_header = bool(first_tags) and all(t == "th" for t in first_tags)
+    first_in_thead = bool(rows_in_thead and rows_in_thead[0])
+    has_th_header = (bool(first_tags) and all(t == "th" for t in first_tags)) or first_in_thead
     data_rows = len(rows) - 1 if has_th_header else len(rows)
     if data_rows < 2:
         return None
@@ -615,6 +630,61 @@ def _card_collection(group: list[dict], selector: str, html: str,
         "sample_size": len(group),
     }
 
+def _single_row_field_candidates(parser: "_StructureParser") -> list[dict]:
+    """单行页面（详情页等）的字段候选：带 class/id 或语义标题的唯一元素。"""
+    tag_counts: dict[str, int] = {}
+    for el in parser.elements:
+        tag_counts[el["tag"]] = tag_counts.get(el["tag"], 0) + 1
+    candidates: list[dict] = []
+    seen_selectors: set[str] = set()
+    for el in parser.elements:
+        tag = el.get("tag") or ""
+        if tag not in _CANDIDATE_TAGS and tag not in _HEADING_TAGS and tag != "img":
+            continue
+        if _in_excluded_ancestor(el):
+            continue
+        classes = [c for c in (el.get("classes") or ())
+                   if c.lower() not in _GENERIC_CLASSES]
+        sel = _selector_for(el)
+        if not sel:
+            if tag in ("h1", "h2", "h3") and tag_counts.get(tag) == 1:
+                sel = tag
+            else:
+                continue
+        if not el.get("id") and not classes and tag not in ("h1", "h2", "h3", "time"):
+            continue
+        if sel in seen_selectors:
+            continue
+        attr = None
+        if tag == "img":
+            picked = _image_src_candidate(el.get("attrs") or {})
+            if not picked:
+                continue
+            text, attr = picked[0], picked[1]
+        else:
+            text = _clean(" ".join(el.get("text") or []))
+        if not text or len(text) > 240:
+            continue
+        seen_selectors.add(sel)
+        candidates.append({
+            "selector": sel, "tag": tag, "classes": tuple(classes),
+            "attr": attr, "text": text, "node": el,
+        })
+    candidates.sort(key=lambda c: (
+        -_card_field_priority(c), len(c["selector"]), c["selector"],
+    ))
+    chosen: list[dict] = []
+    for cand in candidates:
+        node = cand["node"]
+        if any(c["node"] is node or _node_is_ancestor(c["node"], node)
+               or _node_is_ancestor(node, c["node"]) for c in chosen):
+            continue
+        chosen.append(cand)
+        if len(chosen) >= 6:
+            break
+    return chosen
+
+
 def _collect_repeat_groups(parser: _StructureParser) -> list[tuple[str, list[dict]]]:
     groups: list[tuple[str, list[dict]]] = []
     for parent in parser.elements:
@@ -725,6 +795,20 @@ def analyze_html(html: str, *, max_tables: int = 5, max_candidates: int = 12,
             if score > best_score:
                 best, best_score = col, score
         collection = best
+
+    if collection is None and len(suggested) < 5:
+        existing = {f.get("selector") for f in suggested}
+        for cand in _single_row_field_candidates(parser):
+            if len(suggested) >= 5:
+                break
+            if cand["selector"] in existing:
+                continue
+            name = _field_name_for(cand, used_names)
+            field = {"name": name, "selector": cand["selector"]}
+            if cand.get("attr"):
+                field["attr"] = cand["attr"]
+            suggested.append(field)
+            existing.add(cand["selector"])
 
     pagination = _next_link_candidate(parser)
 

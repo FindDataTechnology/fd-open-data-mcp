@@ -586,3 +586,15 @@ def test_base_href_relative_to_page_url_in_fetch_pagination():
         "http://8.8.8.8/catalog/item-1.html",
         "http://8.8.8.8/catalog/item-2.html",
     ]
+
+
+def test_extract_rows_skips_thead_even_when_header_cells_are_td():
+    from fd_open_data_mcp.user_target import extract_rows
+
+    html = """<table class="list">
+      <thead><tr><td>名称</td><td>价格</td></tr></thead>
+      <tbody><tr><td>苹果</td><td>3.5</td></tr><tr><td>香蕉</td><td>2.5</td></tr></tbody>
+    </table>"""
+    rows = extract_rows(html, [{"name": "名称", "col": 0}, {"name": "价格", "col": 1}],
+                        item_selector="table.list tr")
+    assert [r["名称"] for r in rows] == ["苹果", "香蕉"]

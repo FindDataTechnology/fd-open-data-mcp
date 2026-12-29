@@ -356,6 +356,15 @@ def _cell_elements(row: _Element) -> list[_Element]:
     return [c for c in row.children if c.tag in ("td", "th")]
 
 
+def _has_ancestor_tag(el: _Element | None, tag: str) -> bool:
+    p = el.parent if el is not None else None
+    while p is not None:
+        if p.tag == tag:
+            return True
+        p = p.parent
+    return False
+
+
 def _first_srcset_url(value: str) -> str:
     """srcset 可能含多项（``a.jpg 1x, b.jpg 2x``），取第一项 URL。"""
     first = (value or "").split(",", 1)[0].strip()
@@ -470,7 +479,7 @@ def extract_rows(html: str, spec, *, item_selector: str | None = None,
     for item in items:
         if item.tag == "tr":
             cells = _cell_elements(item)
-            if cells and all(c.tag == "th" for c in cells):
+            if (cells and all(c.tag == "th" for c in cells)) or _has_ancestor_tag(item, "thead"):
                 continue  # 表头行不作为数据
         row = {f["name"]: _field_value(item, f, col.elements, base_url=base_url)
                for f in spec}
